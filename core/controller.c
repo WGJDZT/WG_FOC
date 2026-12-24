@@ -323,6 +323,54 @@ static void medium_run_outer_loop(foc_motor_t *m, foc_real_t dt)
 		m->tel.i_dq_ref.q = foc_clamp(iq_f, -m->param.i_max, m->param.i_max);
 	}
 #endif
+
+#if FOC_ENABLE_REGEN_LIMIT
+	/*
+	 * 直流母线再生制动过压主动限流：
+	 * 当母线电压超过起始阈值且处于发电制动象限（iq * speed < 0）时，
+	 * 线性收窄发电转矩电流，平滑抑制母线泵升，避免直接触发硬过压停机。
+	 */
+	if (m->monitor.cfg.v_bus_max > FOC_R(4.0) &&
+	    (m->mode == FOC_MODE_TORQUE_IQ || m->mode == FOC_MODE_SPEED ||
+	     m->mode == FOC_MODE_POSITION || m->mode == FOC_MODE_IMPEDANCE)) {
+		foc_real_t v_start = m->monitor.cfg.v_bus_regen_start;
+
+		if (v_start <= FOC_ZERO || v_start >= m->monitor.cfg.v_bus_max)
+			v_start = m->monitor.cfg.v_bus_max - FOC_R(2.0);
+		if (m->tel.v_bus > v_start &&
+		    ((m->tel.i_dq_ref.q > FOC_ZERO && m->tel.mech_speed < FOC_ZERO) ||
+		     (m->tel.i_dq_ref.q < FOC_ZERO && m->tel.mech_speed > FOC_ZERO))) {
+			foc_real_t span = m->monitor.cfg.v_bus_max - v_start;
+			foc_real_t scale =
+			    (span > FOC_R(0.1))
+				? foc_clamp(foc_div(m->monitor.cfg.v_bus_max - m->tel.v_bus, span),
+					    FOC_ZERO, FOC_ONE)
+				: FOC_ZERO;
+
+			m->tel.i_dq_ref.q = foc_mul(m->tel.i_dq_ref.q, scale);
+		}
+	}
+#endif
+
+#if FOC_ENABLE_MTPA
+	/*
+	 * 内置式永磁电机（IPMSM, Lq > Ld）MTPA 最大转矩电流比解析分配（零浮点、防小 dL 除零）：
+	 *  k = (Lq - Ld) / psi_f,  id* = -2 * (k * iq) * iq / (1 + sqrt(1 + (2 * k * iq)^2))
+	 * 表贴式电机（Lq <= Ld）自动零开销旁路保持 id = 0。
+	 */
+	if ((m->mode == FOC_MODE_SPEED || m->mode == FOC_MODE_POSITION ||
+	     m->mode == FOC_MODE_IMPEDANCE) &&
+	    m->param.lq > m->param.ld + FOC_R(0.00001) && m->param.flux_linkage > FOC_R(0.0001)) {
+		foc_real_t iq = m->tel.i_dq_ref.q;
+		foc_real_t k = foc_div(m->param.lq - m->param.ld, m->param.flux_linkage);
+		foc_real_t two_k_iq = foc_mul(FOC_R(2.0), foc_mul(k, iq));
+		foc_real_t denom = FOC_ONE + foc_hypot(FOC_ONE, two_k_iq);
+		foc_real_t id_mtpa = -foc_div(foc_mul(two_k_iq, iq), denom);
+
+		m->tel.i_dq_ref.d = id_mtpa;
+		(void)foc_vec_limit(&m->tel.i_dq_ref.d, &m->tel.i_dq_ref.q, m->param.i_max);
+	}
+#endif
 }
 
 /* ==================== 公共初始化与调度入口 ==================== */

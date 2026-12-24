@@ -97,6 +97,16 @@ extern "C" {
 #define FOC_ENABLE_NOTCH 1
 #endif
 
+/* 内置式永磁电机（IPMSM, Lq > Ld）MTPA 最大转矩电流比分配开关（表贴式自动零开销旁路） */
+#ifndef FOC_ENABLE_MTPA
+#define FOC_ENABLE_MTPA 1
+#endif
+
+/* 直流母线再生制动过压主动限流开关（逼近过压上限前线性收窄发电象限电流） */
+#ifndef FOC_ENABLE_REGEN_LIMIT
+#define FOC_ENABLE_REGEN_LIMIT 1
+#endif
+
 /* 死区/静摩擦/齿槽转矩补偿模块开关 */
 #ifndef FOC_ENABLE_COMP
 #define FOC_ENABLE_COMP 1

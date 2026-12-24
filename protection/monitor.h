@@ -13,11 +13,13 @@ extern "C" {
 #endif
 
 typedef struct {
-	foc_real_t i_over_limit;     /* 快速瞬时相电流过流阈值 (A, 0 关闭) */
-	uint16_t i_over_debounce;    /* 连续超限快环次数后触发快速过流 */
-	foc_real_t i_slow_limit;     /* 慢速持续矢量过流阈值 (A, 0 关闭) */
-	foc_real_t i_slow_time_s;    /* 慢速过流持续触发时长 (s) */
-	foc_real_t v_bus_max;	     /* 母线过压阈值 (V, 0 关闭) */
+	foc_real_t i_over_limit;  /* 快速瞬时相电流过流阈值 (A, 0 关闭) */
+	uint16_t i_over_debounce; /* 连续超限快环次数后触发快速过流 */
+	foc_real_t i_slow_limit;  /* 慢速持续矢量过流阈值 (A, 0 关闭) */
+	foc_real_t i_slow_time_s; /* 慢速过流持续触发时长 (s) */
+	foc_real_t v_bus_max;	  /* 母线过压阈值 (V, 0 关闭) */
+	foc_real_t
+	    v_bus_regen_start; /* 再生制动限流起始母线电压 (V, 0 表示自动取 v_bus_max - 2V) */
 	foc_real_t v_bus_min;	     /* 母线欠压阈值 (V, 0 关闭) */
 	foc_real_t voltage_time_s;   /* 母线过/欠压保护触发时长 (s) */
 	foc_real_t temp_mos_max;     /* 功率管过温阈值 (deg C, 0 关闭) */

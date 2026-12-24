@@ -14,6 +14,7 @@ void foc_monitor_default_cfg(foc_monitor_cfg_t *cfg)
 	cfg->i_slow_limit = FOC_R(15.0);
 	cfg->i_slow_time_s = FOC_R(0.5);
 	cfg->v_bus_max = FOC_R(60.0);
+	cfg->v_bus_regen_start = FOC_ZERO;
 	cfg->v_bus_min = FOC_R(8.0);
 	cfg->voltage_time_s = FOC_R(0.05);
 	cfg->temp_mos_max = FOC_R(85.0);

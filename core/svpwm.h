@@ -18,7 +18,9 @@ typedef enum {
 
 typedef struct {
 	foc_svpwm_mode_t mode;
-	foc_real_t max_mod_index;  /* 最大线性调制比（默认 1/sqrt(3) ~= 0.57735） */
+	foc_real_t max_mod_index; /* 最大线性调制比（默认 1/sqrt(3) ~= 0.57735） */
+	bool enable_overmodulation; /* 是否启用六边形等相角过调制（最高利用 2/3 母线电压，默认
+				       false） */
 	foc_real_t duty_min;	   /* 允许最小占空比 [0, 1]（预留自举充电时间） */
 	foc_real_t duty_max;	   /* 允许最大占空比 [0, 1]（预留 ADC 采样窗口） */
 	bool enable_deadtime_comp; /* 是否启用基于相电流方向的死区补偿 */

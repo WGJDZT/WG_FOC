@@ -11,6 +11,7 @@ void foc_svpwm_default_cfg(foc_svpwm_cfg_t *cfg)
 		return;
 	cfg->mode = (FOC_SVPWM_DEFAULT_MODE == 1) ? FOC_SVPWM_5SEG : FOC_SVPWM_7SEG;
 	cfg->max_mod_index = FOC_INV_SQRT3;
+	cfg->enable_overmodulation = false;
 	cfg->duty_min = FOC_R(0.02);
 	cfg->duty_max = FOC_R(0.98);
 	cfg->enable_deadtime_comp = false;
@@ -23,8 +24,8 @@ foc_err_t foc_svpwm_calc(const foc_svpwm_cfg_t *cfg, const foc_ab_t *u_ab, foc_r
 {
 	static const uint8_t k_sector_map[8] = {1U, 2U, 6U, 1U, 4U, 3U, 5U, 1U};
 	foc_svpwm_cfg_t def_cfg;
-	foc_real_t ua, ub, v_limit, inv_vbus;
-	foc_real_t va, vb, vc, v_max, v_min, v_zero;
+	foc_real_t ua, ub, mod_lim, v_limit, inv_vbus;
+	foc_real_t va, vb, vc, v_max, v_min, v_span, v_zero;
 	uint8_t sec_a, sec_b, sec_c, n;
 
 	if (u_ab == NULL || duty == NULL || v_bus <= FOC_R(0.001))
@@ -38,8 +39,9 @@ foc_err_t foc_svpwm_calc(const foc_svpwm_cfg_t *cfg, const foc_ab_t *u_ab, foc_r
 	ua = u_ab->alpha;
 	ub = u_ab->beta;
 
-	/* 圆形电压矢量限幅，保证在线性调制区（或设定的过调制上限）内 */
-	v_limit = foc_mul(v_bus, cfg->max_mod_index);
+	/* 圆形电压矢量限幅：过调制开启时放宽至六边形顶点半径 2/3，随后执行等相角六边形边界投影 */
+	mod_lim = cfg->enable_overmodulation ? FOC_TWO_BY_3 : cfg->max_mod_index;
+	v_limit = foc_mul(v_bus, mod_lim);
 	(void)foc_vec_limit(&ua, &ub, v_limit);
 
 	/* 归一化反 Clarke 变换，配合零序分量注入等价于标准 SVPWM */
@@ -67,6 +69,18 @@ foc_err_t foc_svpwm_calc(const foc_svpwm_cfg_t *cfg, const foc_ab_t *u_ab, foc_r
 		v_min = vb;
 	if (vc < v_min)
 		v_min = vc;
+
+	/* 等相角径向六边形边界压缩：当线电压极差 > 1.0 时按比例缩放三相，保持相角零畸变 */
+	v_span = v_max - v_min;
+	if (cfg->enable_overmodulation && v_span > FOC_ONE) {
+		foc_real_t scale = foc_div(FOC_ONE, v_span);
+
+		va = foc_mul(va, scale);
+		vb = foc_mul(vb, scale);
+		vc = foc_mul(vc, scale);
+		v_max = foc_mul(v_max, scale);
+		v_min = foc_mul(v_min, scale);
+	}
 
 	if (cfg->mode == FOC_SVPWM_5SEG) {
 		/* 5 段式：最低相钳位到 0，每周期减少一相开关动作 */
