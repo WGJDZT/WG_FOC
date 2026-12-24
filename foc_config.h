@@ -114,6 +114,11 @@ extern "C" {
 #define FOC_ENABLE_THERMAL_DERATING 1
 #endif
 
+/* 定子绕组铜阻 Rs 温度在线补偿开关（按铜温度系数 0.00393/°C 修正等效 Rs，防高温观测与前馈漂移） */
+#ifndef FOC_ENABLE_RS_TEMP_COMP
+#define FOC_ENABLE_RS_TEMP_COMP 1
+#endif
+
 /* 死区/静摩擦/齿槽转矩补偿模块开关 */
 #ifndef FOC_ENABLE_COMP
 #define FOC_ENABLE_COMP 1

@@ -207,8 +207,26 @@ static void medium_sample_slow_and_estimate(foc_motor_t *m)
 	if (m->hal_adc.ops != NULL) {
 		if (m->hal_adc.ops->get_temp_mos != NULL)
 			m->tel.temp_mos = m->hal_adc.ops->get_temp_mos(m->hal_adc.ctx);
-		if (m->hal_adc.ops->get_temp_motor != NULL)
+		if (m->hal_adc.ops->get_temp_motor != NULL) {
 			m->tel.temp_motor = m->hal_adc.ops->get_temp_motor(m->hal_adc.ctx);
+#if FOC_ENABLE_RS_TEMP_COMP
+			if (m->rs_nominal > FOC_ZERO) {
+				/*
+				 * 铜绕组电阻温度在线补偿：Rs(T) = Rs0 * [1 + 0.00393 * (T - T_ref)]
+				 * 温差限幅 [-60, +160] °C，倍率限幅
+				 * [0.75, 1.65]，防传感器异常拉偏电阻。
+				 */
+				foc_real_t dt_c = foc_clamp(m->tel.temp_motor - m->rs_temp_ref,
+							    FOC_R(-60.0), FOC_R(160.0));
+				foc_real_t scale =
+				    foc_clamp(FOC_ONE + foc_mul(FOC_R(0.00393), dt_c), FOC_R(0.75),
+					      FOC_R(1.65));
+
+				m->rs_effective = foc_mul(m->rs_nominal, scale);
+				m->param.rs = m->rs_effective;
+			}
+#endif
+		}
 	}
 
 	/*
@@ -412,6 +430,11 @@ foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg)
 	memset(m, 0, sizeof(*m));
 
 	m->param = cfg->motor_param;
+#if FOC_ENABLE_RS_TEMP_COMP
+	m->rs_nominal = m->param.rs;
+	m->rs_temp_ref = FOC_R(25.0);
+	m->rs_effective = m->param.rs;
+#endif
 	m->svpwm_cfg = cfg->svpwm_cfg;
 	m->hal_pwm = cfg->hal_pwm;
 	m->hal_adc = cfg->hal_adc;
@@ -454,6 +477,35 @@ foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg)
 	set_pwm_output(m, false);
 	apply_zero_duty(m);
 	return FOC_OK;
+}
+
+void foc_controller_set_rs_nominal(foc_motor_t *m, foc_real_t rs_ohm, foc_real_t ref_temp_c)
+{
+	uint32_t key;
+
+	if (m == NULL || rs_ohm <= FOC_ZERO)
+		return;
+	key = lock_irq(m);
+	m->param.rs = rs_ohm;
+#if FOC_ENABLE_RS_TEMP_COMP
+	m->rs_nominal = rs_ohm;
+	m->rs_temp_ref = ref_temp_c;
+	m->rs_effective = rs_ohm;
+#else
+	(void)ref_temp_c;
+#endif
+	unlock_irq(m, key);
+}
+
+foc_real_t foc_controller_get_rs_effective(const foc_motor_t *m)
+{
+	if (m == NULL)
+		return FOC_ZERO;
+#if FOC_ENABLE_RS_TEMP_COMP
+	return m->rs_effective;
+#else
+	return m->param.rs;
+#endif
 }
 
 void foc_controller_set_calib_hook(foc_motor_t *m, foc_calib_fast_hook_t hook, void *ctx)
