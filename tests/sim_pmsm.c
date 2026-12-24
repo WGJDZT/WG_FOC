@@ -16,6 +16,14 @@ typedef struct {
 	double th_m;
 } pmsm_state_t;
 
+/**
+ * pmsm_deriv() - 计算永磁同步电机 dq 轴电气与机械状态微分方程右端项
+ * @sim: PMSM 仿真模型只读实例指针
+ * @s: 当前状态向量指针（id/iq 单位 A，wm 单位 rad/s，th_m 单位 rad）
+ * @v_alpha: 静止坐标系 alpha 轴定子输入电压（单位：V）
+ * @v_beta: 静止坐标系 beta 轴定子输入电压（单位：V）
+ * @ds: 输出状态时间导数向量指针（did/dt、diq/dt、dwm/dt、dth_m/dt）
+ */
 static void pmsm_deriv(const sim_pmsm_t *sim, const pmsm_state_t *s, double v_alpha, double v_beta,
 		       pmsm_state_t *ds)
 {
@@ -38,6 +46,10 @@ static void pmsm_deriv(const sim_pmsm_t *sim, const pmsm_state_t *s, double v_al
 	ds->th_m = s->wm;
 }
 
+/**
+ * sim_pmsm_default_cfg() - 填充永磁同步电机仿真模型的默认物理参数
+ * @cfg: 待填充的 PMSM 配置结构体指针（为空时直接返回）
+ */
 void sim_pmsm_default_cfg(sim_pmsm_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -53,6 +65,11 @@ void sim_pmsm_default_cfg(sim_pmsm_cfg_t *cfg)
 	cfg->encoder_cpr = 16384U;
 }
 
+/**
+ * sim_pmsm_init() - 初始化 PMSM 仿真模型状态与电机物理参数
+ * @sim: PMSM 仿真模型实例指针（为空时直接返回）
+ * @cfg: 自定义电机物理参数配置指针（为 NULL 时采用默认配置）
+ */
 void sim_pmsm_init(sim_pmsm_t *sim, const sim_pmsm_cfg_t *cfg)
 {
 	if (sim == NULL)
@@ -67,6 +84,11 @@ void sim_pmsm_init(sim_pmsm_t *sim, const sim_pmsm_cfg_t *cfg)
 	sim->duty.tc = FOC_HALF;
 }
 
+/**
+ * sim_pmsm_step() - 以 4 阶龙格-库塔（RK4）法推进 PMSM 仿真模型一个时间步长
+ * @sim: PMSM 仿真模型实例指针（为空时直接返回）
+ * @dt: 数值积分时间步长（单位：s，需大于 0）
+ */
 void sim_pmsm_step(sim_pmsm_t *sim, double dt)
 {
 	double v_alpha = 0.0;
@@ -121,6 +143,11 @@ void sim_pmsm_step(sim_pmsm_t *sim, double dt)
 	sim->mech_angle += (dt / 6.0) * (k1.th_m + 2.0 * k2.th_m + 2.0 * k3.th_m + k4.th_m);
 }
 
+/**
+ * sim_pmsm_get_phase_currents() - 将仿真模型当前 dq 电流反变换为三相定子相电流
+ * @sim: PMSM 仿真模型只读实例指针（为空时直接返回）
+ * @i_abc: 输出三相定子电流结构体指针（单位：A，为空时直接返回）
+ */
 void sim_pmsm_get_phase_currents(const sim_pmsm_t *sim, foc_abc_t *i_abc)
 {
 	double th_e, sin_e, cos_e, i_alpha, i_beta;
@@ -144,6 +171,12 @@ void sim_pmsm_get_phase_currents(const sim_pmsm_t *sim, foc_abc_t *i_abc)
 	i_abc->c = FOC_FROM_FLOAT((float)ic);
 }
 
+/**
+ * sim_pmsm_get_encoder_count() - 将当前机械转角量化为单圈编码器原始计数值
+ * @sim: PMSM 仿真模型只读实例指针
+ *
+ * Return: 单圈编码器计数值（范围 0 ~ encoder_cpr-1，参数非法时返回 0）
+ */
 uint32_t sim_pmsm_get_encoder_count(const sim_pmsm_t *sim)
 {
 	double wrapped;
@@ -158,6 +191,14 @@ uint32_t sim_pmsm_get_encoder_count(const sim_pmsm_t *sim)
 	return cnt % sim->cfg.encoder_cpr;
 }
 
+/**
+ * sim_pmsm_get_linear_hall() - 根据当前电角度合成理想 12 位线性霍尔 ADC 采样值
+ * @sim: PMSM 仿真模型只读实例指针（为空时直接返回）
+ * @use_2ch_90deg: true 表示输出 2 路 90° 正交（cos/sin）信号，false 表示输出 3 路 120° 信号
+ * @ha: 输出 A 路线性霍尔 ADC 值指针（中点 2048，幅值 1024，可为 NULL）
+ * @hb: 输出 B 路线性霍尔 ADC 值指针（中点 2048，幅值 1024，可为 NULL）
+ * @hc: 输出 C 路线性霍尔 ADC 值指针（2 路模式下固定输出 2048，可为 NULL）
+ */
 void sim_pmsm_get_linear_hall(const sim_pmsm_t *sim, bool use_2ch_90deg, uint16_t *ha, uint16_t *hb,
 			      uint16_t *hc)
 {

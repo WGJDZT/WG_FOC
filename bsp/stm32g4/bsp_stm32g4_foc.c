@@ -31,6 +31,12 @@ static volatile uint32_t s_hall_period_us = 0U;
 
 /* ==================== 1. TIM1 三相中心对齐 PWM ==================== */
 
+/**
+ * g4_pwm_init() - 启动 STM32G4 TIM1 三相主/互补 PWM 通道及 CH4 触发通道
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ *
+ * Return: FOC_OK 表示初始化成功
+ */
 static foc_err_t g4_pwm_init(void *ctx)
 {
 	(void)ctx;
@@ -48,6 +54,11 @@ static foc_err_t g4_pwm_init(void *ctx)
 	return FOC_OK;
 }
 
+/**
+ * g4_pwm_enable() - 控制 STM32G4 TIM1 主输出使能（MOE）开关
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ * @enable: true 表示使能主输出，false 表示无条件关断主输出
+ */
 static void g4_pwm_enable(void *ctx, bool enable)
 {
 	(void)ctx;
@@ -61,6 +72,13 @@ static void g4_pwm_enable(void *ctx, bool enable)
 #endif
 }
 
+/**
+ * duty_to_ccr() - 将归一化占空比换算为定时器比较寄存器（CCR）计数值
+ * @duty: 归一化占空比（范围 [0, 1]，超界时自动钳位）
+ * @arr: 定时器自动重装载寄存器值（单位：timer ticks）
+ *
+ * Return: 钳位在 [0, arr] 范围内的比较寄存器计数值
+ */
 static inline uint32_t duty_to_ccr(foc_real_t duty, uint32_t arr)
 {
 	if (duty <= FOC_ZERO)
@@ -75,6 +93,11 @@ static inline uint32_t duty_to_ccr(foc_real_t duty, uint32_t arr)
 #endif
 }
 
+/**
+ * g4_pwm_set_duty() - 将三相归一化占空比写入 TIM1 三路比较寄存器
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ * @duty: 三相归一化占空比结构体指针（ta/tb/tc 范围 [0, 1]，为空时忽略）
+ */
 static void g4_pwm_set_duty(void *ctx, const foc_pwm_duty_t *duty)
 {
 	uint32_t ccr_a, ccr_b, ccr_c;
@@ -97,6 +120,10 @@ static void g4_pwm_set_duty(void *ctx, const foc_pwm_duty_t *duty)
 #endif
 }
 
+/**
+ * g4_pwm_set_brake() - 将 TIM1 三相比较值置零并使能 MOE 以执行下桥臂能耗制动
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ */
 static void g4_pwm_set_brake(void *ctx)
 {
 	(void)ctx;
@@ -108,6 +135,12 @@ static void g4_pwm_set_brake(void *ctx)
 #endif
 }
 
+/**
+ * g4_pwm_get_freq() - 获取 STM32G4 TIM1 PWM 载波开关频率
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ *
+ * Return: PWM 开关频率（单位：Hz）
+ */
 static float g4_pwm_get_freq(const void *ctx)
 {
 	(void)ctx;
@@ -124,6 +157,12 @@ static const foc_hal_pwm_ops_t k_g4_pwm_ops = {
 
 /* ==================== 2. ADC 注入采样与三电阻扇区重构 ==================== */
 
+/**
+ * g4_adc_init() - 校准并启动 STM32G4 ADC1/ADC2 单端注入采样及中断
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ *
+ * Return: FOC_OK 表示初始化成功
+ */
 static foc_err_t g4_adc_init(void *ctx)
 {
 	(void)ctx;
@@ -136,6 +175,15 @@ static foc_err_t g4_adc_init(void *ctx)
 	return FOC_OK;
 }
 
+/**
+ * g4_adc_read_raw() - 读取 ADC1/ADC2 注入组三相电流原始计数值
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ * @raw_a: 输出 A 相原始 ADC 计数值指针（12 位范围 0~4095，不可为空）
+ * @raw_b: 输出 B 相原始 ADC 计数值指针（12 位范围 0~4095，不可为空）
+ * @raw_c: 输出 C 相原始 ADC 计数值指针（12 位范围 0~4095，不可为空）
+ *
+ * Return: FOC_OK 表示成功，FOC_ERR_INVALID_ARG 表示任一输出指针为空
+ */
 static foc_err_t g4_adc_read_raw(void *ctx, int32_t *raw_a, int32_t *raw_b, int32_t *raw_c)
 {
 	(void)ctx;
@@ -153,6 +201,14 @@ static foc_err_t g4_adc_read_raw(void *ctx, int32_t *raw_a, int32_t *raw_b, int3
 	return FOC_OK;
 }
 
+/**
+ * g4_adc_get_currents() - 采样并按 SVPWM 扇区重构三相下桥臂物理电流
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ * @svm_sector: 当前 SVPWM 扇区编号（范围 1~6；其它值不做扇区重构）
+ * @i_abc: 输出三相物理电流结构体指针（单位：A）
+ *
+ * Return: FOC_OK 表示成功，FOC_ERR_INVALID_ARG 表示 i_abc 为空
+ */
 static foc_err_t g4_adc_get_currents(void *ctx, uint8_t svm_sector, foc_abc_t *i_abc)
 {
 	int32_t raw_a = 2048, raw_b = 2048, raw_c = 2048;
@@ -190,6 +246,12 @@ static foc_err_t g4_adc_get_currents(void *ctx, uint8_t svm_sector, foc_abc_t *i
 	return FOC_OK;
 }
 
+/**
+ * g4_adc_get_vbus() - 读取 ADC2 注入通道母线电压并换算为物理电压值
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ *
+ * Return: 直流母线电压（单位：V）
+ */
 static foc_real_t g4_adc_get_vbus(void *ctx)
 {
 	uint16_t raw_vbus = 2482U; /* 约 24.0 V 占位 */
@@ -201,6 +263,13 @@ static foc_real_t g4_adc_get_vbus(void *ctx)
 	return FOC_FROM_FLOAT((float)raw_vbus * STM32G4_VBUS_SCALE_V_PER_LSB);
 }
 
+/**
+ * g4_adc_set_offsets() - 更新三相电流采样 ADC 静态零偏值
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ * @off_a: A 相电流 ADC 零偏值（单位：LSB）
+ * @off_b: B 相电流 ADC 零偏值（单位：LSB）
+ * @off_c: C 相电流 ADC 零偏值（单位：LSB）
+ */
 static void g4_adc_set_offsets(void *ctx, float off_a, float off_b, float off_c)
 {
 	(void)ctx;
@@ -221,12 +290,26 @@ static const foc_hal_adc_ops_t k_g4_adc_ops = {
 
 /* ==================== 3. SPI 磁编码器与开关霍尔硬件捕获 ==================== */
 
+/**
+ * g4_enc_init() - 初始化 STM32G4 磁编码器与霍尔接口
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ *
+ * Return: FOC_OK 表示初始化成功
+ */
 static foc_err_t g4_enc_init(void *ctx)
 {
 	(void)ctx;
 	return FOC_OK;
 }
 
+/**
+ * g4_enc_read_raw() - 通过 SPI1 读取 AS5047P 14 位原始角度计数与错误标志
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ * @raw_count: 输出 14 位原始角度计数值指针（范围 0~16383，不可为空）
+ * @valid: 输出数据有效标志指针（true 表示 EF 错误位为 0，不可为空）
+ *
+ * Return: FOC_OK 表示读取成功，FOC_ERR_INVALID_ARG 表示任一输出指针为空
+ */
 static foc_err_t g4_enc_read_raw(void *ctx, uint32_t *raw_count, bool *valid)
 {
 	(void)ctx;
@@ -250,18 +333,36 @@ static foc_err_t g4_enc_read_raw(void *ctx, uint32_t *raw_count, bool *valid)
 	return FOC_OK;
 }
 
+/**
+ * g4_enc_get_cpr() - 获取 STM32G4 平台配置的编码器每圈计数分辨率（CPR）
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ *
+ * Return: 每圈计数脉冲数（单位：counts/rev）
+ */
 static uint32_t g4_enc_get_cpr(const void *ctx)
 {
 	(void)ctx;
 	return STM32G4_ENCODER_CPR;
 }
 
+/**
+ * g4_enc_read_hall_state() - 读取三相开关霍尔状态码占位实现
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ *
+ * Return: 打包于 bit[2:0] 的霍尔状态码（合法范围 1~6）
+ */
 static uint8_t g4_enc_read_hall_state(void *ctx)
 {
 	(void)ctx;
 	return 5U;
 }
 
+/**
+ * g4_enc_read_hall_period_us() - 读取并清零最近一次霍尔换相捕获周期
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ *
+ * Return: 最近一次捕获的霍尔换相时间间隔（单位：us，无新捕获时返回 0）
+ */
 static uint32_t g4_enc_read_hall_period_us(void *ctx)
 {
 	uint32_t p = s_hall_period_us;
@@ -271,6 +372,10 @@ static uint32_t g4_enc_read_hall_period_us(void *ctx)
 	return p;
 }
 
+/**
+ * bsp_stm32g4_on_hall_capture_us() - 在霍尔定时器输入捕获中断中写入最新换相周期
+ * @period_us: 本次捕获到的两次霍尔边沿时间间隔（单位：us）
+ */
 void bsp_stm32g4_on_hall_capture_us(uint32_t period_us)
 {
 	s_hall_period_us = period_us;
@@ -287,6 +392,12 @@ static const foc_hal_encoder_ops_t k_g4_enc_ops = {
 
 /* ==================== 4. DWT 微秒时间与 PRIMASK 临界区 ==================== */
 
+/**
+ * g4_get_us() - 基于 Cortex-M4 DWT 周期计数器获取微秒级时间戳
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ *
+ * Return: 当前系统时间戳（单位：us）
+ */
 static uint32_t g4_get_us(void *ctx)
 {
 	(void)ctx;
@@ -297,6 +408,12 @@ static uint32_t g4_get_us(void *ctx)
 #endif
 }
 
+/**
+ * g4_enter_critical() - 保存 PRIMASK 并关闭全局中断以进入临界区
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ *
+ * Return: 进入临界区前的 PRIMASK 寄存器值
+ */
 static uint32_t g4_enter_critical(void *ctx)
 {
 	(void)ctx;
@@ -310,6 +427,11 @@ static uint32_t g4_enter_critical(void *ctx)
 #endif
 }
 
+/**
+ * g4_exit_critical() - 恢复 PRIMASK 寄存器以退出中断临界区
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ * @key: 由 g4_enter_critical() 保存的 PRIMASK 寄存器值
+ */
 static void g4_exit_critical(void *ctx, uint32_t key)
 {
 	(void)ctx;
@@ -329,6 +451,11 @@ static const foc_hal_time_ops_t k_g4_time_ops = {
 
 /* ==================== 5. 句柄导出 ==================== */
 
+/**
+ * bsp_stm32g4_pwm_hal() - 导出 STM32G4 TIM1 PWM HAL 接口句柄
+ *
+ * Return: 已绑定 STM32G4 PWM 操作表的 foc_hal_pwm_t 句柄
+ */
 foc_hal_pwm_t bsp_stm32g4_pwm_hal(void)
 {
 	foc_hal_pwm_t hal = {.ctx = NULL, .ops = &k_g4_pwm_ops};
@@ -336,6 +463,11 @@ foc_hal_pwm_t bsp_stm32g4_pwm_hal(void)
 	return hal;
 }
 
+/**
+ * bsp_stm32g4_adc_hal() - 导出 STM32G4 ADC 注入采样 HAL 接口句柄
+ *
+ * Return: 已绑定 STM32G4 ADC 操作表的 foc_hal_adc_t 句柄
+ */
 foc_hal_adc_t bsp_stm32g4_adc_hal(void)
 {
 	foc_hal_adc_t hal = {.ctx = NULL, .ops = &k_g4_adc_ops};
@@ -343,6 +475,11 @@ foc_hal_adc_t bsp_stm32g4_adc_hal(void)
 	return hal;
 }
 
+/**
+ * bsp_stm32g4_encoder_hal() - 导出 STM32G4 磁编码器/霍尔 HAL 接口句柄
+ *
+ * Return: 已绑定 STM32G4 位置传感器操作表的 foc_hal_encoder_t 句柄
+ */
 foc_hal_encoder_t bsp_stm32g4_encoder_hal(void)
 {
 	foc_hal_encoder_t hal = {.ctx = NULL, .ops = &k_g4_enc_ops};
@@ -350,6 +487,11 @@ foc_hal_encoder_t bsp_stm32g4_encoder_hal(void)
 	return hal;
 }
 
+/**
+ * bsp_stm32g4_time_hal() - 导出 STM32G4 DWT 时间与临界区 HAL 接口句柄
+ *
+ * Return: 已绑定 STM32G4 时间操作表的 foc_hal_time_t 句柄
+ */
 foc_hal_time_t bsp_stm32g4_time_hal(void)
 {
 	foc_hal_time_t hal = {.ctx = NULL, .ops = &k_g4_time_ops};

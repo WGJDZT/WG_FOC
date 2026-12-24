@@ -25,6 +25,13 @@
 
 static int g_failures = 0;
 
+/**
+ * check_near() - 校验浮点测量值是否在期望值允许误差范围内，超差时累加失败计数
+ * @actual: 实际观测值
+ * @expected: 期望参考值
+ * @tol: 允许绝对误差容限（须 >= 0）
+ * @msg: 断言失败时打印的测试项描述字符串
+ */
 static void check_near(float actual, float expected, float tol, const char *msg)
 {
 	if (fabsf(actual - expected) > tol) {
@@ -34,6 +41,13 @@ static void check_near(float actual, float expected, float tol, const char *msg)
 	}
 }
 
+/**
+ * wrap_angle_err() - 计算两弧度角的最小有符号角差并归一化至 [-pi, pi)
+ * @a: 被减角度（单位：rad）
+ * @b: 参考角度（单位：rad）
+ *
+ * Return: 归一化后的最小有符号角度误差（单位：rad，范围 [-pi, pi)）
+ */
 static float wrap_angle_err(float a, float b)
 {
 	float d = fmodf(a - b + 3.14159265f, 6.2831853f);
@@ -45,34 +59,70 @@ static float wrap_angle_err(float a, float b)
 
 /* ==================== 仿真 HAL 回调 ==================== */
 
+/**
+ * sim_pwm_init() - 仿真 PWM 外设初始化回调桩
+ * @ctx: sim_pmsm_t 仿真模型上下文指针（未使用）
+ *
+ * Return: FOC_OK 表示初始化成功
+ */
 static foc_err_t sim_pwm_init(void *ctx)
 {
 	(void)ctx;
 	return FOC_OK;
 }
 
+/**
+ * sim_pwm_enable() - 控制仿真电机模型的 PWM 桥臂输出使能状态
+ * @ctx: sim_pmsm_t 仿真模型上下文指针
+ * @en: true 表示使能逆变桥输出，false 表示关断输出
+ */
 static void sim_pwm_enable(void *ctx, bool en)
 {
 	((sim_pmsm_t *)ctx)->pwm_enabled = en;
 }
 
+/**
+ * sim_pwm_set_duty() - 将三相归一化占空比写入仿真电机模型
+ * @ctx: sim_pmsm_t 仿真模型上下文指针
+ * @duty: 三相归一化占空比结构体指针（范围 [0, 1]）
+ */
 static void sim_pwm_set_duty(void *ctx, const foc_pwm_duty_t *duty)
 {
 	((sim_pmsm_t *)ctx)->duty = *duty;
 }
 
+/**
+ * sim_pwm_get_freq() - 返回仿真环境的 PWM 载波开关频率
+ * @ctx: sim_pmsm_t 仿真模型上下文指针（未使用）
+ *
+ * Return: 固定返回 20000.0f（单位：Hz）
+ */
 static float sim_pwm_get_freq(const void *ctx)
 {
 	(void)ctx;
 	return 20000.0f;
 }
 
+/**
+ * sim_adc_init() - 仿真 ADC 外设初始化回调桩
+ * @ctx: sim_pmsm_t 仿真模型上下文指针（未使用）
+ *
+ * Return: FOC_OK 表示初始化成功
+ */
 static foc_err_t sim_adc_init(void *ctx)
 {
 	(void)ctx;
 	return FOC_OK;
 }
 
+/**
+ * sim_adc_get_currents() - 从 PMSM 仿真模型读取理想三相定子相电流
+ * @ctx: sim_pmsm_t 仿真模型上下文指针
+ * @sector: 当前 SVPWM 扇区编号（仿真无需三电阻重构，未使用）
+ * @i_abc: 输出三相定子电流结构体指针（单位：A）
+ *
+ * Return: FOC_OK 表示读取成功
+ */
 static foc_err_t sim_adc_get_currents(void *ctx, uint8_t sector, foc_abc_t *i_abc)
 {
 	(void)sector;
@@ -80,11 +130,23 @@ static foc_err_t sim_adc_get_currents(void *ctx, uint8_t sector, foc_abc_t *i_ab
 	return FOC_OK;
 }
 
+/**
+ * sim_adc_get_vbus() - 读取 PMSM 仿真模型配置的直流母线电压
+ * @ctx: sim_pmsm_t 仿真模型上下文指针
+ *
+ * Return: 直流母线电压（单位：V）
+ */
 static foc_real_t sim_adc_get_vbus(void *ctx)
 {
 	return FOC_FROM_FLOAT((float)((const sim_pmsm_t *)ctx)->cfg.v_bus);
 }
 
+/**
+ * sim_adc_get_temp() - 返回仿真环境恒定常温（35 °C）供功率管与电机温度监测使用
+ * @ctx: sim_pmsm_t 仿真模型上下文指针（未使用）
+ *
+ * Return: 恒定温度值 35.0（单位：°C）
+ */
 static foc_real_t sim_adc_get_temp(void *ctx)
 {
 	(void)ctx;
@@ -105,6 +167,12 @@ static const foc_hal_adc_ops_t k_sim_adc_ops = {.init = sim_adc_init,
 						.get_temp_mos = sim_adc_get_temp,
 						.get_temp_motor = sim_adc_get_temp};
 
+/**
+ * run_ctrl_ms() - 以 20 kHz 快环 + 1 kHz 中环推进控制器与 PMSM 物理模型仿真
+ * @m: FOC 电机控制器实例指针
+ * @sim: PMSM 仿真模型实例指针
+ * @ms_count: 仿真推进时长（单位：ms）
+ */
 static void run_ctrl_ms(foc_motor_t *m, sim_pmsm_t *sim, int ms_count)
 {
 	const foc_real_t dt_fast = FOC_FROM_FLOAT(1.0f / 20000.0f);
@@ -122,6 +190,10 @@ static void run_ctrl_ms(foc_motor_t *m, sim_pmsm_t *sim, int ms_count)
 
 /* ==================== 1. 无感启动切环闭环测试 ==================== */
 
+/**
+ * test_sensorless_startup() - 验证无感预定位、开环加速、自动切环闭环及带载抗扰精度
+ * @use_smo: true 表示采用滑模观测器（obs_smo），false 表示采用非线性磁链观测器（obs_flux）
+ */
 static void test_sensorless_startup(bool use_smo)
 {
 	const char *tag = use_smo ? "无感 SMO" : "无感磁链观测器";
@@ -217,6 +289,9 @@ static void test_sensorless_startup(bool use_smo)
 
 /* ==================== 2. 离线 Rs/Ls 辨识端到端测试 ==================== */
 
+/**
+ * test_calib_motor_e2e() - 基于 RK4 物理模型端到端测试离线相电阻 Rs 与相电感 Ls 辨识精度
+ */
 static void test_calib_motor_e2e(void)
 {
 	sim_pmsm_t sim;
@@ -266,6 +341,9 @@ static void test_calib_motor_e2e(void)
 
 /* ==================== 3. 编码器方向与零偏对齐测试 ==================== */
 
+/**
+ * test_calib_encoder_e2e() - 端到端测试编码器安装方向检测、极对数校验与电角度零偏对齐精度
+ */
 static void test_calib_encoder_e2e(void)
 {
 	sim_pmsm_t sim;
@@ -320,6 +398,9 @@ static void test_calib_encoder_e2e(void)
 
 /* ==================== 4. 正弦激励转动惯量 J 辨识测试 ==================== */
 
+/**
+ * test_calib_inertia_e2e() - 端到端测试正弦力矩激励与锁相解调辨识转动惯量 J 的精度
+ */
 static void test_calib_inertia_e2e(void)
 {
 	sim_pmsm_t sim;
@@ -370,12 +451,26 @@ static void test_calib_inertia_e2e(void)
 
 /* ==================== 5. 无电流采样电压型 FOC 闭环仿真测试 ==================== */
 
+/**
+ * vmodel_enc_init() - 电压型 FOC 测试专用编码器初始化回调桩
+ * @ctx: sim_pmsm_t 仿真模型上下文指针（未使用）
+ *
+ * Return: FOC_OK 表示初始化成功
+ */
 static foc_err_t vmodel_enc_init(void *ctx)
 {
 	(void)ctx;
 	return FOC_OK;
 }
 
+/**
+ * vmodel_enc_read() - 电压型 FOC 测试专用编码器原始计数读取回调
+ * @ctx: sim_pmsm_t 仿真模型上下文指针
+ * @raw: 输出单圈编码器计数值指针（范围 0 ~ CPR-1）
+ * @valid: 输出有效标志指针（恒置为 true）
+ *
+ * Return: FOC_OK 表示读取成功
+ */
 static foc_err_t vmodel_enc_read(void *ctx, uint32_t *raw, bool *valid)
 {
 	*raw = sim_pmsm_get_encoder_count((const sim_pmsm_t *)ctx);
@@ -383,11 +478,20 @@ static foc_err_t vmodel_enc_read(void *ctx, uint32_t *raw, bool *valid)
 	return FOC_OK;
 }
 
+/**
+ * vmodel_enc_cpr() - 电压型 FOC 测试专用编码器 CPR 查询回调
+ * @ctx: sim_pmsm_t 仿真模型上下文指针
+ *
+ * Return: 每圈计数脉冲数（单位：counts/rev）
+ */
 static uint32_t vmodel_enc_cpr(const void *ctx)
 {
 	return ((const sim_pmsm_t *)ctx)->cfg.encoder_cpr;
 }
 
+/**
+ * test_voltage_model_closedloop() - 验证无电流采样硬件下电压型 FOC 速度抗扰与 S 型位置规划跟踪
+ */
 static void test_voltage_model_closedloop(void)
 {
 	/* 模拟无电流采样电阻硬件：get_phase_currents 置 NULL，全靠电机稳态模型前馈驱动 */
@@ -458,6 +562,11 @@ static void test_voltage_model_closedloop(void)
 	}
 }
 
+/**
+ * main() - 无感切环、离线参数/编码器/惯量自校准与电压型 FOC 端到端测试入口
+ *
+ * Return: 全部测试用例通过返回 EXIT_SUCCESS，存在失败返回 EXIT_FAILURE
+ */
 int main(void)
 {
 	test_sensorless_startup(false);

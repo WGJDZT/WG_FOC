@@ -16,6 +16,14 @@ typedef struct {
 	size_t tx_len;
 } mock_comm_t;
 
+/**
+ * mock_send() - 模拟串口发送回调，将协议回复字节追加至内存缓冲区
+ * @ctx: mock_comm_t 模拟通信上下文指针
+ * @data: 待发送字节数组指针
+ * @len: 待发送字节长度（单位：byte）
+ *
+ * Return: 本次接收处理的字节数（固定返回 len）
+ */
 static size_t mock_send(void *ctx, const uint8_t *data, size_t len)
 {
 	mock_comm_t *c = (mock_comm_t *)ctx;
@@ -27,6 +35,14 @@ static size_t mock_send(void *ctx, const uint8_t *data, size_t len)
 	return len;
 }
 
+/**
+ * mock_recv() - 模拟串口接收空桩回调（本测试通过 feed_bytes 主动注入报文）
+ * @ctx: mock_comm_t 模拟通信上下文指针（未使用）
+ * @buf: 接收缓冲区指针（未使用）
+ * @max_len: 缓冲区最大容量（单位：byte，未使用）
+ *
+ * Return: 恒返回 0 表示无异步接收数据
+ */
 static size_t mock_recv(void *ctx, uint8_t *buf, size_t max_len)
 {
 	(void)ctx;
@@ -40,6 +56,14 @@ static const foc_comm_ops_t k_mock_comm_ops = {.send = mock_send, .recv = mock_r
 /* 用于测试 IAP 端口 0x08 的内存模拟 Flash */
 static uint8_t g_mock_flash[256];
 
+/**
+ * mock_flash_erase() - 模拟 IAP 端口 0x08 的 Flash 擦除操作（将目标区间置 0xFF）
+ * @ctx: 钩子上下文指针（未使用）
+ * @addr: 目标擦除起始地址（本桩忽略基址，从模拟区偏移 0 开始）
+ * @len: 擦除长度（单位：byte，上限 256）
+ *
+ * Return: FOC_OK 表示成功，FOC_ERR_INVALID_ARG 表示长度超出模拟 Flash 容量
+ */
 static foc_err_t mock_flash_erase(void *ctx, uint32_t addr, uint32_t len)
 {
 	(void)ctx;
@@ -50,6 +74,15 @@ static foc_err_t mock_flash_erase(void *ctx, uint32_t addr, uint32_t len)
 	return FOC_OK;
 }
 
+/**
+ * mock_flash_write() - 模拟 IAP 端口 0x08 的 Flash 写入操作
+ * @ctx: 钩子上下文指针（未使用）
+ * @addr: 写入目标地址（取低 8 位映射到 256 字节模拟 Flash）
+ * @data: 待写入源数据缓冲区指针
+ * @len: 写入字节数（单位：byte）
+ *
+ * Return: FOC_OK 表示成功，FOC_ERR_INVALID_ARG 表示写入区间越界
+ */
 static foc_err_t mock_flash_write(void *ctx, uint32_t addr, const uint8_t *data, size_t len)
 {
 	uint32_t off = addr & 0xFFU;
@@ -61,6 +94,15 @@ static foc_err_t mock_flash_write(void *ctx, uint32_t addr, const uint8_t *data,
 	return FOC_OK;
 }
 
+/**
+ * mock_flash_read() - 模拟 IAP 端口 0x08 的 Flash 读取操作
+ * @ctx: 钩子上下文指针（未使用）
+ * @addr: 读取起始地址（取低 8 位映射到 256 字节模拟 Flash）
+ * @data: 输出数据缓冲区指针
+ * @len: 读取字节数（单位：byte）
+ *
+ * Return: FOC_OK 表示成功，FOC_ERR_INVALID_ARG 表示读取区间越界
+ */
 static foc_err_t mock_flash_read(void *ctx, uint32_t addr, uint8_t *data, size_t len)
 {
 	uint32_t off = addr & 0xFFU;
@@ -72,6 +114,14 @@ static foc_err_t mock_flash_read(void *ctx, uint32_t addr, uint8_t *data, size_t
 	return FOC_OK;
 }
 
+/**
+ * check_bytes() - 逐字节比对协议回包与期望向量，不匹配时累计失败计数
+ * @actual: 实际输出字节序列指针
+ * @act_len: 实际输出字节长度（单位：byte）
+ * @expected: 期望字节序列指针
+ * @exp_len: 期望字节长度（单位：byte）
+ * @msg: 断言失败时打印的用例描述字符串
+ */
 static void check_bytes(const uint8_t *actual, size_t act_len, const uint8_t *expected,
 			size_t exp_len, const char *msg)
 {
@@ -81,6 +131,11 @@ static void check_bytes(const uint8_t *actual, size_t act_len, const uint8_t *ex
 	}
 }
 
+/**
+ * main() - KPCD Rev4.4 协议逐字节单元测试入口，校验信息查询、寄存器、快通道、静音与 IAP 向量
+ *
+ * Return: 全部测试向量通过返回 EXIT_SUCCESS，存在失败返回 EXIT_FAILURE
+ */
 int main(void)
 {
 	mock_comm_t comm_ctx = {0};

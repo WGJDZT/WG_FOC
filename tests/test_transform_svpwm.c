@@ -19,6 +19,13 @@
 
 static int g_failures = 0;
 
+/**
+ * check_near() - 校验浮点测量值是否在期望值允许误差范围内，超差时累加失败计数
+ * @actual: 实际观测值
+ * @expected: 期望参考值
+ * @tol: 允许绝对误差容限（须 >= 0）
+ * @msg: 断言失败时打印的测试项描述字符串
+ */
 static void check_near(float actual, float expected, float tol, const char *msg)
 {
 	if (fabsf(actual - expected) > tol) {
@@ -28,6 +35,9 @@ static void check_near(float actual, float expected, float tol, const char *msg)
 	}
 }
 
+/**
+ * test_trig_and_wrap() - 单元测试快速正余弦查表精度及 2*pi / pi 角度归一化函数
+ */
 static void test_trig_and_wrap(void)
 {
 	int i;
@@ -50,6 +60,9 @@ static void test_trig_and_wrap(void)
 		   "wrap_pi 溢出归一化");
 }
 
+/**
+ * test_clarke_park_invertibility() - 单元测试 Clarke/Park 正反变换一致性与可逆精度
+ */
 static void test_clarke_park_invertibility(void)
 {
 	int i;
@@ -89,6 +102,9 @@ static void test_clarke_park_invertibility(void)
 	}
 }
 
+/**
+ * test_svpwm_sectors_and_line_voltage() - 单元测试 SVPWM 全 6 扇区遍历与等效相电压还原精度
+ */
 static void test_svpwm_sectors_and_line_voltage(void)
 {
 	const float v_bus_f = 24.0f;
@@ -141,6 +157,9 @@ static void test_svpwm_sectors_and_line_voltage(void)
 	}
 }
 
+/**
+ * test_pid_step_response() - 单元测试一阶惯性对象下 PID 控制器的单位阶跃稳态跟踪精度
+ */
 static void test_pid_step_response(void)
 {
 	const float dt = 0.001f;
@@ -158,6 +177,9 @@ static void test_pid_step_response(void)
 	check_near(y, 1.0f, 2e-2f, "PID 阶跃稳态跟踪");
 }
 
+/**
+ * test_compensation_algorithms() - 单元测试死区补偿、静/库仑/粘滞摩擦前馈与齿槽转矩查表插值
+ */
 static void test_compensation_algorithms(void)
 {
 	foc_comp_t comp;
@@ -199,11 +221,20 @@ static void test_compensation_algorithms(void)
 	check_near(FOC_TO_FLOAT(iq_c), -1.0f, 3e-2f, "齿槽补偿 3*pi/2 谷值插值");
 }
 
+/**
+ * pos_to_rad_d() - 将多圈位置结构体展开为双精度累计机械弧度
+ * @p: 多圈位置结构体只读指针（包含整圈数 turns 与单圈角 angle）
+ *
+ * Return: 展开后的累计机械角度（单位：rad）
+ */
 static double pos_to_rad_d(const foc_pos_t *p)
 {
 	return (double)p->turns * 6.28318530717958647692 + (double)FOC_TO_FLOAT(p->angle);
 }
 
+/**
+ * test_scurve_and_trapezoid_traj() - 单元测试梯形与 S 型加加速度受限轨迹规划的到位精度与超调
+ */
 static void test_scurve_and_trapezoid_traj(void)
 {
 	const struct {
@@ -250,12 +281,21 @@ static void test_scurve_and_trapezoid_traj(void)
 
 static foc_real_t g_test_motor_temp = FOC_R(25.0);
 
+/**
+ * stub_get_motor_temp() - 返回测试可控电机绕组温度的 ADC 回调桩
+ * @ctx: ADC 上下文指针（未使用）
+ *
+ * Return: 当前测试设定的电机温度 g_test_motor_temp（单位：°C）
+ */
 static foc_real_t stub_get_motor_temp(void *ctx)
 {
 	(void)ctx;
 	return g_test_motor_temp;
 }
 
+/**
+ * test_thermal_derating_and_rs_temp_comp() - 单元测试温升线性软降额曲线与定子铜阻 Rs 在线温补
+ */
 static void test_thermal_derating_and_rs_temp_comp(void)
 {
 	/* 1. 温升软降额线性曲线验证 */
@@ -323,6 +363,14 @@ typedef struct {
 	uint32_t tx_calls;
 } scope_mock_tx_t;
 
+/**
+ * scope_mock_write() - 模拟示波器串口发送回调，记录发送字节与调用次数
+ * @ctx: scope_mock_tx_t 模拟发送缓冲区上下文指针
+ * @data: 待发送字节数组指针
+ * @len: 待发送字节长度（单位：byte）
+ *
+ * Return: 本次接收处理的字节数（固定返回 len）
+ */
 static size_t scope_mock_write(void *ctx, const uint8_t *data, size_t len)
 {
 	scope_mock_tx_t *tx = (scope_mock_tx_t *)ctx;
@@ -335,6 +383,9 @@ static size_t scope_mock_write(void *ctx, const uint8_t *data, size_t len)
 	return len;
 }
 
+/**
+ * test_scope_spsc_ring() - 单元测试 VOFA+ JustFloat SPSC 环形缓冲满队丢帧计数与批量排空
+ */
 static void test_scope_spsc_ring(void)
 {
 	static const foc_comm_ops_t comm_ops = {.send = scope_mock_write};
@@ -375,6 +426,9 @@ static void test_scope_spsc_ring(void)
 	}
 }
 
+/**
+ * test_motor_model_and_voltage_envelope() - 单元测试电机稳态电压/电流互解可逆性与安全电压包络限幅
+ */
 static void test_motor_model_and_voltage_envelope(void)
 {
 	foc_motor_param_t p;
@@ -412,6 +466,11 @@ static void test_motor_model_and_voltage_envelope(void)
 	check_near(FOC_TO_FLOAT(u_dq.q), uq_lim_exp, 3e-2f, "高速反电势平移安全电压包络");
 }
 
+/**
+ * main() - 数学库、坐标变换、SVPWM、PID、补偿、轨迹规划、热保护、示波器与电机模型单元测试入口
+ *
+ * Return: 全部单元测试通过返回 EXIT_SUCCESS，存在失败返回 EXIT_FAILURE
+ */
 int main(void)
 {
 	test_trig_and_wrap();
