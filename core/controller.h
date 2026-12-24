@@ -78,11 +78,16 @@ typedef struct {
 
 	/* 运行态标志与遥测快照 */
 	bool pwm_enabled;
+	bool mode_changed; /* 运行态切换模式标记，触发中环无扰切换 */
 	foc_telemetry_t tel;
 } foc_motor_t;
 
 void foc_controller_default_cfg(foc_controller_cfg_t *cfg);
 foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg);
+
+/* 临界区进入/退出（供慢环协议/应用层原子修改共享控制参数，未挂载 hal_time 时退化为空操作） */
+uint32_t foc_controller_lock(const foc_motor_t *m);
+void foc_controller_unlock(const foc_motor_t *m, uint32_t key);
 
 /* 注册快/中环校准钩子 */
 void foc_controller_set_calib_hook(foc_motor_t *m, foc_calib_fast_hook_t hook, void *ctx);

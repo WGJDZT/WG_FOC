@@ -8,17 +8,27 @@
 #include "core/transform.h"
 
 /* 可选硬件中断临界区保护（未挂载 hal_time 时自动退化为空操作） */
-static inline uint32_t lock_irq(const foc_motor_t *m)
+uint32_t foc_controller_lock(const foc_motor_t *m)
 {
 	if (m != NULL && m->hal_time.ops != NULL && m->hal_time.ops->enter_critical != NULL)
 		return m->hal_time.ops->enter_critical(m->hal_time.ctx);
 	return 0U;
 }
 
-static inline void unlock_irq(const foc_motor_t *m, uint32_t primask)
+void foc_controller_unlock(const foc_motor_t *m, uint32_t key)
 {
 	if (m != NULL && m->hal_time.ops != NULL && m->hal_time.ops->exit_critical != NULL)
-		m->hal_time.ops->exit_critical(m->hal_time.ctx, primask);
+		m->hal_time.ops->exit_critical(m->hal_time.ctx, key);
+}
+
+static inline uint32_t lock_irq(const foc_motor_t *m)
+{
+	return foc_controller_lock(m);
+}
+
+static inline void unlock_irq(const foc_motor_t *m, uint32_t primask)
+{
+	foc_controller_unlock(m, primask);
 }
 
 static void set_pwm_output(foc_motor_t *m, bool enable)
@@ -251,7 +261,17 @@ static void medium_run_outer_loop(foc_motor_t *m, foc_real_t dt)
 	if (m->fsm.state != FOC_STATE_RUNNING)
 		return;
 
+	/* 运行态切换模式时执行无扰切换：对齐轨迹与外环积分状态 */
+	if (m->mode_changed) {
+		m->mode_changed = false;
+		foc_ctrl_path_reset_outer(&m->ctrl, &cur_pos, m->tel.mech_speed);
+	}
+
 	switch (m->mode) {
+	case FOC_MODE_DISABLED:
+		m->tel.i_dq_ref.d = FOC_ZERO;
+		m->tel.i_dq_ref.q = FOC_ZERO;
+		break;
 	case FOC_MODE_TORQUE_IQ:
 		m->tel.i_dq_ref.d = foc_clamp(m->target_i_dq.d, -m->param.i_max, m->param.i_max);
 		m->tel.i_dq_ref.q = foc_clamp(m->target_i_dq.q, -m->param.i_max, m->param.i_max);
@@ -397,9 +417,10 @@ void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 	foc_clarke_3ph(&m->tel.i_abc, &m->tel.i_ab);
 	fast_update_sensor(m, dt);
 
-	/* 3. 状态分发与母线瞬时超压临时抑止 */
+	/* 3. 状态分发与母线瞬时超压/禁用模式临时抑止 */
 	st = m->fsm.state;
-	if (st == FOC_STATE_IDLE || st == FOC_STATE_FAULT || m->monitor.ov_temp_inhibit) {
+	if (st == FOC_STATE_IDLE || st == FOC_STATE_FAULT || m->monitor.ov_temp_inhibit ||
+	    (st == FOC_STATE_RUNNING && m->mode == FOC_MODE_DISABLED)) {
 		set_pwm_output(m, false);
 		apply_zero_duty(m);
 		return;
@@ -458,36 +479,55 @@ void foc_controller_medium_tick(foc_motor_t *m, foc_real_t dt)
 
 foc_err_t foc_enable(foc_motor_t *m)
 {
+	uint32_t key;
+	foc_err_t err;
+
 	if (m == NULL)
 		return FOC_ERR_INVALID_ARG;
-	return foc_fsm_request_state(&m->fsm, FOC_STATE_RUNNING);
+	key = lock_irq(m);
+	err = foc_fsm_request_state(&m->fsm, FOC_STATE_RUNNING);
+	unlock_irq(m, key);
+	return err;
 }
 
 void foc_disable(foc_motor_t *m)
 {
+	uint32_t key;
+
 	if (m == NULL)
 		return;
+	key = lock_irq(m);
 	(void)foc_fsm_request_state(&m->fsm, FOC_STATE_IDLE);
+	unlock_irq(m, key);
 }
 
 foc_err_t foc_clear_fault(foc_motor_t *m)
 {
 	uint32_t key;
+	foc_err_t err;
 
 	if (m == NULL)
 		return FOC_ERR_INVALID_ARG;
 	key = lock_irq(m);
 	foc_fault_clear_all(&m->fault);
 	foc_monitor_reset(&m->monitor);
+	err = foc_fsm_request_state(&m->fsm, FOC_STATE_IDLE);
 	unlock_irq(m, key);
-	return foc_fsm_request_state(&m->fsm, FOC_STATE_IDLE);
+	return err;
 }
 
 foc_err_t foc_set_mode(foc_motor_t *m, foc_ctrl_mode_t mode)
 {
+	uint32_t key;
+
 	if (m == NULL)
 		return FOC_ERR_INVALID_ARG;
-	m->mode = mode;
+	key = lock_irq(m);
+	if (m->mode != mode) {
+		m->mode = mode;
+		m->mode_changed = true;
+	}
+	unlock_irq(m, key);
 	return FOC_OK;
 }
 
@@ -529,9 +569,15 @@ void foc_set_target_idq(foc_motor_t *m, foc_real_t id, foc_real_t iq)
 
 void foc_set_target_speed(foc_motor_t *m, foc_real_t mech_rad_s)
 {
+	uint32_t key;
+	foc_real_t spd;
+
 	if (m == NULL)
 		return;
-	m->target_speed = foc_clamp(mech_rad_s, -m->param.speed_max, m->param.speed_max);
+	spd = foc_clamp(mech_rad_s, -m->param.speed_max, m->param.speed_max);
+	key = lock_irq(m);
+	m->target_speed = spd;
+	unlock_irq(m, key);
 }
 
 void foc_set_target_pos(foc_motor_t *m, foc_real_t mech_rad)

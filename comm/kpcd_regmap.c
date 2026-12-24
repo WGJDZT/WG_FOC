@@ -394,11 +394,13 @@ static void apply_hall_and_anticog_regs(kpcd_regmap_t *rm, uint16_t offset, size
 	if (rm->motor != NULL && range_overlaps(offset, len, KPCD_REG_ANTICOG_EN, 8U)) {
 		float cur_scale = get_cur_scale(rm);
 		uint16_t max_iq_cnt = kpcd_rd_u16(&rm->mem[KPCD_REG_ANTICOG_MAX_IQ]);
+		uint32_t key = foc_controller_lock(rm->motor);
 
 		rm->motor->comp.anticog.enabled = (rm->mem[KPCD_REG_ANTICOG_EN] != 0U);
 		rm->motor->comp.anticog.max_iq = FOC_FROM_FLOAT((float)max_iq_cnt * cur_scale);
 		rm->motor->comp.anticog.ratio_vq = kpcd_rd_u16(&rm->mem[KPCD_REG_ANTICOG_RATIO_VQ]);
 		kpcd_wr_u16(&rm->mem[KPCD_REG_ANTICOG_CRC], rm->motor->comp.anticog.table_crc);
+		foc_controller_unlock(rm->motor, key);
 	}
 }
 
@@ -406,12 +408,14 @@ static void apply_protection_regs(kpcd_regmap_t *rm, uint16_t offset, size_t len
 {
 	foc_monitor_cfg_t *mc;
 	float cur_scale;
+	uint32_t key;
 
 	if (rm->motor == NULL || !range_overlaps(offset, len, KPCD_REG_OCP_FAST, 22U))
 		return;
 
 	mc = &rm->motor->monitor.cfg;
 	cur_scale = get_cur_scale(rm);
+	key = foc_controller_lock(rm->motor);
 	if (range_overlaps(offset, len, KPCD_REG_OCP_FAST, 2U))
 		mc->i_over_limit =
 		    FOC_FROM_FLOAT((float)kpcd_rd_u16(&rm->mem[KPCD_REG_OCP_FAST]) * cur_scale);
@@ -439,18 +443,21 @@ static void apply_protection_regs(kpcd_regmap_t *rm, uint16_t offset, size_t len
 	if (range_overlaps(offset, len, KPCD_REG_TEMP_ERR, 2U))
 		mc->temp_motor_max =
 		    FOC_FROM_FLOAT((float)kpcd_rd_u16(&rm->mem[KPCD_REG_TEMP_ERR]) * 0.1f);
+	foc_controller_unlock(rm->motor, key);
 }
 
 static void apply_pid_and_imp_regs(kpcd_regmap_t *rm, uint16_t offset, size_t len)
 {
 	foc_motor_t *m = rm->motor;
 	float cur_scale;
+	uint32_t key;
 
 	if (m == NULL ||
 	    !range_overlaps(offset, len, KPCD_REG_PID_POS_KP, 0x0250U - KPCD_REG_PID_POS_KP))
 		return;
 
 	cur_scale = get_cur_scale(rm);
+	key = foc_controller_lock(m);
 	if (range_overlaps(offset, len, KPCD_REG_PID_POS_KP, 8U)) {
 		foc_ctrl_path_set_pos_gains(
 		    &m->ctrl, FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_POS_KP])),
@@ -496,6 +503,7 @@ static void apply_pid_and_imp_regs(kpcd_regmap_t *rm, uint16_t offset, size_t le
 		    &m->ctrl, false, FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_ID_KP])),
 		    FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_ID_KI])));
 	}
+	foc_controller_unlock(m, key);
 
 	if (range_overlaps(offset, len, KPCD_REG_IMP_KP, 8U)) {
 		float imp_kp_si =
@@ -521,6 +529,8 @@ static void apply_tp_state_and_targets(kpcd_regmap_t *rm, uint16_t offset, size_
 
 	/* 梯形规划器参数与最大跟随误差 (0x0150..0x0163) */
 	if (range_overlaps(offset, len, KPCD_REG_TP_POS, 20U)) {
+		uint32_t key = foc_controller_lock(m);
+
 		if (traj != NULL && range_overlaps(offset, len, KPCD_REG_TP_SPEED, 4U)) {
 			float tp_spd =
 			    (float)kpcd_rd_u32(&rm->mem[KPCD_REG_TP_SPEED]) * KPCD_COUNTS_TO_RAD;
@@ -548,6 +558,7 @@ static void apply_tp_state_and_targets(kpcd_regmap_t *rm, uint16_t offset, size_
 
 			m->monitor.cfg.tp_max_err = FOC_FROM_FLOAT(tp_err);
 		}
+		foc_controller_unlock(m, key);
 		if (range_overlaps(offset, len, KPCD_REG_TP_POS, 4U) &&
 		    rm->mem[KPCD_REG_STATE] == KPCD_STATE_TP_PROFILE) {
 			int32_t tp_cnt =
