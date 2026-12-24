@@ -1,5 +1,5 @@
 /*
- * foc_app.c - 顶层应用编排实现（装配硬件接口、有感编码器、自校准与 KPCD 协议）
+ * foc_app.c - 顶层应用编排实现（兼容磁编码器与线性霍尔两种电角度来源）
  */
 
 #include "foc_app.h"
@@ -47,14 +47,24 @@ static void app_calib_fast_hook(void *calib_ctx, foc_state_t state, const foc_te
 			foc_fsm_notify_calib_result(&app->motor.fsm, ok);
 		}
 	} else if (state == FOC_STATE_CALIB_ENCODER) {
+		foc_real_t raw_ang = (app->elec_sensor_type == FOC_ELEC_SENSOR_LINEAR_HALL)
+					 ? app->linear_hall.hall_angle
+					 : tel->mech_angle;
+
 		*use_override = true;
-		if (foc_calib_encoder_step(&app->cal_encoder, tel->mech_angle, u_ab_override, dt)) {
+		if (foc_calib_encoder_step(&app->cal_encoder, raw_ang, u_ab_override, dt)) {
 			bool ok = (app->cal_encoder.stage == FOC_ECAL_DONE);
 
 			if (ok) {
-				foc_encoder_set_calibration(&app->encoder,
-							    app->cal_encoder.detected_dir,
-							    app->cal_encoder.detected_elec_offset);
+				if (app->elec_sensor_type == FOC_ELEC_SENSOR_LINEAR_HALL) {
+					foc_linear_hall_set_calibration(
+					    &app->linear_hall, app->cal_encoder.detected_dir,
+					    app->cal_encoder.detected_elec_offset);
+				} else {
+					foc_encoder_set_calibration(
+					    &app->encoder, app->cal_encoder.detected_dir,
+					    app->cal_encoder.detected_elec_offset);
+				}
 				app->params.encoder_dir = app->cal_encoder.detected_dir;
 				app->params.elec_offset =
 				    FOC_TO_FLOAT(app->cal_encoder.detected_elec_offset);
@@ -69,7 +79,6 @@ static void app_calib_fast_hook(void *calib_ctx, foc_state_t state, const foc_te
 foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 {
 	float fast_hz, med_hz;
-	foc_encoder_cfg_t enc_cfg;
 	foc_controller_cfg_t ctrl_cfg;
 	foc_err_t err;
 
@@ -78,19 +87,11 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	memset(app, 0, sizeof(*app));
 	foc_param_set_defaults(&app->params);
 
+	app->elec_sensor_type = hw->elec_sensor_type;
 	fast_hz = (hw->fast_loop_hz > 0.0f) ? hw->fast_loop_hz : 20000.0f;
 	med_hz = (hw->medium_loop_hz > 0.0f) ? hw->medium_loop_hz : 1000.0f;
 	app->fast_dt = FOC_FROM_FLOAT(1.0f / fast_hz);
 	app->medium_dt = FOC_FROM_FLOAT(1.0f / med_hz);
-
-	foc_encoder_default_cfg(&enc_cfg);
-	enc_cfg.hal = hw->hal_encoder;
-	enc_cfg.pole_pairs = app->params.pole_pairs;
-	enc_cfg.direction = app->params.encoder_dir;
-	enc_cfg.elec_offset = FOC_FROM_FLOAT(app->params.elec_offset);
-	err = foc_encoder_init(&app->encoder, &enc_cfg);
-	if (err != FOC_OK)
-		return err;
 
 	foc_controller_default_cfg(&ctrl_cfg);
 	ctrl_cfg.motor_param.pole_pairs = app->params.pole_pairs;
@@ -100,7 +101,34 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	ctrl_cfg.motor_param.flux_linkage = FOC_FROM_FLOAT(app->params.flux_linkage);
 	ctrl_cfg.hal_pwm = hw->hal_pwm;
 	ctrl_cfg.hal_adc = hw->hal_adc;
-	ctrl_cfg.sensor = foc_encoder_as_sensor(&app->encoder);
+
+	/* 按配置选择磁编码器或线性霍尔作为 FOC 电角度源 */
+	if (hw->elec_sensor_type == FOC_ELEC_SENSOR_LINEAR_HALL) {
+		foc_linear_hall_cfg_t lh_cfg;
+
+		foc_linear_hall_default_cfg(&lh_cfg);
+		lh_cfg.hal = hw->hal_encoder;
+		lh_cfg.mode = hw->lhall_mode;
+		lh_cfg.pole_pairs = app->params.pole_pairs;
+		lh_cfg.direction = app->params.encoder_dir;
+		lh_cfg.elec_offset = FOC_FROM_FLOAT(app->params.elec_offset);
+		err = foc_linear_hall_init(&app->linear_hall, &lh_cfg);
+		if (err != FOC_OK)
+			return err;
+		ctrl_cfg.sensor = foc_linear_hall_as_sensor(&app->linear_hall);
+	} else {
+		foc_encoder_cfg_t enc_cfg;
+
+		foc_encoder_default_cfg(&enc_cfg);
+		enc_cfg.hal = hw->hal_encoder;
+		enc_cfg.pole_pairs = app->params.pole_pairs;
+		enc_cfg.direction = app->params.encoder_dir;
+		enc_cfg.elec_offset = FOC_FROM_FLOAT(app->params.elec_offset);
+		err = foc_encoder_init(&app->encoder, &enc_cfg);
+		if (err != FOC_OK)
+			return err;
+		ctrl_cfg.sensor = foc_encoder_as_sensor(&app->encoder);
+	}
 
 	err = foc_controller_init(&app->motor, &ctrl_cfg);
 	if (err != FOC_OK)
@@ -108,6 +136,8 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	foc_controller_set_calib_hook(&app->motor, app_calib_fast_hook, app);
 
 	foc_protocol_init(&app->proto, hw->comm, &app->motor);
+	if (hw->elec_sensor_type == FOC_ELEC_SENSOR_LINEAR_HALL)
+		foc_protocol_set_linear_hall(&app->proto, &app->linear_hall);
 #if FOC_ENABLE_SCOPE
 	foc_scope_init(&app->scope, hw->comm, 20U);
 #endif
@@ -129,7 +159,10 @@ foc_err_t foc_app_start_encoder_calib(foc_app_t *app)
 	if (app == NULL)
 		return FOC_ERR_INVALID_ARG;
 	foc_calib_encoder_default_cfg(&cfg);
-	cfg.pole_pairs = app->motor.param.pole_pairs;
+	/* 线性霍尔直接输出电周期磁角度，校准时等效极对数为 1 */
+	cfg.pole_pairs = (app->elec_sensor_type == FOC_ELEC_SENSOR_LINEAR_HALL)
+			     ? 1U
+			     : app->motor.param.pole_pairs;
 	foc_calib_encoder_start(&app->cal_encoder, &cfg);
 	return foc_fsm_request_state(&app->motor.fsm, FOC_STATE_CALIB_ENCODER);
 }

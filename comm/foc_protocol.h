@@ -16,6 +16,7 @@
 
 #include "foc_comm_if.h"
 #include "foc_controller.h"
+#include "foc_linear_hall.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -65,6 +66,10 @@ extern "C" {
 #define KPCD_REG_QXCHG_RET (0x0074U)	   /* {u16,u16}[5]: 快速读返回寄存器列表 */
 #define KPCD_REG_NOMINAL_VOLTAGE (0x00A0U) /* u16: 额定工作电压 (0.1 V) */
 #define KPCD_REG_CUR_SCALE (0x00A4U)	   /* f32 (R): 电流 counts 转安培系数 */
+#define KPCD_REG_HALL_CALI (0x00B0U)	   /* u8: 为 1 校准线性霍尔数值范围 */
+#define KPCD_REG_HALL_A_RANGE (0x00B2U)	   /* u16[2]: Hall A 标定范围 [min, max] */
+#define KPCD_REG_HALL_B_RANGE (0x00B6U)	   /* u16[2]: Hall B 标定范围 [min, max] */
+#define KPCD_REG_HALL_C_RANGE (0x00BAU)	   /* u16[2]: Hall C 标定范围 [min, max] */
 #define KPCD_REG_BIAS_ENCODER (0x00F2U)	   /* u16: 编码器电角度零偏 (counts) */
 #define KPCD_REG_BIAS_POS (0x00F4U)	   /* i32: 输出轴位置零偏 (counts) */
 #define KPCD_REG_POS_IN_MIN (0x00F8U)	   /* i32: 输入位置限幅下限 (counts) */
@@ -123,6 +128,10 @@ extern "C" {
 #define KPCD_REG_TGT_ELEC_ANGLE (0x0450U) /* u16 (R): 当前目标电角度 (counts) */
 #define KPCD_REG_TGT_IQ_FF (0x0452U)	  /* i16: 阻抗模式前馈电流 Iq (counts) */
 
+#define KPCD_REG_HALL_ANGLE (0x0480U)	/* u16 (R): 线性霍尔磁角度 (counts, 65536=360度) */
+#define KPCD_REG_HALL_A (0x0482U)	/* u16 (R): Hall A 传感器原始值 */
+#define KPCD_REG_HALL_B (0x0484U)	/* u16 (R): Hall B 传感器原始值 */
+#define KPCD_REG_HALL_C (0x0486U)	/* u16 (R): Hall C 传感器原始值 */
 #define KPCD_REG_MEAS_ENCODER (0x0490U) /* u16 (R): 单圈编码器位置 (counts) */
 #define KPCD_REG_MEAS_POS (0x0494U)	/* i32 (R): 当前多圈位置 (counts) */
 #define KPCD_REG_MEAS_SPEED (0x0498U)	/* i32 (R): 当前转速 (counts/s) */
@@ -157,6 +166,7 @@ typedef struct {
 typedef struct {
 	foc_comm_if_t comm;
 	foc_motor_t *motor;
+	foc_linear_hall_t *linear_hall; /* 可选线性霍尔实例（用于 hall_* 寄存器联动） */
 	kpcd_hooks_t hooks;
 
 	uint8_t mac;	       /* 本机单播地址（默认 0xFE） */
@@ -182,6 +192,9 @@ uint16_t kpcd_crc16(const uint8_t *data, size_t len);
 
 /* 初始化 KPCD Rev4.4 协议栈与默认 FOC Servo 寄存器表 */
 void foc_protocol_init(foc_protocol_t *proto, foc_comm_if_t comm, foc_motor_t *motor);
+
+/* 绑定可选线性霍尔实例，使能 KPCD hall_* 寄存器读写与范围标定 */
+void foc_protocol_set_linear_hall(foc_protocol_t *proto, foc_linear_hall_t *lh);
 
 /* 设置端口 01 返回的设备信息字符串 */
 void foc_protocol_set_info(foc_protocol_t *proto, const char *info_str);

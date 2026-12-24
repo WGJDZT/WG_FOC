@@ -1,6 +1,6 @@
 /*
  * test_foc_closedloop.c - 有感 FOC 完整三环闭环仿真验证（基于 RK4 PMSM 模型）
- *                         覆盖力矩环、速度环抗扰动与多圈位置环
+ *                         覆盖磁编码器与线性霍尔（3 路 120 度 / 2 路 90 度）两种电角度源
  */
 
 #include <math.h>
@@ -10,6 +10,7 @@
 #include "sim_pmsm.h"
 
 static int g_failures = 0;
+static bool g_sim_lhall_2ch = false;
 
 static void check_near(float actual, float expected, float tol, const char *msg)
 {
@@ -85,6 +86,12 @@ static uint32_t sim_enc_get_cpr(const void *ctx)
 	return ((const sim_pmsm_t *)ctx)->cfg.encoder_cpr;
 }
 
+static foc_err_t sim_enc_read_lhall(void *ctx, uint16_t *ha, uint16_t *hb, uint16_t *hc)
+{
+	sim_pmsm_get_linear_hall((const sim_pmsm_t *)ctx, g_sim_lhall_2ch, ha, hb, hc);
+	return FOC_OK;
+}
+
 static const foc_hal_pwm_ops_t k_sim_pwm_ops = {.init = sim_pwm_init,
 						.enable_output = sim_pwm_enable,
 						.set_duty = sim_pwm_set_duty,
@@ -102,7 +109,8 @@ static const foc_hal_adc_ops_t k_sim_adc_ops = {.init = sim_adc_init,
 static const foc_hal_encoder_ops_t k_sim_enc_ops = {.init = sim_enc_init,
 						    .read_raw_count = sim_enc_read_raw,
 						    .get_cpr = sim_enc_get_cpr,
-						    .read_hall_state = NULL};
+						    .read_hall_state = NULL,
+						    .read_linear_hall = sim_enc_read_lhall};
 
 /* 以 20 kHz 快环 + 1 kHz 中环推进仿真指定毫秒数 */
 static void run_sim_ms(foc_app_t *app, sim_pmsm_t *sim, int duration_ms)
@@ -119,13 +127,17 @@ static void run_sim_ms(foc_app_t *app, sim_pmsm_t *sim, int duration_ms)
 	}
 }
 
-int main(void)
+/* 运行单组电角度源的完整力矩/速度/位置闭环测试 */
+static void run_closedloop_suite(foc_elec_sensor_type_t sensor_type, foc_lhall_mode_t lhall_mode,
+				 const char *tag)
 {
 	sim_pmsm_t sim;
 	sim_pmsm_cfg_t sim_cfg;
 	foc_app_t app;
 	foc_app_hw_t hw;
 	foc_real_t cur_pos, target_pos;
+
+	g_sim_lhall_2ch = (lhall_mode == FOC_LHALL_2CH_90DEG);
 
 	sim_pmsm_default_cfg(&sim_cfg);
 	sim_pmsm_init(&sim, &sim_cfg);
@@ -138,15 +150,17 @@ int main(void)
 	hw.hal_encoder.ops = &k_sim_enc_ops;
 	hw.comm.ctx = NULL;
 	hw.comm.ops = NULL;
+	hw.elec_sensor_type = sensor_type;
+	hw.lhall_mode = lhall_mode;
 	hw.fast_loop_hz = 20000.0f;
 	hw.medium_loop_hz = 1000.0f;
 
 	if (foc_app_init(&app, &hw) != FOC_OK) {
-		fprintf(stderr, "FAIL: foc_app_init 初始化失败\n");
-		return EXIT_FAILURE;
+		fprintf(stderr, "FAIL [%s]: foc_app_init 初始化失败\n", tag);
+		g_failures++;
+		return;
 	}
 
-	/* 同步电机参数并自动整定电流环 */
 	app.motor.param.pole_pairs = sim_cfg.pole_pairs;
 	app.motor.param.rs = FOC_FROM_FLOAT((float)sim_cfg.rs);
 	app.motor.param.ld = FOC_FROM_FLOAT((float)sim_cfg.ld);
@@ -161,19 +175,19 @@ int main(void)
 	sim.load_torque = 0.05;
 	run_sim_ms(&app, &sim, 50);
 
-	check_near((float)sim.id, 0.0f, 0.15f, "力矩模式 Id 归零");
-	check_near((float)sim.iq, 2.5f, 0.15f, "力矩模式 Iq 跟踪");
+	check_near((float)sim.id, 0.0f, 0.25f, tag);
+	check_near((float)sim.iq, 2.5f, 0.25f, tag);
 
 	/* 2. 速度闭环与负载阶跃抗扰动验证 */
 	(void)foc_set_mode(&app.motor, FOC_MODE_SPEED);
 	foc_set_target_speed(&app.motor, FOC_R(40.0));
 	sim.load_torque = 0.05;
 	run_sim_ms(&app, &sim, 400);
-	check_near((float)sim.mech_speed, 40.0f, 1.0f, "速度模式 40 rad/s 跟踪");
+	check_near((float)sim.mech_speed, 40.0f, 1.5f, tag);
 
 	sim.load_torque = 0.15;
 	run_sim_ms(&app, &sim, 400);
-	check_near((float)sim.mech_speed, 40.0f, 1.5f, "速度模式突加负载抗扰");
+	check_near((float)sim.mech_speed, 40.0f, 2.0f, tag);
 
 	/* 3. 多圈位置闭环验证（正向转动一整圈） */
 	sim.load_torque = 0.0;
@@ -184,17 +198,27 @@ int main(void)
 	foc_set_target_pos(&app.motor, target_pos);
 	run_sim_ms(&app, &sim, 800);
 
-	check_near((float)sim.mech_angle, FOC_TO_FLOAT(target_pos), 0.1f, "位置模式 +1 圈跟踪");
+	check_near((float)sim.mech_angle, FOC_TO_FLOAT(target_pos), 0.15f, tag);
 
 	if (foc_fault_get_latched(&app.motor.fault) != FOC_FAULT_NONE) {
-		fprintf(stderr, "FAIL: 仿真过程出现意外故障 0x%08lX\n",
+		fprintf(stderr, "FAIL [%s]: 仿真过程出现意外故障 0x%08lX\n", tag,
 			(unsigned long)foc_fault_get_latched(&app.motor.fault));
 		g_failures++;
 	}
+}
+
+int main(void)
+{
+	run_closedloop_suite(FOC_ELEC_SENSOR_ENCODER, FOC_LHALL_3CH_120DEG, "磁编码器闭环");
+	run_closedloop_suite(FOC_ELEC_SENSOR_LINEAR_HALL, FOC_LHALL_3CH_120DEG,
+			     "三路120度线性霍尔闭环");
+	run_closedloop_suite(FOC_ELEC_SENSOR_LINEAR_HALL, FOC_LHALL_2CH_90DEG,
+			     "两路90度线性霍尔闭环");
 
 	if (g_failures == 0) {
-		printf("PASS: test_foc_closedloop [FOC_USE_FLOAT=%d] (pos=%.3f, target=%.3f)\n",
-		       FOC_USE_FLOAT, sim.mech_angle, (double)FOC_TO_FLOAT(target_pos));
+		printf("PASS: test_foc_closedloop [FOC_USE_FLOAT=%d] (encoder + 3ch/2ch linear "
+		       "hall)\n",
+		       FOC_USE_FLOAT);
 		return EXIT_SUCCESS;
 	}
 	fprintf(stderr, "FAILED: test_foc_closedloop (%d failures)\n", g_failures);

@@ -40,6 +40,9 @@ void sim_pmsm_init(sim_pmsm_t *sim, const sim_pmsm_cfg_t *cfg);
 void sim_pmsm_step(sim_pmsm_t *sim, double dt);
 void sim_pmsm_get_phase_currents(const sim_pmsm_t *sim, foc_abc_t *i_abc);
 uint32_t sim_pmsm_get_encoder_count(const sim_pmsm_t *sim);
+/* 输出模拟线性霍尔 ADC 原始值（use_2ch_90deg=false 为三路 120 度，true 为两路 90 度） */
+void sim_pmsm_get_linear_hall(const sim_pmsm_t *sim, bool use_2ch_90deg, uint16_t *ha, uint16_t *hb,
+			      uint16_t *hc);
 
 #ifdef __cplusplus
 }

@@ -1,5 +1,5 @@
 /*
- * foc_app.h - 顶层应用编排入口，整合控制器、编码器、校准、KPCD 协议与波形上报
+ * foc_app.h - 顶层应用编排入口，整合控制器、磁编/线性霍尔电角度源、校准与 KPCD 协议
  */
 
 #ifndef WG_FOC_APP_H
@@ -10,6 +10,7 @@
 #include "foc_calib_offset.h"
 #include "foc_controller.h"
 #include "foc_encoder.h"
+#include "foc_linear_hall.h"
 #include "foc_param_store.h"
 #include "foc_protocol.h"
 #include "foc_scope.h"
@@ -18,9 +19,17 @@
 extern "C" {
 #endif
 
+/* FOC 电角度传感器类型选择 */
+typedef enum {
+	FOC_ELEC_SENSOR_ENCODER = 0,	/* 磁编码器 / 正交编码器 */
+	FOC_ELEC_SENSOR_LINEAR_HALL = 1 /* 线性霍尔（三路 120 度或两路 90 度） */
+} foc_elec_sensor_type_t;
+
 typedef struct {
 	foc_motor_t motor;
+	foc_elec_sensor_type_t elec_sensor_type;
 	foc_encoder_t encoder;
+	foc_linear_hall_t linear_hall;
 	foc_calib_offset_t cal_offset;
 	foc_calib_motor_t cal_motor;
 	foc_calib_encoder_t cal_encoder;
@@ -36,8 +45,10 @@ typedef struct {
 	foc_hal_adc_t hal_adc;
 	foc_hal_encoder_t hal_encoder;
 	foc_comm_if_t comm;
-	float fast_loop_hz;   /* 快环频率 (Hz)，默认 20000 */
-	float medium_loop_hz; /* 中环频率 (Hz)，默认 1000 */
+	foc_elec_sensor_type_t elec_sensor_type; /* 电角度来源：磁编或线性霍尔 */
+	foc_lhall_mode_t lhall_mode; /* 线性霍尔布局：3 路 120 度 / 2 路 90 度 */
+	float fast_loop_hz;	     /* 快环频率 (Hz)，默认 20000 */
+	float medium_loop_hz;	     /* 中环频率 (Hz)，默认 1000 */
 } foc_app_hw_t;
 
 foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw);

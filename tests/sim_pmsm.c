@@ -157,3 +157,28 @@ uint32_t sim_pmsm_get_encoder_count(const sim_pmsm_t *sim)
 	cnt = (uint32_t)((wrapped / SIM_TWO_PI) * (double)sim->cfg.encoder_cpr);
 	return cnt % sim->cfg.encoder_cpr;
 }
+
+void sim_pmsm_get_linear_hall(const sim_pmsm_t *sim, bool use_2ch_90deg, uint16_t *ha, uint16_t *hb,
+			      uint16_t *hc)
+{
+	double th_e;
+
+	if (sim == NULL)
+		return;
+	th_e = sim->mech_angle * (double)sim->cfg.pole_pairs;
+	if (use_2ch_90deg) {
+		if (ha != NULL)
+			*ha = (uint16_t)(2048.0 + 1024.0 * cos(th_e));
+		if (hb != NULL)
+			*hb = (uint16_t)(2048.0 + 1024.0 * sin(th_e));
+		if (hc != NULL)
+			*hc = 2048U;
+	} else {
+		if (ha != NULL)
+			*ha = (uint16_t)(2048.0 + 1024.0 * cos(th_e));
+		if (hb != NULL)
+			*hb = (uint16_t)(2048.0 + 1024.0 * cos(th_e - SIM_TWO_PI / 3.0));
+		if (hc != NULL)
+			*hc = (uint16_t)(2048.0 + 1024.0 * cos(th_e + SIM_TWO_PI / 3.0));
+	}
+}

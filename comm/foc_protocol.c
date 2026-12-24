@@ -213,6 +213,19 @@ static void sync_motor_to_regs(foc_protocol_t *p)
 	p->reg_mem[KPCD_REG_TP_STATE] = (uint8_t)tp_st;
 	wr_i32(&p->reg_mem[KPCD_REG_TP_VEL_OUT],
 	       (int32_t)lrintf(FOC_TO_FLOAT(m->speed_pos_loop.traj.vel) * KPCD_RAD_TO_COUNTS));
+
+	/* 线性霍尔磁角度与三路原始值遥测 (0x0480..0x0486) */
+	if (p->linear_hall != NULL) {
+		uint16_t h_ang =
+		    (uint16_t)((uint32_t)lrintf(FOC_TO_FLOAT(p->linear_hall->hall_angle) *
+						KPCD_RAD_TO_COUNTS) &
+			       0xFFFFU);
+
+		wr_u16(&p->reg_mem[KPCD_REG_HALL_ANGLE], h_ang);
+		wr_u16(&p->reg_mem[KPCD_REG_HALL_A], p->linear_hall->raw_a);
+		wr_u16(&p->reg_mem[KPCD_REG_HALL_B], p->linear_hall->raw_b);
+		wr_u16(&p->reg_mem[KPCD_REG_HALL_C], p->linear_hall->raw_c);
+	}
 }
 
 static bool range_overlaps(uint16_t start, size_t len, uint16_t reg_addr, size_t reg_size)
@@ -243,6 +256,40 @@ static void apply_reg_write_side_effects(foc_protocol_t *p, uint16_t offset, siz
 		p->reg_mem[KPCD_REG_DO_REBOOT] = 0U;
 		if (p->hooks.on_reboot != NULL)
 			p->hooks.on_reboot(p->hooks.ctx, mode);
+	}
+
+	/* 线性霍尔范围标定启停 (0x00B0) 与标定范围写入 (0x00B2..0x00BD) */
+	if (p->linear_hall != NULL) {
+		if (range_overlaps(offset, len, KPCD_REG_HALL_CALI, 1U)) {
+			if (p->reg_mem[KPCD_REG_HALL_CALI] == 1U) {
+				foc_linear_hall_cali_start(p->linear_hall);
+			} else if (p->linear_hall->cali_active) {
+				if (foc_linear_hall_cali_stop(p->linear_hall)) {
+					wr_u16(&p->reg_mem[KPCD_REG_HALL_A_RANGE],
+					       p->linear_hall->cfg.range_a[0]);
+					wr_u16(&p->reg_mem[KPCD_REG_HALL_A_RANGE + 2U],
+					       p->linear_hall->cfg.range_a[1]);
+					wr_u16(&p->reg_mem[KPCD_REG_HALL_B_RANGE],
+					       p->linear_hall->cfg.range_b[0]);
+					wr_u16(&p->reg_mem[KPCD_REG_HALL_B_RANGE + 2U],
+					       p->linear_hall->cfg.range_b[1]);
+					wr_u16(&p->reg_mem[KPCD_REG_HALL_C_RANGE],
+					       p->linear_hall->cfg.range_c[0]);
+					wr_u16(&p->reg_mem[KPCD_REG_HALL_C_RANGE + 2U],
+					       p->linear_hall->cfg.range_c[1]);
+				}
+			}
+		}
+		if (range_overlaps(offset, len, KPCD_REG_HALL_A_RANGE, 12U)) {
+			uint16_t ra[2] = {rd_u16(&p->reg_mem[KPCD_REG_HALL_A_RANGE]),
+					  rd_u16(&p->reg_mem[KPCD_REG_HALL_A_RANGE + 2U])};
+			uint16_t rb[2] = {rd_u16(&p->reg_mem[KPCD_REG_HALL_B_RANGE]),
+					  rd_u16(&p->reg_mem[KPCD_REG_HALL_B_RANGE + 2U])};
+			uint16_t rc[2] = {rd_u16(&p->reg_mem[KPCD_REG_HALL_C_RANGE]),
+					  rd_u16(&p->reg_mem[KPCD_REG_HALL_C_RANGE + 2U])};
+
+			foc_linear_hall_set_ranges(p->linear_hall, ra, rb, rc);
+		}
 	}
 
 	if (p->motor == NULL)
@@ -817,6 +864,21 @@ void foc_protocol_init(foc_protocol_t *proto, foc_comm_if_t comm, foc_motor_t *m
 	(void)strncpy(proto->info_str, "M: wgfoc; S: 00000001; HW: v1.0; BL: v1.0; SW: v1.0",
 		      sizeof(proto->info_str) - 1U);
 	init_default_reg_table(proto);
+}
+
+void foc_protocol_set_linear_hall(foc_protocol_t *proto, foc_linear_hall_t *lh)
+{
+	if (proto == NULL)
+		return;
+	proto->linear_hall = lh;
+	if (lh != NULL) {
+		wr_u16(&proto->reg_mem[KPCD_REG_HALL_A_RANGE], lh->cfg.range_a[0]);
+		wr_u16(&proto->reg_mem[KPCD_REG_HALL_A_RANGE + 2U], lh->cfg.range_a[1]);
+		wr_u16(&proto->reg_mem[KPCD_REG_HALL_B_RANGE], lh->cfg.range_b[0]);
+		wr_u16(&proto->reg_mem[KPCD_REG_HALL_B_RANGE + 2U], lh->cfg.range_b[1]);
+		wr_u16(&proto->reg_mem[KPCD_REG_HALL_C_RANGE], lh->cfg.range_c[0]);
+		wr_u16(&proto->reg_mem[KPCD_REG_HALL_C_RANGE + 2U], lh->cfg.range_c[1]);
+	}
 }
 
 void foc_protocol_set_info(foc_protocol_t *proto, const char *info_str)
