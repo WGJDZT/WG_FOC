@@ -53,6 +53,7 @@ set(WG_FOC_SOURCES
     core/single_shunt.c
     core/controller.c
     control/notch.c
+    control/harmonic_pr.c
     ${WG_FOC_CTRL_PATH_SOURCES}
     observer/speed_est.c
     observer/encoder.c
@@ -69,6 +70,7 @@ set(WG_FOC_SOURCES
     calibration/calib_inertia.c
     protection/fault.c
     protection/monitor.c
+    protection/blackbox.c
     comm/kpcd_regmap.c
     comm/kpcd_protocol.c
     comm/scope.c
