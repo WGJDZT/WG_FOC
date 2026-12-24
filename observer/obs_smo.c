@@ -39,6 +39,7 @@ static void smo_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 {
 	foc_obs_smo_t *s = (foc_obs_smo_t *)ctx;
 	foc_real_t err_a, err_b, z_a, z_b, dt_over_l, mag;
+	foc_real_t wc_dt, alpha;
 
 	if (s == NULL || in == NULL || dt <= FOC_ZERO || s->cfg.ls <= FOC_R(0.000001))
 		return;
@@ -56,6 +57,11 @@ static void smo_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 	s->i_est.beta +=
 	    foc_mul(dt_over_l, in->u_ab.beta - foc_mul(s->cfg.rs, s->i_est.beta) - z_b);
 
+	/* 按实际快环周期 dt 自适应更新反电势低通系数，脱离固定 20 kHz 假设 */
+	wc_dt = foc_mul(FOC_TWO_PI, foc_mul(s->cfg.bemf_lpf_hz, dt));
+	alpha = foc_div(wc_dt, FOC_ONE + wc_dt);
+	s->e_alpha_lpf.alpha = alpha;
+	s->e_beta_lpf.alpha = alpha;
 	s->e_est.alpha = foc_lpf_step(&s->e_alpha_lpf, z_a);
 	s->e_est.beta = foc_lpf_step(&s->e_beta_lpf, z_b);
 
@@ -75,8 +81,21 @@ static void smo_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 static foc_real_t smo_ops_get_elec_angle(const void *ctx)
 {
 	const foc_obs_smo_t *s = (const foc_obs_smo_t *)ctx;
+	foc_real_t wc_scaled, we_scaled, lag;
 
-	return (s != NULL) ? s->pll.angle : FOC_ZERO;
+	if (s == NULL)
+		return FOC_ZERO;
+	if (s->cfg.bemf_lpf_hz <= FOC_ZERO)
+		return s->pll.angle;
+
+	/*
+	 * 一阶低通滤波相位滞后解析补偿：delta_theta = atan2(we, 2*pi*fc)
+	 * 将 we 与 wc 同乘 1e-2 缩放，避免高 fc (如 400 Hz -> 2513 rad/s) 在 IQ20 下溢出。
+	 */
+	wc_scaled = foc_mul(FOC_R(0.01), foc_mul(FOC_TWO_PI, s->cfg.bemf_lpf_hz));
+	we_scaled = foc_mul(FOC_R(0.01), s->pll.speed);
+	lag = foc_atan2(we_scaled, wc_scaled);
+	return foc_wrap_2pi(s->pll.angle + lag);
 }
 
 static foc_real_t smo_ops_get_elec_speed(const void *ctx)

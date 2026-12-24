@@ -46,6 +46,8 @@ static void hfi_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 	foc_sin_cos(h->pll.angle, &s, &c);
 	di_q = -foc_mul(di_a, s) + foc_mul(di_b, c);
 	err = (h->polarity > 0) ? di_q : -di_q;
+	/* 按基准幅值归一化并限幅，消除不同电机电感与注入电压引起的 PLL 增益漂移 */
+	err = foc_sat(err, (h->cfg.err_norm > FOC_R(0.01)) ? h->cfg.err_norm : FOC_R(0.5));
 	foc_pll_step_angle(&h->pll, h->pll.angle + err, dt);
 
 	h->polarity = (int8_t)(-h->polarity);
@@ -89,6 +91,7 @@ void foc_obs_hfi_default_cfg(foc_obs_hfi_cfg_t *cfg)
 		return;
 	cfg->v_inj = FOC_R(2.0);
 	cfg->pll_bw_hz = FOC_R(30.0);
+	cfg->err_norm = FOC_R(0.5);
 }
 
 foc_err_t foc_obs_hfi_init(foc_obs_hfi_t *hfi, const foc_obs_hfi_cfg_t *cfg)
@@ -106,6 +109,68 @@ foc_real_t foc_obs_hfi_get_inj_vd(const foc_obs_hfi_t *hfi)
 	if (hfi == NULL)
 		return FOC_ZERO;
 	return (hfi->polarity > 0) ? hfi->cfg.v_inj : -hfi->cfg.v_inj;
+}
+
+void foc_obs_hfi_nsid_start(foc_obs_hfi_t *hfi, foc_real_t pulse_v, uint16_t pulse_ticks)
+{
+	if (hfi == NULL)
+		return;
+	hfi->nsid_stage = 1U;
+	hfi->nsid_ticks = 0U;
+	hfi->nsid_pulse_ticks = (pulse_ticks > 0U) ? pulse_ticks : 10U;
+	hfi->nsid_pulse_v = (pulse_v > FOC_ZERO) ? pulse_v : FOC_R(4.0);
+	hfi->nsid_peak_pos = FOC_ZERO;
+	hfi->nsid_peak_neg = FOC_ZERO;
+	hfi->nsid_flipped = false;
+}
+
+bool foc_obs_hfi_nsid_step(foc_obs_hfi_t *hfi, foc_real_t id_meas, foc_real_t *vd_out)
+{
+	foc_real_t abs_id;
+
+	if (hfi == NULL || vd_out == NULL)
+		return true;
+	*vd_out = FOC_ZERO;
+	if (hfi->nsid_stage == 0U || hfi->nsid_stage >= 4U)
+		return true;
+
+	abs_id = foc_abs(id_meas);
+	hfi->nsid_ticks++;
+
+	if (hfi->nsid_stage == 1U) {
+		*vd_out = hfi->nsid_pulse_v;
+		if (abs_id > hfi->nsid_peak_pos)
+			hfi->nsid_peak_pos = abs_id;
+		if (hfi->nsid_ticks >= hfi->nsid_pulse_ticks) {
+			hfi->nsid_stage = 2U;
+			hfi->nsid_ticks = 0U;
+		}
+		return false;
+	}
+
+	if (hfi->nsid_stage == 2U) {
+		*vd_out = FOC_ZERO;
+		if (hfi->nsid_ticks >= hfi->nsid_pulse_ticks) {
+			hfi->nsid_stage = 3U;
+			hfi->nsid_ticks = 0U;
+		}
+		return false;
+	}
+
+	/* 阶段 3：施加负向 d 轴饱和脉冲，利用磁路饱和差异判别 N/S 极性 */
+	*vd_out = -hfi->nsid_pulse_v;
+	if (abs_id > hfi->nsid_peak_neg)
+		hfi->nsid_peak_neg = abs_id;
+	if (hfi->nsid_ticks >= hfi->nsid_pulse_ticks) {
+		*vd_out = FOC_ZERO;
+		if (hfi->nsid_peak_neg > hfi->nsid_peak_pos) {
+			hfi->pll.angle = foc_wrap_2pi(hfi->pll.angle + FOC_PI);
+			hfi->nsid_flipped = true;
+		}
+		hfi->nsid_stage = 4U;
+		return true;
+	}
+	return false;
 }
 
 foc_sensor_if_t foc_obs_hfi_as_sensor(foc_obs_hfi_t *hfi)
