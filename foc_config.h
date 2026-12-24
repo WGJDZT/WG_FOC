@@ -133,6 +133,16 @@ extern "C" {
 #define FOC_ENABLE_CURRENT_LOOP 1
 #endif
 
+/* 单电阻母线移相采样窗口计算与三相电流重构模块开关（低成本单电阻硬件适用） */
+#ifndef FOC_ENABLE_SINGLE_SHUNT
+#define FOC_ENABLE_SINGLE_SHUNT 1
+#endif
+
+/* 机器人关节 CAN 8 字节 MIT 运控协议编解码模块开关（无缝对接阻抗控制模式） */
+#ifndef FOC_ENABLE_CAN_MIT
+#define FOC_ENABLE_CAN_MIT 1
+#endif
+
 /* 死区/静摩擦/齿槽转矩补偿模块开关 */
 #ifndef FOC_ENABLE_COMP
 #define FOC_ENABLE_COMP 1
