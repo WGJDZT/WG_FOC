@@ -102,6 +102,15 @@ extern "C" {
 #define FOC_ANTICOG_LUT_SIZE 256U
 #endif
 
+/* 磁编码器单圈非线性误差（INL / 偏心）查表补偿开关与点数（须为 2 的幂，默认 64 点） */
+#ifndef FOC_ENABLE_ENC_INL
+#define FOC_ENABLE_ENC_INL 1
+#endif
+
+#ifndef FOC_ENC_INL_LUT_SIZE
+#define FOC_ENC_INL_LUT_SIZE 64U
+#endif
+
 /* 高速波形上报模块开关 */
 #ifndef FOC_ENABLE_SCOPE
 #define FOC_ENABLE_SCOPE 1

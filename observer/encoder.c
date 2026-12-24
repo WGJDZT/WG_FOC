@@ -62,6 +62,30 @@ static void enc_ops_reset(void *ctx, foc_real_t init_elec_angle)
 	enc->elec_speed = FOC_ZERO;
 }
 
+#if FOC_ENABLE_ENC_INL
+/* 快环零浮点：按机械单圈角 [0, 2*pi) 线性插值计算磁编码器偏心/INL 角度修正量 (rad) */
+static foc_real_t encoder_eval_inl_corr(const foc_encoder_t *enc, foc_real_t raw_mech)
+{
+	foc_real_t scaled, frac, v0, v1, interp, norm;
+	uint32_t idx0, idx1;
+
+	if (!enc->inl_enabled || enc->inl_max_err <= FOC_ZERO)
+		return FOC_ZERO;
+
+	scaled = foc_mul(raw_mech, FOC_R((double)FOC_ENC_INL_LUT_SIZE / 6.28318530717958647692));
+	idx0 = (uint32_t)FOC_TO_INT(scaled);
+	frac = scaled - FOC_FROM_INT((int32_t)idx0);
+	idx0 &= (FOC_ENC_INL_LUT_SIZE - 1U);
+	idx1 = (idx0 + 1U) & (FOC_ENC_INL_LUT_SIZE - 1U);
+
+	v0 = FOC_FROM_INT((int32_t)enc->inl_lut[idx0]);
+	v1 = FOC_FROM_INT((int32_t)enc->inl_lut[idx1]);
+	interp = v0 + foc_mul(frac, v1 - v0);
+	norm = foc_mul(interp, FOC_R(1.0 / 127.0));
+	return foc_mul(norm, enc->inl_max_err);
+}
+#endif
+
 static void enc_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t dt)
 {
 	foc_encoder_t *enc = (foc_encoder_t *)ctx;
@@ -94,6 +118,9 @@ static void enc_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 	mech = foc_mul(raw_ratio, FOC_TWO_PI);
 	if (enc->cfg.direction < 0)
 		mech = foc_wrap_2pi(-mech);
+#if FOC_ENABLE_ENC_INL
+	mech = foc_wrap_2pi(mech + encoder_eval_inl_corr(enc, mech));
+#endif
 
 	if (!enc->initialized) {
 		enc->last_raw = raw;
@@ -199,6 +226,25 @@ void foc_encoder_set_calibration(foc_encoder_t *enc, int8_t direction, foc_real_
 	enc->cfg.direction = (direction < 0) ? -1 : 1;
 	enc->cfg.elec_offset = foc_wrap_2pi(elec_offset);
 }
+
+#if FOC_ENABLE_ENC_INL
+void foc_encoder_set_inl_table(foc_encoder_t *enc, const int8_t *table, size_t len,
+			       foc_real_t max_err_rad, bool enable)
+{
+	size_t n;
+
+	if (enc == NULL)
+		return;
+	memset(enc->inl_lut, 0, sizeof(enc->inl_lut));
+	if (table != NULL && len > 0U) {
+		n = (len < FOC_ENC_INL_LUT_SIZE) ? len : FOC_ENC_INL_LUT_SIZE;
+		memcpy(enc->inl_lut, table, n);
+	}
+	enc->inl_max_err = (max_err_rad > FOC_ZERO) ? max_err_rad : FOC_ZERO;
+	enc->inl_crc = foc_crc16_modbus((const uint8_t *)enc->inl_lut, sizeof(enc->inl_lut));
+	enc->inl_enabled = enable && (enc->inl_max_err > FOC_ZERO);
+}
+#endif
 
 foc_sensor_if_t foc_encoder_as_sensor(foc_encoder_t *enc)
 {
