@@ -20,6 +20,7 @@ set(WG_FOC_SOURCES
     core/foc_controller.c
     observer/foc_encoder.c
     observer/foc_hall.c
+    observer/foc_linear_hall.c
     observer/foc_obs_smo.c
     observer/foc_obs_flux.c
     observer/foc_obs_hfi.c

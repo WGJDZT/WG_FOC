@@ -17,8 +17,10 @@ typedef struct {
 	foc_err_t (*read_raw_count)(void *ctx, uint32_t *raw_count, bool *valid);
 	/* 获取单圈机械分辨率（如 14 位磁编为 16384） */
 	uint32_t (*get_cpr)(const void *ctx);
-	/* 读取 3 位霍尔电平状态（bit0=H1, bit1=H2, bit2=H3） */
+	/* 读取 3 位开关霍尔电平状态（bit0=H1, bit1=H2, bit2=H3） */
 	uint8_t (*read_hall_state)(void *ctx);
+	/* 读取三路线性霍尔 ADC 原始计数值（两路 90 度方案时 hc 可填 0） */
+	foc_err_t (*read_linear_hall)(void *ctx, uint16_t *ha, uint16_t *hb, uint16_t *hc);
 } foc_hal_encoder_ops_t;
 
 typedef struct {

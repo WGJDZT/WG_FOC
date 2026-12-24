@@ -1,5 +1,5 @@
 /*
- * bsp_encoder.c - 磁编码器 / 正交编码器与霍尔 GPIO 板级驱动移植模板
+ * bsp_encoder.c - 磁编码器 / 正交编码器、开关霍尔与线性霍尔板级驱动移植模板
  */
 
 #include "bsp_board_cfg.h"
@@ -7,7 +7,7 @@
 static foc_err_t bsp_enc_init(void *ctx)
 {
 	(void)ctx;
-	/* TODO: 初始化 SPI 磁编 (AS5047P/MT6701)、I2C 磁编 (AS5600) 或定时器正交接口 */
+	/* TODO: 初始化 SPI 磁编 (AS5047P/MT6701)、I2C 磁编、定时器正交接口或线性霍尔 ADC */
 	return FOC_OK;
 }
 
@@ -35,10 +35,24 @@ static uint8_t bsp_enc_read_hall_state(void *ctx)
 	return 5U;
 }
 
+static foc_err_t bsp_enc_read_linear_hall(void *ctx, uint16_t *ha, uint16_t *hb, uint16_t *hc)
+{
+	(void)ctx;
+	/* TODO: 读取三路（或两路）线性霍尔 ADC 通道原始计数值 */
+	if (ha != NULL)
+		*ha = 2048U;
+	if (hb != NULL)
+		*hb = 2048U;
+	if (hc != NULL)
+		*hc = 2048U;
+	return FOC_OK;
+}
+
 static const foc_hal_encoder_ops_t k_bsp_enc_ops = {.init = bsp_enc_init,
 						    .read_raw_count = bsp_enc_read_raw_count,
 						    .get_cpr = bsp_enc_get_cpr,
-						    .read_hall_state = bsp_enc_read_hall_state};
+						    .read_hall_state = bsp_enc_read_hall_state,
+						    .read_linear_hall = bsp_enc_read_linear_hall};
 
 foc_hal_encoder_t bsp_encoder_get_hal(void)
 {

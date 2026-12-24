@@ -48,6 +48,10 @@ extern "C" {
 #define FOC_ENABLE_HALL 1
 #endif
 
+#ifndef FOC_ENABLE_LINEAR_HALL
+#define FOC_ENABLE_LINEAR_HALL 1
+#endif
+
 /* 无感观测器开关（默认关闭预留，置 1 启用） */
 #ifndef FOC_ENABLE_SMO
 #define FOC_ENABLE_SMO 0
