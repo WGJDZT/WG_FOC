@@ -6,6 +6,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "foc_app.h"
 #include "sim_pmsm.h"
 
@@ -142,6 +143,7 @@ static void run_closedloop_suite(foc_elec_sensor_type_t sensor_type, foc_lhall_m
 	sim_pmsm_default_cfg(&sim_cfg);
 	sim_pmsm_init(&sim, &sim_cfg);
 
+	memset(&hw, 0, sizeof(hw));
 	hw.hal_pwm.ctx = &sim;
 	hw.hal_pwm.ops = &k_sim_pwm_ops;
 	hw.hal_adc.ctx = &sim;

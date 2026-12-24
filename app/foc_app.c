@@ -1,9 +1,11 @@
 /*
- * foc_app.c - 顶层应用编排实现（兼容磁编码器与线性霍尔两种电角度来源）
+ * foc_app.c - 顶层应用编排实现（装配双电角度源、四类自校准、掉电存储与 KPCD 协议）
  */
 
 #include "foc_app.h"
 #include <string.h>
+
+/* ==================== 快/中环校准回调钩子 ==================== */
 
 static void app_calib_fast_hook(void *calib_ctx, foc_state_t state, const foc_telemetry_t *tel,
 				foc_ab_t *u_ab_override, bool *use_override, foc_real_t dt)
@@ -18,9 +20,9 @@ static void app_calib_fast_hook(void *calib_ctx, foc_state_t state, const foc_te
 	if (state == FOC_STATE_CALIB_OFFSET) {
 		if (foc_calib_offset_step(&app->cal_offset, &app->motor.hal_adc)) {
 			if (app->cal_offset.passed) {
-				app->params.adc_offset_a = FOC_TO_FLOAT(app->cal_offset.offset_a);
-				app->params.adc_offset_b = FOC_TO_FLOAT(app->cal_offset.offset_b);
-				app->params.adc_offset_c = FOC_TO_FLOAT(app->cal_offset.offset_c);
+				app->params.adc_offset_a = app->cal_offset.offset_a;
+				app->params.adc_offset_b = app->cal_offset.offset_b;
+				app->params.adc_offset_c = app->cal_offset.offset_c;
 			} else {
 				foc_fault_raise(&app->motor.fault, FOC_FAULT_ADC_OFFSET);
 			}
@@ -76,10 +78,57 @@ static void app_calib_fast_hook(void *calib_ctx, foc_state_t state, const foc_te
 	}
 }
 
+static void app_calib_medium_hook(void *calib_ctx, foc_state_t state, const foc_telemetry_t *tel,
+				  foc_pos_t *pos_override, bool *use_pos_override, foc_real_t dt)
+{
+	foc_app_t *app = (foc_app_t *)calib_ctx;
+
+	if (app == NULL || tel == NULL || pos_override == NULL || use_pos_override == NULL)
+		return;
+	*use_pos_override = false;
+
+	if (state != FOC_STATE_CALIB_ANTICOG)
+		return;
+
+	*use_pos_override = true;
+	if (foc_calib_anticog_step(&app->cal_anticog, tel->i_dq.q, pos_override, dt)) {
+		bool ok = (app->cal_anticog.stage == FOC_ACAL_DONE);
+
+		if (ok) {
+			foc_comp_anticog_set_table(
+			    &app->motor.comp.anticog, app->cal_anticog.out_lut,
+			    sizeof(app->cal_anticog.out_lut), app->cal_anticog.out_max_iq);
+			app->motor.comp.anticog.enabled = true;
+			app->proto.regmap.mem[KPCD_REG_ANTICOG_EN] = 1U;
+			kpcd_wr_u16(&app->proto.regmap.mem[KPCD_REG_ANTICOG_CRC],
+				    app->motor.comp.anticog.table_crc);
+		} else {
+			foc_fault_raise(&app->motor.fault, FOC_FAULT_CALIB_FAILED);
+		}
+		foc_fsm_notify_calib_result(&app->motor.fsm, ok);
+	}
+}
+
+/* ==================== KPCD 默认系统回调衔接 ==================== */
+
+static void app_on_kpcd_save_conf(void *ctx)
+{
+	(void)foc_app_save_params((foc_app_t *)ctx);
+}
+
+static void app_on_kpcd_encoder_cali(void *ctx)
+{
+	(void)foc_app_start_encoder_calib((foc_app_t *)ctx);
+}
+
+/* ==================== 初始化与任务调度入口 ==================== */
+
 foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 {
 	float fast_hz, med_hz;
 	foc_controller_cfg_t ctrl_cfg;
+	kpcd_hooks_t kpcd_hooks;
+	uint8_t conf_from = 0U;
 	foc_err_t err;
 
 	if (app == NULL || hw == NULL)
@@ -87,11 +136,26 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	memset(app, 0, sizeof(*app));
 	foc_param_set_defaults(&app->params);
 
+	app->nv_storage = hw->nv_storage;
+	if (app->nv_storage.ops != NULL && app->nv_storage.ops->read != NULL) {
+		foc_err_t lerr = foc_param_load(&app->nv_storage, &app->params);
+
+		if (lerr == FOC_OK) {
+			conf_from = 1U;
+		} else {
+			foc_param_set_defaults(&app->params);
+			conf_from = (lerr == FOC_ERR_CRC) ? 0xFFU : 0U;
+		}
+	}
+
 	app->elec_sensor_type = hw->elec_sensor_type;
 	fast_hz = (hw->fast_loop_hz > 0.0f) ? hw->fast_loop_hz : 20000.0f;
 	med_hz = (hw->medium_loop_hz > 0.0f) ? hw->medium_loop_hz : 1000.0f;
 	app->fast_dt = FOC_FROM_FLOAT(1.0f / fast_hz);
 	app->medium_dt = FOC_FROM_FLOAT(1.0f / med_hz);
+	app->medium_us = (uint32_t)(1000000.0f / med_hz + 0.5f);
+	if (app->medium_us == 0U)
+		app->medium_us = 1U;
 
 	foc_controller_default_cfg(&ctrl_cfg);
 	ctrl_cfg.motor_param.pole_pairs = app->params.pole_pairs;
@@ -101,6 +165,7 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	ctrl_cfg.motor_param.flux_linkage = FOC_FROM_FLOAT(app->params.flux_linkage);
 	ctrl_cfg.hal_pwm = hw->hal_pwm;
 	ctrl_cfg.hal_adc = hw->hal_adc;
+	ctrl_cfg.hal_time = hw->hal_time;
 
 	/* 按配置选择磁编码器或线性霍尔作为 FOC 电角度源 */
 	if (hw->elec_sensor_type == FOC_ELEC_SENSOR_LINEAR_HALL) {
@@ -133,15 +198,67 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	err = foc_controller_init(&app->motor, &ctrl_cfg);
 	if (err != FOC_OK)
 		return err;
-	foc_controller_set_calib_hook(&app->motor, app_calib_fast_hook, app);
 
+	/* 将掉电参数表中的环路增益与 ADC 零偏还原到控制器及 ADC 驱动 */
+	if (app->params.curr_bw_hz > 0.0f) {
+		foc_current_loop_auto_tune(&app->motor.current_loop, &app->motor.param,
+					   FOC_FROM_FLOAT(app->params.curr_bw_hz));
+	}
+	foc_pid_set_gains(&app->motor.speed_pos_loop.pid_speed,
+			  FOC_FROM_FLOAT(app->params.speed_kp),
+			  FOC_FROM_FLOAT(app->params.speed_ki), FOC_ZERO);
+	foc_pid_set_gains(&app->motor.speed_pos_loop.pid_pos, FOC_FROM_FLOAT(app->params.pos_kp),
+			  FOC_ZERO, FOC_ZERO);
+	if (conf_from == 1U && app->motor.hal_adc.ops != NULL &&
+	    app->motor.hal_adc.ops->set_current_offsets != NULL) {
+		app->motor.hal_adc.ops->set_current_offsets(
+		    app->motor.hal_adc.ctx, app->params.adc_offset_a, app->params.adc_offset_b,
+		    app->params.adc_offset_c);
+	}
+
+	foc_controller_set_calib_hook(&app->motor, app_calib_fast_hook, app);
+	foc_controller_set_calib_medium_hook(&app->motor, app_calib_medium_hook, app);
+
+	/* 装配 KPCD Rev4.4 协议并默认绑定保存/校准回调与传感器句柄 */
 	foc_protocol_init(&app->proto, hw->comm, &app->motor);
+	app->proto.regmap.mem[KPCD_REG_CONF_FROM] = conf_from;
 	if (hw->elec_sensor_type == FOC_ELEC_SENSOR_LINEAR_HALL)
 		foc_protocol_set_linear_hall(&app->proto, &app->linear_hall);
+	else
+		foc_protocol_set_encoder(&app->proto, &app->encoder);
+
+	memset(&kpcd_hooks, 0, sizeof(kpcd_hooks));
+	kpcd_hooks.ctx = app;
+	kpcd_hooks.on_save_conf = app_on_kpcd_save_conf;
+	kpcd_hooks.on_encoder_cali = app_on_kpcd_encoder_cali;
+	foc_protocol_set_hooks(&app->proto, &kpcd_hooks);
+
 #if FOC_ENABLE_SCOPE
 	foc_scope_init(&app->scope, hw->comm, 20U);
 #endif
 	return FOC_OK;
+}
+
+foc_err_t foc_app_save_params(foc_app_t *app)
+{
+	if (app == NULL)
+		return FOC_ERR_INVALID_ARG;
+	app->params.pole_pairs = app->motor.param.pole_pairs;
+	app->params.rs = FOC_TO_FLOAT(app->motor.param.rs);
+	app->params.ld = FOC_TO_FLOAT(app->motor.param.ld);
+	app->params.lq = FOC_TO_FLOAT(app->motor.param.lq);
+	app->params.flux_linkage = FOC_TO_FLOAT(app->motor.param.flux_linkage);
+	if (app->elec_sensor_type == FOC_ELEC_SENSOR_LINEAR_HALL) {
+		app->params.encoder_dir = app->linear_hall.cfg.direction;
+		app->params.elec_offset = FOC_TO_FLOAT(app->linear_hall.cfg.elec_offset);
+	} else {
+		app->params.encoder_dir = app->encoder.cfg.direction;
+		app->params.elec_offset = FOC_TO_FLOAT(app->encoder.cfg.elec_offset);
+	}
+	app->params.speed_kp = FOC_TO_FLOAT(app->motor.speed_pos_loop.pid_speed.kp);
+	app->params.speed_ki = FOC_TO_FLOAT(app->motor.speed_pos_loop.pid_speed.ki);
+	app->params.pos_kp = FOC_TO_FLOAT(app->motor.speed_pos_loop.pid_pos.kp);
+	return foc_param_save(&app->nv_storage, &app->params);
 }
 
 foc_err_t foc_app_start_offset_calib(foc_app_t *app)
@@ -175,6 +292,14 @@ foc_err_t foc_app_start_motor_calib(foc_app_t *app)
 	return foc_fsm_request_state(&app->motor.fsm, FOC_STATE_CALIB_MOTOR);
 }
 
+foc_err_t foc_app_start_anticog_calib(foc_app_t *app)
+{
+	if (app == NULL)
+		return FOC_ERR_INVALID_ARG;
+	foc_calib_anticog_start(&app->cal_anticog, NULL);
+	return foc_fsm_request_state(&app->motor.fsm, FOC_STATE_CALIB_ANTICOG);
+}
+
 void foc_app_fast_isr(foc_app_t *app)
 {
 	if (app == NULL)
@@ -193,15 +318,18 @@ void foc_app_fast_isr(foc_app_t *app)
 
 void foc_app_medium_isr(foc_app_t *app)
 {
-	uint32_t elapsed_ms;
-
 	if (app == NULL)
 		return;
 	foc_controller_medium_tick(&app->motor, app->medium_dt);
-	elapsed_ms = (uint32_t)(FOC_TO_FLOAT(app->medium_dt) * 1000.0f + 0.5f);
-	if (elapsed_ms == 0U)
-		elapsed_ms = 1U;
-	foc_protocol_tick_ms(&app->proto, elapsed_ms);
+
+	/* 纯整数微秒累加，零浮点指令且兼容 500 Hz / 1 kHz / 2 kHz / 4 kHz 中环 */
+	app->proto_ms_acc_us += app->medium_us;
+	if (app->proto_ms_acc_us >= 1000U) {
+		uint32_t ms = app->proto_ms_acc_us / 1000U;
+
+		app->proto_ms_acc_us -= ms * 1000U;
+		foc_protocol_tick_ms(&app->proto, ms);
+	}
 }
 
 void foc_app_slow_loop(foc_app_t *app)

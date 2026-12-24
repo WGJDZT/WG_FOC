@@ -28,8 +28,10 @@ set(WG_FOC_SOURCES
     calibration/foc_calib_offset.c
     calibration/foc_calib_motor.c
     calibration/foc_calib_encoder.c
+    calibration/foc_calib_anticog.c
     protection/foc_fault.c
     protection/foc_monitor.c
+    comm/kpcd_regmap.c
     comm/foc_protocol.c
     comm/foc_scope.c
     app/foc_param_store.c
