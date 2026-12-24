@@ -7,6 +7,10 @@
 
 #if FOC_ENABLE_ENCODER
 
+/**
+ * configure_encoder_speed_est() - 根据编码器极对数与 CPR 配置内部机械速度解算器
+ * @enc: 编码器实例指针
+ */
 static void configure_encoder_speed_est(foc_encoder_t *enc)
 {
 	foc_speed_est_cfg_t scfg = enc->cfg.speed_cfg;
@@ -27,6 +31,12 @@ static void configure_encoder_speed_est(foc_encoder_t *enc)
 	foc_speed_est_init(&enc->speed_est, &scfg);
 }
 
+/**
+ * enc_ops_init() - 编码器传感器接口初始化回调，初始化底层 HAL 并读取 CPR
+ * @ctx: 传感器上下文指针（指向 foc_encoder_t）
+ *
+ * Return: 成功返回 FOC_OK；参数无效或底层 HAL 初始化失败返回对应错误码
+ */
 static foc_err_t enc_ops_init(void *ctx)
 {
 	foc_encoder_t *enc = (foc_encoder_t *)ctx;
@@ -50,6 +60,11 @@ static foc_err_t enc_ops_init(void *ctx)
 	return FOC_OK;
 }
 
+/**
+ * enc_ops_reset() - 编码器传感器接口重置回调，清零多圈计数与测速器状态
+ * @ctx: 传感器上下文指针（指向 foc_encoder_t）
+ * @init_elec_angle: 初始电角度（rad，编码器由绝对机械角决定，此处未使用）
+ */
 static void enc_ops_reset(void *ctx, foc_real_t init_elec_angle)
 {
 	foc_encoder_t *enc = (foc_encoder_t *)ctx;
@@ -63,7 +78,13 @@ static void enc_ops_reset(void *ctx, foc_real_t init_elec_angle)
 }
 
 #if FOC_ENABLE_ENC_INL
-/* 快环零浮点：按机械单圈角 [0, 2*pi) 线性插值计算磁编码器偏心/INL 角度修正量 (rad) */
+/**
+ * encoder_eval_inl_corr() - 按机械单圈角线性插值计算磁编码器偏心/INL 角度修正量（快环零浮点）
+ * @enc: 编码器实例指针
+ * @raw_mech: 原始机械单圈角度（rad，范围 [0, 2*pi)）
+ *
+ * Return: INL 角度修正量（rad）；未启用或最大误差非正时返回 0
+ */
 static foc_real_t encoder_eval_inl_corr(const foc_encoder_t *enc, foc_real_t raw_mech)
 {
 	foc_real_t scaled, frac, v0, v1, interp, norm;
@@ -86,6 +107,12 @@ static foc_real_t encoder_eval_inl_corr(const foc_encoder_t *enc, foc_real_t raw
 }
 #endif
 
+/**
+ * enc_ops_update_fast() - 编码器快环更新回调，读取原始计数值并解算机械角、多圈数、电速度与电角度
+ * @ctx: 传感器上下文指针（指向 foc_encoder_t）
+ * @in: 观测器输入量指针（编码器模式未使用）
+ * @dt: 快环采样周期（s，须大于 0）
+ */
 static void enc_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t dt)
 {
 	foc_encoder_t *enc = (foc_encoder_t *)ctx;
@@ -164,6 +191,12 @@ static void enc_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 	enc->elec_angle = foc_wrap_2pi(foc_mul(enc->mech_angle, pp) - enc->cfg.elec_offset + lead);
 }
 
+/**
+ * enc_ops_get_elec_angle() - 获取编码器解算后的当前电角度
+ * @ctx: 传感器上下文指针（指向 foc_encoder_t）
+ *
+ * Return: 电角度（rad，范围 [0, 2*pi)）；上下文为空返回 0
+ */
 static foc_real_t enc_ops_get_elec_angle(const void *ctx)
 {
 	const foc_encoder_t *enc = (const foc_encoder_t *)ctx;
@@ -171,6 +204,12 @@ static foc_real_t enc_ops_get_elec_angle(const void *ctx)
 	return (enc != NULL) ? enc->elec_angle : FOC_ZERO;
 }
 
+/**
+ * enc_ops_get_elec_speed() - 获取编码器估算的当前电角速度
+ * @ctx: 传感器上下文指针（指向 foc_encoder_t）
+ *
+ * Return: 电角速度（rad/s）；上下文为空返回 0
+ */
 static foc_real_t enc_ops_get_elec_speed(const void *ctx)
 {
 	const foc_encoder_t *enc = (const foc_encoder_t *)ctx;
@@ -178,6 +217,12 @@ static foc_real_t enc_ops_get_elec_speed(const void *ctx)
 	return (enc != NULL) ? enc->elec_speed : FOC_ZERO;
 }
 
+/**
+ * enc_ops_get_mech_angle() - 获取编码器当前的单圈机械角度
+ * @ctx: 传感器上下文指针（指向 foc_encoder_t）
+ *
+ * Return: 机械角度（rad，范围 [0, 2*pi)）；上下文为空返回 0
+ */
 static foc_real_t enc_ops_get_mech_angle(const void *ctx)
 {
 	const foc_encoder_t *enc = (const foc_encoder_t *)ctx;
@@ -185,6 +230,12 @@ static foc_real_t enc_ops_get_mech_angle(const void *ctx)
 	return (enc != NULL) ? enc->mech_angle : FOC_ZERO;
 }
 
+/**
+ * enc_ops_get_mech_turns() - 获取编码器累计的多圈机械圈数
+ * @ctx: 传感器上下文指针（指向 foc_encoder_t）
+ *
+ * Return: 有符号累计机械圈数；上下文为空返回 0
+ */
 static int32_t enc_ops_get_mech_turns(const void *ctx)
 {
 	const foc_encoder_t *enc = (const foc_encoder_t *)ctx;
@@ -192,6 +243,12 @@ static int32_t enc_ops_get_mech_turns(const void *ctx)
 	return (enc != NULL) ? enc->turns : 0;
 }
 
+/**
+ * enc_ops_is_valid() - 查询编码器当前读数与输出是否有效
+ * @ctx: 传感器上下文指针（指向 foc_encoder_t）
+ *
+ * Return: 有效返回 true；上下文为空或通信/校验异常返回 false
+ */
 static bool enc_ops_is_valid(const void *ctx)
 {
 	const foc_encoder_t *enc = (const foc_encoder_t *)ctx;
@@ -209,6 +266,10 @@ static const foc_sensor_ops_t k_encoder_ops = {.init = enc_ops_init,
 					       .get_mech_turns = enc_ops_get_mech_turns,
 					       .is_valid = enc_ops_is_valid};
 
+/**
+ * foc_encoder_default_cfg() - 填充编码器默认配置参数
+ * @cfg: 待填充的配置结构体指针
+ */
 void foc_encoder_default_cfg(foc_encoder_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -223,6 +284,13 @@ void foc_encoder_default_cfg(foc_encoder_cfg_t *cfg)
 	cfg->speed_cfg.mt_min_angle = FOC_ZERO; /* 0 表示初始化时按编码器 CPR 自动适配 */
 }
 
+/**
+ * foc_encoder_init() - 初始化编码器实例、底层 HAL 及内部速度解算器
+ * @enc: 编码器实例指针
+ * @cfg: 配置参数指针
+ *
+ * Return: 成功返回 FOC_OK；参数无效或底层 HAL 初始化失败返回对应错误码
+ */
 foc_err_t foc_encoder_init(foc_encoder_t *enc, const foc_encoder_cfg_t *cfg)
 {
 	if (enc == NULL || cfg == NULL)
@@ -234,6 +302,12 @@ foc_err_t foc_encoder_init(foc_encoder_t *enc, const foc_encoder_cfg_t *cfg)
 	return enc_ops_init(enc);
 }
 
+/**
+ * foc_encoder_set_calibration() - 设置编码器旋转方向与电角度零点偏移标定值
+ * @enc: 编码器实例指针
+ * @direction: 旋转方向符号（< 0 为反向 -1，其余为正向 +1）
+ * @elec_offset: 电角度零点偏移（rad，内部自动归一化到 [0, 2*pi)）
+ */
 void foc_encoder_set_calibration(foc_encoder_t *enc, int8_t direction, foc_real_t elec_offset)
 {
 	if (enc == NULL)
@@ -243,6 +317,14 @@ void foc_encoder_set_calibration(foc_encoder_t *enc, int8_t direction, foc_real_
 }
 
 #if FOC_ENABLE_ENC_INL
+/**
+ * foc_encoder_set_inl_table() - 加载磁编码器非线性误差（INL）补偿查找表并计算 CRC 校验
+ * @enc: 编码器实例指针
+ * @table: 量化后的 INL 误差查找表指针（元素范围 [-127, 127]，可为 NULL 表示清零）
+ * @len: 查找表长度（字节数，超出 FOC_ENC_INL_LUT_SIZE 部分截断）
+ * @max_err_rad: 查找表满量程对应的最大机械角误差幅值（rad）
+ * @enable: 是否启用 INL 实时补偿
+ */
 void foc_encoder_set_inl_table(foc_encoder_t *enc, const int8_t *table, size_t len,
 			       foc_real_t max_err_rad, bool enable)
 {
@@ -261,6 +343,12 @@ void foc_encoder_set_inl_table(foc_encoder_t *enc, const int8_t *table, size_t l
 }
 #endif
 
+/**
+ * foc_encoder_as_sensor() - 将编码器实例封装为统一传感器接口
+ * @enc: 编码器实例指针
+ *
+ * Return: 绑定了编码器操作表的传感器接口结构体
+ */
 foc_sensor_if_t foc_encoder_as_sensor(foc_encoder_t *enc)
 {
 	foc_sensor_if_t iface = {.ctx = enc, .ops = &k_encoder_ops};

@@ -10,6 +10,10 @@
 /* 缩放加速度状态限幅（单位：rad/s per ms，对应 +-500,000 rad/s^2） */
 #define SPEED_EST_MAX_ACCEL_MS FOC_R(500.0)
 
+/**
+ * foc_speed_est_default_cfg() - 填充自适应速度解算器默认配置参数
+ * @cfg: 待填充的配置结构体指针
+ */
 void foc_speed_est_default_cfg(foc_speed_est_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -27,6 +31,11 @@ void foc_speed_est_default_cfg(foc_speed_est_cfg_t *cfg)
 	cfg->enable_accel_state = true;
 }
 
+/**
+ * foc_speed_est_init() - 初始化自适应速度解算器实例并校验关键参数边界
+ * @est: 速度解算器实例指针
+ * @cfg: 配置参数指针（为 NULL 时自动使用默认配置）
+ */
 void foc_speed_est_init(foc_speed_est_t *est, const foc_speed_est_cfg_t *cfg)
 {
 	if (est == NULL)
@@ -50,6 +59,12 @@ void foc_speed_est_init(foc_speed_est_t *est, const foc_speed_est_cfg_t *cfg)
 	est->mt_last_period = est->cfg.zero_timeout_s;
 }
 
+/**
+ * foc_speed_est_reset() - 重置速度解算器内部状态并同步初始角度与转速
+ * @est: 速度解算器实例指针
+ * @init_angle: 初始角度（rad，内部自动归一化到 [0, 2*pi)）
+ * @init_speed: 初始角速度（rad/s，内部按 [-max_speed, max_speed] 限幅）
+ */
 void foc_speed_est_reset(foc_speed_est_t *est, foc_real_t init_angle, foc_real_t init_speed)
 {
 	foc_real_t ang, spd;
@@ -71,7 +86,12 @@ void foc_speed_est_reset(foc_speed_est_t *est, foc_real_t init_angle, foc_real_t
 	est->initialized = true;
 }
 
-/* 更新有符号 M/T 测速窗口，并在无位移期间按连续包络上界衰减至零 */
+/**
+ * update_mt_tracker() - 更新有符号 M/T 测速窗口，并在无位移期间按连续包络上界衰减至零
+ * @est: 速度解算器实例指针
+ * @d_meas: 本周期测量角位移增量（rad，已折叠到 [-pi, pi]）
+ * @dt: 采样周期（s）
+ */
 static void update_mt_tracker(foc_speed_est_t *est, foc_real_t d_meas, foc_real_t dt)
 {
 	const foc_speed_est_cfg_t *c = &est->cfg;
@@ -111,7 +131,14 @@ static void update_mt_tracker(foc_speed_est_t *est, foc_real_t d_meas, foc_real_
 	}
 }
 
-/* 基于转速与相位误差双触发计算当前自适应带宽（快起缓降），返回误差激活度 err_ratio */
+/**
+ * update_adaptive_bandwidth() - 基于转速与相位误差双触发计算当前自适应带宽（快起缓降）
+ * @est: 速度解算器实例指针
+ * @abs_err: 当前观测器相位跟踪误差绝对值（rad）
+ * @dt: 采样周期（s）
+ *
+ * Return: 相位误差激活度 err_ratio（归一化范围 [0, 1]）
+ */
 static foc_real_t update_adaptive_bandwidth(foc_speed_est_t *est, foc_real_t abs_err, foc_real_t dt)
 {
 	const foc_speed_est_cfg_t *c = &est->cfg;
@@ -150,7 +177,12 @@ static foc_real_t update_adaptive_bandwidth(foc_speed_est_t *est, foc_real_t abs
 	return err_ratio;
 }
 
-/* 执行自适应带宽三阶 ESO（或二阶 PLL）离散更新，全部运算防 IQ20 溢出 */
+/**
+ * step_tracking_observer() - 执行自适应带宽三阶 ESO（或二阶 PLL）离散更新（全运算防 IQ20 溢出）
+ * @est: 速度解算器实例指针
+ * @err: 当前相位跟踪误差（rad，已折叠到 [-pi, pi]）
+ * @dt: 采样周期（s）
+ */
 static void step_tracking_observer(foc_speed_est_t *est, foc_real_t err, foc_real_t dt)
 {
 	const foc_speed_est_cfg_t *c = &est->cfg;
@@ -210,6 +242,14 @@ static void step_tracking_observer(foc_speed_est_t *est, foc_real_t err, foc_rea
 	}
 }
 
+/**
+ * foc_speed_est_step() - 单步推进自适应速度解算器并输出低/中/高速融合角速度
+ * @est: 速度解算器实例指针
+ * @meas_angle: 当前测量角度（rad，内部自动归一化到 [0, 2*pi)）
+ * @dt: 采样周期（s，须大于 0）
+ *
+ * Return: 融合限幅后的估算角速度（rad/s，范围 [-max_speed, max_speed]）；无效输入或首拍返回 0
+ */
 foc_real_t foc_speed_est_step(foc_speed_est_t *est, foc_real_t meas_angle, foc_real_t dt)
 {
 	foc_real_t ang, d_meas, err, err_ratio, w_obs;

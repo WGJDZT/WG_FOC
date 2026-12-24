@@ -6,6 +6,12 @@
 #include <string.h>
 #include "core/math_util.h"
 
+/**
+ * sensor_is_valid() - 查询单个传感器接口当前输出是否有效
+ * @s: 传感器接口指针
+ *
+ * Return: 接口有效返回 true（未实现 is_valid 回调时默认有效）；空指针或传感器报错返回 false
+ */
 static bool sensor_is_valid(const foc_sensor_if_t *s)
 {
 	if (s == NULL || s->ops == NULL)
@@ -15,6 +21,12 @@ static bool sensor_is_valid(const foc_sensor_if_t *s)
 	return true;
 }
 
+/**
+ * red_ops_init() - 双模冗余聚合器初始化回调，依次初始化主/备传感器并复位切换状态
+ * @ctx: 聚合器上下文指针（指向 foc_sensor_red_t）
+ *
+ * Return: 成功返回 FOC_OK；上下文为空或主传感器初始化失败返回对应错误码
+ */
 static foc_err_t red_ops_init(void *ctx)
 {
 	foc_sensor_red_t *r = (foc_sensor_red_t *)ctx;
@@ -39,6 +51,11 @@ static foc_err_t red_ops_init(void *ctx)
 	return FOC_OK;
 }
 
+/**
+ * red_ops_reset() - 双模冗余聚合器重置回调，同步复位主/备传感器并切回主源
+ * @ctx: 聚合器上下文指针（指向 foc_sensor_red_t）
+ * @init_elec_angle: 初始电角度（rad，内部自动归一化到 [0, 2*pi)）
+ */
 static void red_ops_reset(void *ctx, foc_real_t init_elec_angle)
 {
 	foc_sensor_red_t *r = (foc_sensor_red_t *)ctx;
@@ -57,6 +74,12 @@ static void red_ops_reset(void *ctx, foc_real_t init_elec_angle)
 	r->elec_speed = FOC_ZERO;
 }
 
+/**
+ * red_ops_update_fast() - 双模冗余聚合器快环更新回调，热备推进主/备传感器并执行防抖切换与平滑混合
+ * @ctx: 聚合器上下文指针（指向 foc_sensor_red_t）
+ * @in: 观测器输入量指针（透传给主/备传感器）
+ * @dt: 快环采样周期（s，须大于 0）
+ */
 static void red_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t dt)
 {
 	foc_sensor_red_t *r = (foc_sensor_red_t *)ctx;
@@ -151,6 +174,11 @@ static void red_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 	}
 }
 
+/**
+ * red_ops_update_medium() - 双模冗余聚合器中环更新回调，同步透传至主/备传感器
+ * @ctx: 聚合器上下文指针（指向 foc_sensor_red_t）
+ * @dt: 中环采样周期（s）
+ */
 static void red_ops_update_medium(void *ctx, foc_real_t dt)
 {
 	foc_sensor_red_t *r = (foc_sensor_red_t *)ctx;
@@ -163,6 +191,12 @@ static void red_ops_update_medium(void *ctx, foc_real_t dt)
 		r->cfg.backup.ops->update_medium(r->cfg.backup.ctx, dt);
 }
 
+/**
+ * red_ops_get_elec_angle() - 获取双模冗余聚合器输出的融合电角度
+ * @ctx: 聚合器上下文指针（指向 foc_sensor_red_t）
+ *
+ * Return: 电角度（rad，范围 [0, 2*pi)）；上下文为空返回 0
+ */
 static foc_real_t red_ops_get_elec_angle(const void *ctx)
 {
 	const foc_sensor_red_t *r = (const foc_sensor_red_t *)ctx;
@@ -170,6 +204,12 @@ static foc_real_t red_ops_get_elec_angle(const void *ctx)
 	return (r != NULL) ? r->elec_angle : FOC_ZERO;
 }
 
+/**
+ * red_ops_get_elec_speed() - 获取双模冗余聚合器输出的融合电角速度
+ * @ctx: 聚合器上下文指针（指向 foc_sensor_red_t）
+ *
+ * Return: 电角速度（rad/s）；上下文为空返回 0
+ */
 static foc_real_t red_ops_get_elec_speed(const void *ctx)
 {
 	const foc_sensor_red_t *r = (const foc_sensor_red_t *)ctx;
@@ -177,6 +217,12 @@ static foc_real_t red_ops_get_elec_speed(const void *ctx)
 	return (r != NULL) ? r->elec_speed : FOC_ZERO;
 }
 
+/**
+ * red_ops_get_mech_angle() - 获取双模冗余聚合器透传的主传感器机械角度
+ * @ctx: 聚合器上下文指针（指向 foc_sensor_red_t）
+ *
+ * Return: 单圈机械角度（rad，范围 [0, 2*pi)）；上下文为空返回 0
+ */
 static foc_real_t red_ops_get_mech_angle(const void *ctx)
 {
 	const foc_sensor_red_t *r = (const foc_sensor_red_t *)ctx;
@@ -184,6 +230,12 @@ static foc_real_t red_ops_get_mech_angle(const void *ctx)
 	return (r != NULL) ? r->mech_angle : FOC_ZERO;
 }
 
+/**
+ * red_ops_get_mech_turns() - 获取双模冗余聚合器透传的主传感器累计机械圈数
+ * @ctx: 聚合器上下文指针（指向 foc_sensor_red_t）
+ *
+ * Return: 有符号累计机械圈数；上下文为空返回 0
+ */
 static int32_t red_ops_get_mech_turns(const void *ctx)
 {
 	const foc_sensor_red_t *r = (const foc_sensor_red_t *)ctx;
@@ -191,6 +243,12 @@ static int32_t red_ops_get_mech_turns(const void *ctx)
 	return (r != NULL) ? r->mech_turns : 0;
 }
 
+/**
+ * red_ops_is_valid() - 查询当前激活传感器源的输出是否有效
+ * @ctx: 聚合器上下文指针（指向 foc_sensor_red_t）
+ *
+ * Return: 当前激活源有效返回 true；上下文为空或激活源失效返回 false
+ */
 static bool red_ops_is_valid(const void *ctx)
 {
 	const foc_sensor_red_t *r = (const foc_sensor_red_t *)ctx;
@@ -210,6 +268,10 @@ static const foc_sensor_ops_t k_red_ops = {
     .is_valid = red_ops_is_valid,
 };
 
+/**
+ * foc_sensor_red_default_cfg() - 填充双模传感器冗余聚合器默认配置参数
+ * @cfg: 待填充的配置结构体指针
+ */
 void foc_sensor_red_default_cfg(foc_sensor_red_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -221,6 +283,13 @@ void foc_sensor_red_default_cfg(foc_sensor_red_cfg_t *cfg)
 	cfg->auto_recover = false;
 }
 
+/**
+ * foc_sensor_red_init() - 初始化双模传感器冗余聚合器实例并校验防抖阈值
+ * @red: 冗余聚合器实例指针
+ * @cfg: 配置参数指针
+ *
+ * Return: 成功返回 FOC_OK；参数为空或主传感器初始化失败返回对应错误码
+ */
 foc_err_t foc_sensor_red_init(foc_sensor_red_t *red, const foc_sensor_red_cfg_t *cfg)
 {
 	if (red == NULL || cfg == NULL)
@@ -234,6 +303,10 @@ foc_err_t foc_sensor_red_init(foc_sensor_red_t *red, const foc_sensor_red_cfg_t 
 	return red_ops_init(red);
 }
 
+/**
+ * foc_sensor_red_clear_fallback() - 清除曾经触发过主切备降级的锁存告警标志
+ * @red: 冗余聚合器实例指针
+ */
 void foc_sensor_red_clear_fallback(foc_sensor_red_t *red)
 {
 	if (red == NULL)
@@ -241,6 +314,12 @@ void foc_sensor_red_clear_fallback(foc_sensor_red_t *red)
 	red->fallback_latched = false;
 }
 
+/**
+ * foc_sensor_red_as_sensor() - 将双模冗余聚合器实例封装为统一传感器接口
+ * @red: 冗余聚合器实例指针
+ *
+ * Return: 绑定了冗余聚合器操作表的传感器接口结构体
+ */
 foc_sensor_if_t foc_sensor_red_as_sensor(foc_sensor_red_t *red)
 {
 	foc_sensor_if_t iface = {.ctx = red, .ops = &k_red_ops};

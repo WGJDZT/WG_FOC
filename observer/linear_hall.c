@@ -9,7 +9,13 @@
 
 #if FOC_ENABLE_LINEAR_HALL
 
-/* 将单路原始 ADC 计数值按 [min, max] 归一化到 [-1.0, +1.0]（定点下零浮点） */
+/**
+ * normalize_channel() - 将单路线性霍尔原始 ADC 计数值按量程归一化到 [-1.0, +1.0]（定点下零浮点）
+ * @raw: 原始 ADC 采样计数值
+ * @range: 通道量程数组，range[0] 为最小值、range[1] 为最大值
+ *
+ * Return: 归一化后的通道信号值（标称范围 [-1.0, +1.0]）；量程跨度非正时返回 0
+ */
 static foc_real_t normalize_channel(uint16_t raw, const uint16_t range[2])
 {
 	int32_t min_v = (int32_t)range[0];
@@ -27,6 +33,12 @@ static foc_real_t normalize_channel(uint16_t raw, const uint16_t range[2])
 #endif
 }
 
+/**
+ * lhall_ops_init() - 线性霍尔传感器接口初始化回调，初始化底层 HAL 并复位状态标志
+ * @ctx: 传感器上下文指针（指向 foc_linear_hall_t）
+ *
+ * Return: 成功返回 FOC_OK；参数无效或底层 HAL 初始化失败返回对应错误码
+ */
 static foc_err_t lhall_ops_init(void *ctx)
 {
 	foc_linear_hall_t *lh = (foc_linear_hall_t *)ctx;
@@ -44,6 +56,11 @@ static foc_err_t lhall_ops_init(void *ctx)
 	return FOC_OK;
 }
 
+/**
+ * lhall_ops_reset() - 线性霍尔传感器接口重置回调，同步初始电角度并复位 PLL 与测速器
+ * @ctx: 传感器上下文指针（指向 foc_linear_hall_t）
+ * @init_elec_angle: 初始电角度（rad，内部自动归一化到 [0, 2*pi)）
+ */
 static void lhall_ops_reset(void *ctx, foc_real_t init_elec_angle)
 {
 	foc_linear_hall_t *lh = (foc_linear_hall_t *)ctx;
@@ -61,6 +78,13 @@ static void lhall_ops_reset(void *ctx, foc_real_t init_elec_angle)
 	foc_speed_est_reset(&lh->speed_est, ang, FOC_ZERO);
 }
 
+/**
+ * lhall_ops_update_fast() -
+ * 线性霍尔快环更新回调，完成采样归一化、幅值健检、电角度解算、测速与机械角推算
+ * @ctx: 传感器上下文指针（指向 foc_linear_hall_t）
+ * @in: 观测器输入量指针（线性霍尔模式未使用）
+ * @dt: 快环采样周期（s，须大于 0）
+ */
 static void lhall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t dt)
 {
 	foc_linear_hall_t *lh = (foc_linear_hall_t *)ctx;
@@ -190,6 +214,12 @@ static void lhall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real
 	}
 }
 
+/**
+ * lhall_ops_get_elec_angle() - 获取线性霍尔解算后的当前电角度
+ * @ctx: 传感器上下文指针（指向 foc_linear_hall_t）
+ *
+ * Return: 电角度（rad，范围 [0, 2*pi)）；上下文为空返回 0
+ */
 static foc_real_t lhall_ops_get_elec_angle(const void *ctx)
 {
 	const foc_linear_hall_t *lh = (const foc_linear_hall_t *)ctx;
@@ -197,6 +227,12 @@ static foc_real_t lhall_ops_get_elec_angle(const void *ctx)
 	return (lh != NULL) ? lh->elec_angle : FOC_ZERO;
 }
 
+/**
+ * lhall_ops_get_elec_speed() - 获取线性霍尔估算的当前电角速度
+ * @ctx: 传感器上下文指针（指向 foc_linear_hall_t）
+ *
+ * Return: 电角速度（rad/s）；上下文为空返回 0
+ */
 static foc_real_t lhall_ops_get_elec_speed(const void *ctx)
 {
 	const foc_linear_hall_t *lh = (const foc_linear_hall_t *)ctx;
@@ -204,6 +240,12 @@ static foc_real_t lhall_ops_get_elec_speed(const void *ctx)
 	return (lh != NULL) ? lh->elec_speed : FOC_ZERO;
 }
 
+/**
+ * lhall_ops_get_mech_angle() - 获取由线性霍尔电周期推算的单圈机械角度
+ * @ctx: 传感器上下文指针（指向 foc_linear_hall_t）
+ *
+ * Return: 机械角度（rad，范围 [0, 2*pi)）；上下文为空返回 0
+ */
 static foc_real_t lhall_ops_get_mech_angle(const void *ctx)
 {
 	const foc_linear_hall_t *lh = (const foc_linear_hall_t *)ctx;
@@ -211,6 +253,12 @@ static foc_real_t lhall_ops_get_mech_angle(const void *ctx)
 	return (lh != NULL) ? lh->mech_angle : FOC_ZERO;
 }
 
+/**
+ * lhall_ops_get_mech_turns() - 获取由线性霍尔电周期累计推算的多圈机械圈数
+ * @ctx: 传感器上下文指针（指向 foc_linear_hall_t）
+ *
+ * Return: 有符号累计机械圈数；上下文为空返回 0
+ */
 static int32_t lhall_ops_get_mech_turns(const void *ctx)
 {
 	const foc_linear_hall_t *lh = (const foc_linear_hall_t *)ctx;
@@ -218,6 +266,12 @@ static int32_t lhall_ops_get_mech_turns(const void *ctx)
 	return (lh != NULL) ? lh->mech_turns : 0;
 }
 
+/**
+ * lhall_ops_is_valid() - 查询线性霍尔当前采样与合成矢量幅值是否有效
+ * @ctx: 传感器上下文指针（指向 foc_linear_hall_t）
+ *
+ * Return: 有效返回 true；上下文为空、读取失败或幅值越界返回 false
+ */
 static bool lhall_ops_is_valid(const void *ctx)
 {
 	const foc_linear_hall_t *lh = (const foc_linear_hall_t *)ctx;
@@ -235,6 +289,10 @@ static const foc_sensor_ops_t k_linear_hall_ops = {.init = lhall_ops_init,
 						   .get_mech_turns = lhall_ops_get_mech_turns,
 						   .is_valid = lhall_ops_is_valid};
 
+/**
+ * foc_linear_hall_default_cfg() - 填充线性霍尔默认配置参数与全速域测速参数
+ * @cfg: 待填充的配置结构体指针
+ */
 void foc_linear_hall_default_cfg(foc_linear_hall_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -270,6 +328,13 @@ void foc_linear_hall_default_cfg(foc_linear_hall_cfg_t *cfg)
 	cfg->mag_max = FOC_R(2.0);
 }
 
+/**
+ * foc_linear_hall_init() - 初始化线性霍尔实例、角度锁相环、速度解算器及底层 HAL
+ * @lh: 线性霍尔实例指针
+ * @cfg: 配置参数指针
+ *
+ * Return: 成功返回 FOC_OK；参数无效或底层 HAL 初始化失败返回对应错误码
+ */
 foc_err_t foc_linear_hall_init(foc_linear_hall_t *lh, const foc_linear_hall_cfg_t *cfg)
 {
 	foc_speed_est_cfg_t scfg;
@@ -290,6 +355,13 @@ foc_err_t foc_linear_hall_init(foc_linear_hall_t *lh, const foc_linear_hall_cfg_
 	return lhall_ops_init(lh);
 }
 
+/**
+ * foc_linear_hall_set_ranges() - 手动设置三路线性霍尔 ADC 采样的最小/最大量程
+ * @lh: 线性霍尔实例指针
+ * @range_a: A 路量程数组 [min, max]（为 NULL 或 max <= min 时忽略）
+ * @range_b: B 路量程数组 [min, max]（为 NULL 或 max <= min 时忽略）
+ * @range_c: C 路量程数组 [min, max]（为 NULL 或 max <= min 时忽略）
+ */
 void foc_linear_hall_set_ranges(foc_linear_hall_t *lh, const uint16_t range_a[2],
 				const uint16_t range_b[2], const uint16_t range_c[2])
 {
@@ -309,6 +381,12 @@ void foc_linear_hall_set_ranges(foc_linear_hall_t *lh, const uint16_t range_a[2]
 	}
 }
 
+/**
+ * foc_linear_hall_set_calibration() - 设置线性霍尔旋转方向与电角度零点偏移标定值
+ * @lh: 线性霍尔实例指针
+ * @direction: 旋转方向符号（< 0 为反向 -1，其余为正向 +1）
+ * @elec_offset: 电角度零点偏移（rad，内部自动归一化到 [0, 2*pi)）
+ */
 void foc_linear_hall_set_calibration(foc_linear_hall_t *lh, int8_t direction,
 				     foc_real_t elec_offset)
 {
@@ -318,6 +396,10 @@ void foc_linear_hall_set_calibration(foc_linear_hall_t *lh, int8_t direction,
 	lh->cfg.elec_offset = foc_wrap_2pi(elec_offset);
 }
 
+/**
+ * foc_linear_hall_cali_start() - 启动线性霍尔三路 ADC 极值在线自动量程标定
+ * @lh: 线性霍尔实例指针
+ */
 void foc_linear_hall_cali_start(foc_linear_hall_t *lh)
 {
 	if (lh == NULL)
@@ -331,6 +413,12 @@ void foc_linear_hall_cali_start(foc_linear_hall_t *lh)
 	lh->cali_active = true;
 }
 
+/**
+ * foc_linear_hall_cali_stop() - 停止在线量程标定并在有效跨度满足阈值时应用新量程
+ * @lh: 线性霍尔实例指针
+ *
+ * Return: 各有效通道跨度均大于 50 LSB 并成功更新量程返回 true；否则返回 false
+ */
 bool foc_linear_hall_cali_stop(foc_linear_hall_t *lh)
 {
 	bool ok;
@@ -356,6 +444,12 @@ bool foc_linear_hall_cali_stop(foc_linear_hall_t *lh)
 	return ok;
 }
 
+/**
+ * foc_linear_hall_as_sensor() - 将线性霍尔实例封装为统一传感器接口
+ * @lh: 线性霍尔实例指针
+ *
+ * Return: 绑定了线性霍尔操作表的传感器接口结构体
+ */
 foc_sensor_if_t foc_linear_hall_as_sensor(foc_linear_hall_t *lh)
 {
 	foc_sensor_if_t iface = {.ctx = lh, .ops = &k_linear_hall_ops};

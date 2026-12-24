@@ -14,6 +14,10 @@
 /* 离散 PLL 稳定性上限：限制 wn * dt <= 0.20 */
 #define HALL_PLL_MAX_LAMBDA FOC_R(0.20)
 
+/**
+ * hall_clear_period_ring() - 清空 6 扇区周期环形缓存与换相方向记录
+ * @h: 开关霍尔实例指针
+ */
 static void hall_clear_period_ring(foc_hall_t *h)
 {
 	uint8_t i;
@@ -25,6 +29,12 @@ static void hall_clear_period_ring(foc_hall_t *h)
 	h->last_dir = 0;
 }
 
+/**
+ * hall_ops_init() - 开关霍尔传感器接口初始化回调，复位解算与锁相状态
+ * @ctx: 传感器上下文指针（指向 foc_hall_t）
+ *
+ * Return: 成功返回 FOC_OK；上下文为空返回 FOC_ERR_INVALID_ARG
+ */
 static foc_err_t hall_ops_init(void *ctx)
 {
 	foc_hall_t *h = (foc_hall_t *)ctx;
@@ -46,6 +56,11 @@ static foc_err_t hall_ops_init(void *ctx)
 	return FOC_OK;
 }
 
+/**
+ * hall_ops_reset() - 开关霍尔传感器接口重置回调，同步初始电角度并清空历史速度
+ * @ctx: 传感器上下文指针（指向 foc_hall_t）
+ * @init_elec_angle: 初始电角度（rad，内部自动归一化到 [0, 2*pi)）
+ */
 static void hall_ops_reset(void *ctx, foc_real_t init_elec_angle)
 {
 	foc_hall_t *h = (foc_hall_t *)ctx;
@@ -63,7 +78,11 @@ static void hall_ops_reset(void *ctx, foc_real_t init_elec_angle)
 	hall_clear_period_ring(h);
 }
 
-/* 换相边沿到达时融合单扇区 M/T 速度与 6 扇区整周期均值速度 */
+/**
+ * hall_on_sector_edge() - 换相边沿到达时融合单扇区 M/T 速度与 6 扇区整周期均值速度
+ * @h: 开关霍尔实例指针
+ * @d_angle: 本次换相跨越的电角度增量（rad，已折叠到 [-pi, pi]）
+ */
 static void hall_on_sector_edge(foc_hall_t *h, foc_real_t d_angle)
 {
 	int8_t dir = (d_angle >= FOC_ZERO) ? 1 : -1;
@@ -140,11 +159,17 @@ static void hall_on_sector_edge(foc_hall_t *h, foc_real_t d_angle)
 	}
 }
 
-/*
- * 扇区安全窗约束的自适应正交 PLL 锁相电角度解算（快环零浮点）：
- *  - 消除 60 度换相边沿的相位跳变与安装不对称引起的电流纹波；
- *  - 融合 6 扇区 M/T 稳态速度锚定，防止加减速及停机阶段 PLL 漂移；
- *  - 施加 +-35 度扇区窗口钳位与 >90 度失锁重同步，确保全工况不丢步。
+/**
+ * hall_step_pll() - 执行扇区安全窗约束的自适应正交 PLL 锁相电角度解算（快环零浮点）
+ * @h: 开关霍尔实例指针
+ * @ref_angle: 扇区线性插值生成的参考电角度（rad，范围 [0, 2*pi)）
+ * @dt: 快环采样周期（s）
+ *
+ * 消除 60 度换相边沿的相位跳变与安装不对称引起的电流纹波；融合 6 扇区 M/T
+ * 稳态速度锚定，防止加减速及停机阶段 PLL 漂移；施加 +-35 度扇区窗口钳位与
+ * >90 度失锁重同步，确保全工况不丢步。
+ *
+ * Return: 锁相跟踪后的电角度（rad，范围 [0, 2*pi)）；未满足锁相条件时直接返回 ref_angle
  */
 static foc_real_t hall_step_pll(foc_hall_t *h, foc_real_t ref_angle, foc_real_t dt)
 {
@@ -216,6 +241,12 @@ static foc_real_t hall_step_pll(foc_hall_t *h, foc_real_t ref_angle, foc_real_t 
 	return h->pll_angle;
 }
 
+/**
+ * hall_ops_update_fast() - 开关霍尔快环更新回调，完成 6 扇区解码、换相测速、扇区内插值与 PLL 锁相
+ * @ctx: 传感器上下文指针（指向 foc_hall_t）
+ * @in: 观测器输入量指针（开关霍尔模式未使用）
+ * @dt: 快环采样周期（s，须大于 0）
+ */
 static void hall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t dt)
 {
 	foc_hall_t *h = (foc_hall_t *)ctx;
@@ -293,6 +324,12 @@ static void hall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_
 	h->elec_angle = foc_wrap_2pi(tracked_angle - h->cfg.elec_offset + lead);
 }
 
+/**
+ * hall_ops_get_elec_angle() - 获取开关霍尔解算与锁相后的当前电角度
+ * @ctx: 传感器上下文指针（指向 foc_hall_t）
+ *
+ * Return: 电角度（rad，范围 [0, 2*pi)）；上下文为空返回 0
+ */
 static foc_real_t hall_ops_get_elec_angle(const void *ctx)
 {
 	const foc_hall_t *h = (const foc_hall_t *)ctx;
@@ -300,6 +337,12 @@ static foc_real_t hall_ops_get_elec_angle(const void *ctx)
 	return (h != NULL) ? h->elec_angle : FOC_ZERO;
 }
 
+/**
+ * hall_ops_get_elec_speed() - 获取开关霍尔估算的当前电角速度
+ * @ctx: 传感器上下文指针（指向 foc_hall_t）
+ *
+ * Return: 电角速度（rad/s）；上下文为空返回 0
+ */
 static foc_real_t hall_ops_get_elec_speed(const void *ctx)
 {
 	const foc_hall_t *h = (const foc_hall_t *)ctx;
@@ -307,6 +350,12 @@ static foc_real_t hall_ops_get_elec_speed(const void *ctx)
 	return (h != NULL) ? h->elec_speed : FOC_ZERO;
 }
 
+/**
+ * hall_ops_is_valid() - 查询开关霍尔当前电平状态组合是否合法
+ * @ctx: 传感器上下文指针（指向 foc_hall_t）
+ *
+ * Return: 状态有效返回 true；上下文为空或出现 0b000/0b111 非法组合返回 false
+ */
 static bool hall_ops_is_valid(const void *ctx)
 {
 	const foc_hall_t *h = (const foc_hall_t *)ctx;
@@ -324,6 +373,10 @@ static const foc_sensor_ops_t k_hall_ops = {.init = hall_ops_init,
 					    .get_mech_turns = NULL,
 					    .is_valid = hall_ops_is_valid};
 
+/**
+ * foc_hall_default_cfg() - 填充三路开关霍尔默认配置参数与标准 120 度扇区映射表
+ * @cfg: 待填充的配置结构体指针
+ */
 void foc_hall_default_cfg(foc_hall_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -350,6 +403,13 @@ void foc_hall_default_cfg(foc_hall_cfg_t *cfg)
 	cfg->phase_lead_s = FOC_ZERO;
 }
 
+/**
+ * foc_hall_init() - 初始化开关霍尔实例并校验超时、转速及 PLL 带宽参数边界
+ * @hall: 开关霍尔实例指针
+ * @cfg: 配置参数指针
+ *
+ * Return: 成功返回 FOC_OK；参数为空返回 FOC_ERR_INVALID_ARG
+ */
 foc_err_t foc_hall_init(foc_hall_t *hall, const foc_hall_cfg_t *cfg)
 {
 	if (hall == NULL || cfg == NULL)
@@ -369,6 +429,12 @@ foc_err_t foc_hall_init(foc_hall_t *hall, const foc_hall_cfg_t *cfg)
 	return hall_ops_init(hall);
 }
 
+/**
+ * foc_hall_as_sensor() - 将开关霍尔实例封装为统一传感器接口
+ * @hall: 开关霍尔实例指针
+ *
+ * Return: 绑定了开关霍尔操作表的传感器接口结构体
+ */
 foc_sensor_if_t foc_hall_as_sensor(foc_hall_t *hall)
 {
 	foc_sensor_if_t iface = {.ctx = hall, .ops = &k_hall_ops};

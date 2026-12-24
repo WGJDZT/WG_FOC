@@ -7,6 +7,12 @@
 
 #if FOC_ENABLE_FLUX_OBS
 
+/**
+ * flux_ops_init() - 非线性磁链观测器接口初始化回调，设置归一化初始磁链状态
+ * @ctx: 观测器上下文指针（指向 foc_obs_flux_t）
+ *
+ * Return: 成功返回 FOC_OK；上下文为空返回 FOC_ERR_INVALID_ARG
+ */
 static foc_err_t flux_ops_init(void *ctx)
 {
 	foc_obs_flux_t *f = (foc_obs_flux_t *)ctx;
@@ -20,6 +26,11 @@ static foc_err_t flux_ops_init(void *ctx)
 	return FOC_OK;
 }
 
+/**
+ * flux_ops_reset() - 非线性磁链观测器接口重置回调，按初始电角度重置归一化磁链矢量与 PLL
+ * @ctx: 观测器上下文指针（指向 foc_obs_flux_t）
+ * @init_elec_angle: 初始电角度（rad）
+ */
 static void flux_ops_reset(void *ctx, foc_real_t init_elec_angle)
 {
 	foc_obs_flux_t *f = (foc_obs_flux_t *)ctx;
@@ -34,6 +45,13 @@ static void flux_ops_reset(void *ctx, foc_real_t init_elec_angle)
 	f->valid = false;
 }
 
+/**
+ * flux_ops_update_fast() - 非线性磁链观测器快环更新回调，递推归一化定子磁链并驱动 PLL
+ * 跟踪转子电角度
+ * @ctx: 观测器上下文指针（指向 foc_obs_flux_t）
+ * @in: 观测器输入量指针（含 alpha/beta 轴相电压与相电流）
+ * @dt: 快环采样周期（s，须大于 0）
+ */
 static void flux_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t dt)
 {
 	foc_obs_flux_t *f = (foc_obs_flux_t *)ctx;
@@ -77,6 +95,12 @@ static void flux_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_
 	f->valid = (psi_sq >= FOC_R(0.25) && psi_sq <= FOC_R(2.5));
 }
 
+/**
+ * flux_ops_get_elec_angle() - 获取非线性磁链观测器 PLL 输出的估算电角度
+ * @ctx: 观测器上下文指针（指向 foc_obs_flux_t）
+ *
+ * Return: 估算电角度（rad，范围 [0, 2*pi)）；上下文为空返回 0
+ */
 static foc_real_t flux_ops_get_elec_angle(const void *ctx)
 {
 	const foc_obs_flux_t *f = (const foc_obs_flux_t *)ctx;
@@ -84,6 +108,12 @@ static foc_real_t flux_ops_get_elec_angle(const void *ctx)
 	return (f != NULL) ? f->pll.angle : FOC_ZERO;
 }
 
+/**
+ * flux_ops_get_elec_speed() - 获取非线性磁链观测器 PLL 输出的估算电角速度
+ * @ctx: 观测器上下文指针（指向 foc_obs_flux_t）
+ *
+ * Return: 估算电角速度（rad/s）；上下文为空返回 0
+ */
 static foc_real_t flux_ops_get_elec_speed(const void *ctx)
 {
 	const foc_obs_flux_t *f = (const foc_obs_flux_t *)ctx;
@@ -91,6 +121,12 @@ static foc_real_t flux_ops_get_elec_speed(const void *ctx)
 	return (f != NULL) ? f->pll.speed : FOC_ZERO;
 }
 
+/**
+ * flux_ops_is_valid() - 查询非线性磁链观测器当前磁链幅值与输出是否有效
+ * @ctx: 观测器上下文指针（指向 foc_obs_flux_t）
+ *
+ * Return: 磁链幅值处于健康区间返回 true；上下文为空或异常返回 false
+ */
 static bool flux_ops_is_valid(const void *ctx)
 {
 	const foc_obs_flux_t *f = (const foc_obs_flux_t *)ctx;
@@ -108,6 +144,10 @@ static const foc_sensor_ops_t k_flux_ops = {.init = flux_ops_init,
 					    .get_mech_turns = NULL,
 					    .is_valid = flux_ops_is_valid};
 
+/**
+ * foc_obs_flux_default_cfg() - 填充无感非线性磁链观测器默认配置参数
+ * @cfg: 待填充的配置结构体指针
+ */
 void foc_obs_flux_default_cfg(foc_obs_flux_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -119,6 +159,13 @@ void foc_obs_flux_default_cfg(foc_obs_flux_cfg_t *cfg)
 	cfg->pll_bw_hz = FOC_R(50.0);
 }
 
+/**
+ * foc_obs_flux_init() - 初始化无感非线性磁链观测器实例及其内部锁相环
+ * @obs: 磁链观测器实例指针
+ * @cfg: 配置参数指针
+ *
+ * Return: 成功返回 FOC_OK；参数为空返回 FOC_ERR_INVALID_ARG
+ */
 foc_err_t foc_obs_flux_init(foc_obs_flux_t *obs, const foc_obs_flux_cfg_t *cfg)
 {
 	if (obs == NULL || cfg == NULL)
@@ -129,6 +176,12 @@ foc_err_t foc_obs_flux_init(foc_obs_flux_t *obs, const foc_obs_flux_cfg_t *cfg)
 	return flux_ops_init(obs);
 }
 
+/**
+ * foc_obs_flux_as_sensor() - 将非线性磁链观测器实例封装为统一传感器接口
+ * @obs: 磁链观测器实例指针
+ *
+ * Return: 绑定了磁链观测器操作表的传感器接口结构体
+ */
 foc_sensor_if_t foc_obs_flux_as_sensor(foc_obs_flux_t *obs)
 {
 	foc_sensor_if_t iface = {.ctx = obs, .ops = &k_flux_ops};

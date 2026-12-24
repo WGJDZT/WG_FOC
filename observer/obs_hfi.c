@@ -7,6 +7,12 @@
 
 #if FOC_ENABLE_HFI
 
+/**
+ * hfi_ops_init() - 高频注入观测器接口初始化回调，复位方波注入极性与差分电流缓存
+ * @ctx: 观测器上下文指针（指向 foc_obs_hfi_t）
+ *
+ * Return: 成功返回 FOC_OK；上下文为空返回 FOC_ERR_INVALID_ARG
+ */
 static foc_err_t hfi_ops_init(void *ctx)
 {
 	foc_obs_hfi_t *h = (foc_obs_hfi_t *)ctx;
@@ -20,6 +26,11 @@ static foc_err_t hfi_ops_init(void *ctx)
 	return FOC_OK;
 }
 
+/**
+ * hfi_ops_reset() - 高频注入观测器接口重置回调，同步 PLL 初始电角度并清除有效标志
+ * @ctx: 观测器上下文指针（指向 foc_obs_hfi_t）
+ * @init_elec_angle: 初始电角度（rad）
+ */
 static void hfi_ops_reset(void *ctx, foc_real_t init_elec_angle)
 {
 	foc_obs_hfi_t *h = (foc_obs_hfi_t *)ctx;
@@ -30,6 +41,12 @@ static void hfi_ops_reset(void *ctx, foc_real_t init_elec_angle)
 	h->valid = false;
 }
 
+/**
+ * hfi_ops_update_fast() - 高频注入观测器快环更新回调，解调高频响应电流驱动 PLL 并翻转注入极性
+ * @ctx: 观测器上下文指针（指向 foc_obs_hfi_t）
+ * @in: 观测器输入量指针（含当前 alpha/beta 轴相电流）
+ * @dt: 快环采样周期（s，须大于 0）
+ */
 static void hfi_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t dt)
 {
 	foc_obs_hfi_t *h = (foc_obs_hfi_t *)ctx;
@@ -54,6 +71,12 @@ static void hfi_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 	h->valid = true;
 }
 
+/**
+ * hfi_ops_get_elec_angle() - 获取高频注入观测器 PLL 输出的估算电角度
+ * @ctx: 观测器上下文指针（指向 foc_obs_hfi_t）
+ *
+ * Return: 估算电角度（rad，范围 [0, 2*pi)）；上下文为空返回 0
+ */
 static foc_real_t hfi_ops_get_elec_angle(const void *ctx)
 {
 	const foc_obs_hfi_t *h = (const foc_obs_hfi_t *)ctx;
@@ -61,6 +84,12 @@ static foc_real_t hfi_ops_get_elec_angle(const void *ctx)
 	return (h != NULL) ? h->pll.angle : FOC_ZERO;
 }
 
+/**
+ * hfi_ops_get_elec_speed() - 获取高频注入观测器 PLL 输出的估算电角速度
+ * @ctx: 观测器上下文指针（指向 foc_obs_hfi_t）
+ *
+ * Return: 估算电角速度（rad/s）；上下文为空返回 0
+ */
 static foc_real_t hfi_ops_get_elec_speed(const void *ctx)
 {
 	const foc_obs_hfi_t *h = (const foc_obs_hfi_t *)ctx;
@@ -68,6 +97,12 @@ static foc_real_t hfi_ops_get_elec_speed(const void *ctx)
 	return (h != NULL) ? h->pll.speed : FOC_ZERO;
 }
 
+/**
+ * hfi_ops_is_valid() - 查询高频注入观测器当前输出是否有效
+ * @ctx: 观测器上下文指针（指向 foc_obs_hfi_t）
+ *
+ * Return: 输出有效返回 true；上下文为空或未更新返回 false
+ */
 static bool hfi_ops_is_valid(const void *ctx)
 {
 	const foc_obs_hfi_t *h = (const foc_obs_hfi_t *)ctx;
@@ -85,6 +120,10 @@ static const foc_sensor_ops_t k_hfi_ops = {.init = hfi_ops_init,
 					   .get_mech_turns = NULL,
 					   .is_valid = hfi_ops_is_valid};
 
+/**
+ * foc_obs_hfi_default_cfg() - 填充高频注入无感观测器默认配置参数
+ * @cfg: 待填充的配置结构体指针
+ */
 void foc_obs_hfi_default_cfg(foc_obs_hfi_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -94,6 +133,13 @@ void foc_obs_hfi_default_cfg(foc_obs_hfi_cfg_t *cfg)
 	cfg->err_norm = FOC_R(0.5);
 }
 
+/**
+ * foc_obs_hfi_init() - 初始化高频注入无感观测器实例及其内部锁相环
+ * @hfi: 高频注入观测器实例指针
+ * @cfg: 配置参数指针
+ *
+ * Return: 成功返回 FOC_OK；参数为空返回 FOC_ERR_INVALID_ARG
+ */
 foc_err_t foc_obs_hfi_init(foc_obs_hfi_t *hfi, const foc_obs_hfi_cfg_t *cfg)
 {
 	if (hfi == NULL || cfg == NULL)
@@ -104,6 +150,12 @@ foc_err_t foc_obs_hfi_init(foc_obs_hfi_t *hfi, const foc_obs_hfi_cfg_t *cfg)
 	return hfi_ops_init(hfi);
 }
 
+/**
+ * foc_obs_hfi_get_inj_vd() - 获取当前周期应叠加到 d 轴的高频方波注入电压
+ * @hfi: 高频注入观测器实例指针
+ *
+ * Return: 带极性的 d 轴注入电压（V，为 +v_inj 或 -v_inj）；实例为空返回 0
+ */
 foc_real_t foc_obs_hfi_get_inj_vd(const foc_obs_hfi_t *hfi)
 {
 	if (hfi == NULL)
@@ -111,6 +163,12 @@ foc_real_t foc_obs_hfi_get_inj_vd(const foc_obs_hfi_t *hfi)
 	return (hfi->polarity > 0) ? hfi->cfg.v_inj : -hfi->cfg.v_inj;
 }
 
+/**
+ * foc_obs_hfi_nsid_start() - 启动高频注入磁极 N/S 极性判别脉冲序列
+ * @hfi: 高频注入观测器实例指针
+ * @pulse_v: 饱和测试脉冲电压幅值（V，非正时默认 4.0 V）
+ * @pulse_ticks: 单段脉冲持续的快环节拍数（为 0 时默认 10 拍）
+ */
 void foc_obs_hfi_nsid_start(foc_obs_hfi_t *hfi, foc_real_t pulse_v, uint16_t pulse_ticks)
 {
 	if (hfi == NULL)
@@ -124,6 +182,14 @@ void foc_obs_hfi_nsid_start(foc_obs_hfi_t *hfi, foc_real_t pulse_v, uint16_t pul
 	hfi->nsid_flipped = false;
 }
 
+/**
+ * foc_obs_hfi_nsid_step() - 单步推进 N/S 磁极极性判别状态机并在必要时翻转 180 度电角度
+ * @hfi: 高频注入观测器实例指针
+ * @id_meas: 当前实测 d 轴电流（A）
+ * @vd_out: 输出参数指针，返回本拍需施加的 d 轴测试脉冲电压（V）
+ *
+ * Return: 极性判别序列已完成（或参数无效/未启动）返回 true；仍在进行中返回 false
+ */
 bool foc_obs_hfi_nsid_step(foc_obs_hfi_t *hfi, foc_real_t id_meas, foc_real_t *vd_out)
 {
 	foc_real_t abs_id;
@@ -173,6 +239,12 @@ bool foc_obs_hfi_nsid_step(foc_obs_hfi_t *hfi, foc_real_t id_meas, foc_real_t *v
 	return false;
 }
 
+/**
+ * foc_obs_hfi_as_sensor() - 将高频注入观测器实例封装为统一传感器接口
+ * @hfi: 高频注入观测器实例指针
+ *
+ * Return: 绑定了高频注入观测器操作表的传感器接口结构体
+ */
 foc_sensor_if_t foc_obs_hfi_as_sensor(foc_obs_hfi_t *hfi)
 {
 	foc_sensor_if_t iface = {.ctx = hfi, .ops = &k_hfi_ops};
