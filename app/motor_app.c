@@ -40,9 +40,9 @@ static void app_calib_fast_hook(void *calib_ctx, foc_state_t state, const foc_te
 				app->params.rs = FOC_TO_FLOAT(app->cal_motor.rs_est);
 				app->params.ld = FOC_TO_FLOAT(app->cal_motor.ls_est);
 				app->params.lq = FOC_TO_FLOAT(app->cal_motor.ls_est);
-				foc_current_loop_auto_tune(&app->motor.current_loop,
-							   &app->motor.param,
-							   FOC_FROM_FLOAT(app->params.curr_bw_hz));
+				foc_ctrl_path_auto_tune_current(
+				    &app->motor.ctrl, &app->motor.param,
+				    FOC_FROM_FLOAT(app->params.curr_bw_hz));
 			} else {
 				foc_fault_raise(&app->motor.fault, FOC_FAULT_CALIB_FAILED);
 			}
@@ -201,19 +201,30 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 
 	/* 将掉电参数表中的环路增益与 ADC 零偏还原到控制器及 ADC 驱动 */
 	if (app->params.curr_bw_hz > 0.0f) {
-		foc_current_loop_auto_tune(&app->motor.current_loop, &app->motor.param,
-					   FOC_FROM_FLOAT(app->params.curr_bw_hz));
+		foc_ctrl_path_auto_tune_current(&app->motor.ctrl, &app->motor.param,
+						FOC_FROM_FLOAT(app->params.curr_bw_hz));
 	}
-	foc_pid_set_gains(&app->motor.speed_pos_loop.pid_speed,
-			  FOC_FROM_FLOAT(app->params.speed_kp),
-			  FOC_FROM_FLOAT(app->params.speed_ki), FOC_ZERO);
-	foc_pid_set_gains(&app->motor.speed_pos_loop.pid_pos, FOC_FROM_FLOAT(app->params.pos_kp),
-			  FOC_ZERO, FOC_ZERO);
-	if (conf_from == 1U && app->motor.hal_adc.ops != NULL &&
-	    app->motor.hal_adc.ops->set_current_offsets != NULL) {
-		app->motor.hal_adc.ops->set_current_offsets(
-		    app->motor.hal_adc.ctx, app->params.adc_offset_a, app->params.adc_offset_b,
-		    app->params.adc_offset_c);
+	if (conf_from == 1U) {
+		foc_ctrl_path_set_speed_gains(&app->motor.ctrl,
+					      FOC_FROM_FLOAT(app->params.speed_kp),
+					      FOC_FROM_FLOAT(app->params.speed_ki));
+		foc_ctrl_path_set_pos_gains(&app->motor.ctrl, FOC_FROM_FLOAT(app->params.pos_kp),
+					    FOC_ZERO);
+		if (app->motor.hal_adc.ops != NULL &&
+		    app->motor.hal_adc.ops->set_current_offsets != NULL) {
+			app->motor.hal_adc.ops->set_current_offsets(
+			    app->motor.hal_adc.ctx, app->params.adc_offset_a,
+			    app->params.adc_offset_b, app->params.adc_offset_c);
+		}
+	} else {
+		/* 未加载到有效掉电配置时，保留当前控制路径自身的最优默认增益并回填参数镜像 */
+		foc_real_t skp = FOC_ZERO, ski = FOC_ZERO, pkp = FOC_ZERO;
+
+		foc_ctrl_path_get_speed_gains(&app->motor.ctrl, &skp, &ski);
+		foc_ctrl_path_get_pos_gains(&app->motor.ctrl, &pkp, NULL);
+		app->params.speed_kp = FOC_TO_FLOAT(skp);
+		app->params.speed_ki = FOC_TO_FLOAT(ski);
+		app->params.pos_kp = FOC_TO_FLOAT(pkp);
 	}
 
 	foc_controller_set_calib_hook(&app->motor, app_calib_fast_hook, app);
@@ -241,6 +252,8 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 
 foc_err_t foc_app_save_params(foc_app_t *app)
 {
+	foc_real_t skp = FOC_ZERO, ski = FOC_ZERO, pkp = FOC_ZERO;
+
 	if (app == NULL)
 		return FOC_ERR_INVALID_ARG;
 	app->params.pole_pairs = app->motor.param.pole_pairs;
@@ -255,9 +268,11 @@ foc_err_t foc_app_save_params(foc_app_t *app)
 		app->params.encoder_dir = app->encoder.cfg.direction;
 		app->params.elec_offset = FOC_TO_FLOAT(app->encoder.cfg.elec_offset);
 	}
-	app->params.speed_kp = FOC_TO_FLOAT(app->motor.speed_pos_loop.pid_speed.kp);
-	app->params.speed_ki = FOC_TO_FLOAT(app->motor.speed_pos_loop.pid_speed.ki);
-	app->params.pos_kp = FOC_TO_FLOAT(app->motor.speed_pos_loop.pid_pos.kp);
+	foc_ctrl_path_get_speed_gains(&app->motor.ctrl, &skp, &ski);
+	foc_ctrl_path_get_pos_gains(&app->motor.ctrl, &pkp, NULL);
+	app->params.speed_kp = FOC_TO_FLOAT(skp);
+	app->params.speed_ki = FOC_TO_FLOAT(ski);
+	app->params.pos_kp = FOC_TO_FLOAT(pkp);
 	return foc_param_save(&app->nv_storage, &app->params);
 }
 

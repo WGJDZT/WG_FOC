@@ -2,7 +2,7 @@
  * pid.c - 离散 PID 控制器实现（支持条件积分钳位与回算抗饱和）
  */
 
-#include "core/pid.h"
+#include "control/pid.h"
 #include "core/math_util.h"
 
 void foc_pid_init(foc_pid_t *pid, foc_real_t kp, foc_real_t ki, foc_real_t kd, foc_real_t out_min,

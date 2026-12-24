@@ -39,6 +39,18 @@ extern "C" {
 #define FOC_SVPWM_DEFAULT_MODE 0
 #endif
 
+/*
+ * 控制算法路径编译期选择（不同路径对应独立源文件，由编译系统择一链接）：
+ *  - FOC_CTRL_PATH_CASCADE_PID (1)：纯 PID 串级路径（默认，位置 PID -> 速度 PI -> 电流 d/q PI）
+ *  - FOC_CTRL_PATH_HYBRID_LQR  (2)：混用 LQR 路径（外环全状态反馈 LQI/LQR + 内环 FOC 电流环）
+ */
+#define FOC_CTRL_PATH_CASCADE_PID 1
+#define FOC_CTRL_PATH_HYBRID_LQR 2
+
+#ifndef FOC_CTRL_PATH
+#define FOC_CTRL_PATH FOC_CTRL_PATH_CASCADE_PID
+#endif
+
 /* 有感模块开关（默认启用） */
 #ifndef FOC_ENABLE_ENCODER
 #define FOC_ENABLE_ENCODER 1

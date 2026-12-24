@@ -5,18 +5,17 @@
 #ifndef WG_FOC_CONTROLLER_H
 #define WG_FOC_CONTROLLER_H
 
+#include "control/ctrl_path.h"
 #include "core/comp.h"
-#include "core/current_loop.h"
-#include "protection/fault.h"
 #include "core/fsm.h"
+#include "core/svpwm.h"
+#include "core/types.h"
 #include "hal/hal_adc.h"
 #include "hal/hal_pwm.h"
 #include "hal/hal_time.h"
-#include "protection/monitor.h"
 #include "observer/sensor_if.h"
-#include "core/speed_pos_loop.h"
-#include "core/svpwm.h"
-#include "core/types.h"
+#include "protection/fault.h"
+#include "protection/monitor.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -54,8 +53,7 @@ typedef struct {
 
 	foc_svpwm_cfg_t svpwm_cfg;
 	foc_comp_t comp; /* 死区/静摩擦/齿槽转矩补偿上下文 */
-	foc_current_loop_t current_loop;
-	foc_speed_pos_loop_t speed_pos_loop;
+	foc_ctrl_path_t ctrl; /* 编译期选定的控制算法路径实例（默认串级 PID，或混用 LQR 等） */
 	foc_fsm_t fsm;
 	foc_fault_mgr_t fault;
 	foc_monitor_t monitor;

@@ -2,7 +2,7 @@
  * current_loop.c - d/q 轴电流环实现（极零点自整定、解耦前馈与电压圆限幅）
  */
 
-#include "core/current_loop.h"
+#include "control/current_loop.h"
 #include "core/math_util.h"
 
 void foc_current_loop_init(foc_current_loop_t *loop)

@@ -9,16 +9,40 @@ option(FOC_USE_FLOAT "Use single-precision float (ON) or IQ fixed-point (OFF)" O
 option(FOC_BUILD_TESTS "Build PC unit tests and PMSM closed-loop simulation" ON)
 option(FOC_BUILD_BSP_TEMPLATE "Compile BSP template for syntax verification" ON)
 
+set(FOC_CTRL_PATH "CASCADE_PID" CACHE STRING
+    "Control algorithm path: CASCADE_PID (default pure PID cascade) or HYBRID_LQR (outer LQI/LQR + inner FOC current loop)")
+set_property(CACHE FOC_CTRL_PATH PROPERTY STRINGS "CASCADE_PID" "HYBRID_LQR")
+
+if(FOC_CTRL_PATH STREQUAL "CASCADE_PID")
+    set(FOC_CTRL_PATH_ID 1)
+    set(WG_FOC_CTRL_PATH_SOURCES
+        control/pid.c
+        control/current_loop.c
+        control/path_cascade_pid.c
+    )
+elseif(FOC_CTRL_PATH STREQUAL "HYBRID_LQR")
+    set(FOC_CTRL_PATH_ID 2)
+    set(WG_FOC_CTRL_PATH_SOURCES
+        control/pid.c
+        control/current_loop.c
+        control/lqr.c
+        control/path_hybrid_lqr.c
+    )
+else()
+    message(FATAL_ERROR "Unsupported FOC_CTRL_PATH='${FOC_CTRL_PATH}'. Choose CASCADE_PID or HYBRID_LQR.")
+endif()
+
+message(STATUS "WG_FOC build config: FOC_USE_FLOAT=${FOC_USE_FLOAT}, FOC_CTRL_PATH=${FOC_CTRL_PATH}")
+
 set(WG_FOC_SOURCES
     core/math_util.c
     core/transform.c
     core/svpwm.c
-    core/pid.c
     core/comp.c
-    core/current_loop.c
-    core/speed_pos_loop.c
+    core/traj.c
     core/fsm.c
     core/controller.c
+    ${WG_FOC_CTRL_PATH_SOURCES}
     observer/speed_est.c
     observer/encoder.c
     observer/hall.c
@@ -41,13 +65,14 @@ set(WG_FOC_SOURCES
 
 add_library(wg_foc_core STATIC ${WG_FOC_SOURCES})
 
-# 仅暴露工程根目录，强制使用 "core/xxx.h"、"observer/xxx.h" 等分层路径引用，避免与标准库同名冲突
+# 仅暴露工程根目录，强制使用 "core/xxx.h"、"control/xxx.h"、"observer/xxx.h" 等分层路径引用
 target_include_directories(wg_foc_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
 target_compile_definitions(wg_foc_core PUBLIC
     FOC_USE_FLOAT=$<BOOL:${FOC_USE_FLOAT}>
+    FOC_CTRL_PATH=${FOC_CTRL_PATH_ID}
 )
 
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")

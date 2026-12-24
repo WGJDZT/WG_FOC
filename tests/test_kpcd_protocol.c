@@ -155,7 +155,8 @@ int main(void)
 	foc_protocol_feed_bytes(&proto, req_tp_en, sizeof(req_tp_en));
 	check_bytes(comm_ctx.tx_buf, comm_ctx.tx_len, exp_wr, sizeof(exp_wr),
 		    "6.1 进入梯形规划模式");
-	if (motor.mode != FOC_MODE_POSITION || !motor.speed_pos_loop.traj.enabled) {
+	if (motor.mode != FOC_MODE_POSITION ||
+	    !foc_ctrl_path_get_traj_const(&motor.ctrl)->enabled) {
 		fprintf(stderr, "FAIL: 电机未切入梯形规划位置模式\n");
 		g_failures++;
 	}

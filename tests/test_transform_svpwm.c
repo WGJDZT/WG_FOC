@@ -5,9 +5,9 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "control/pid.h"
 #include "core/comp.h"
 #include "core/math_util.h"
-#include "core/pid.h"
 #include "core/svpwm.h"
 #include "core/transform.h"
 

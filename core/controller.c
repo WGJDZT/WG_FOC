@@ -136,8 +136,8 @@ static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
 		foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
 		m->tel.i_dq_ref.d = FOC_ZERO;
 		m->tel.i_dq_ref.q = m->fsm.cfg.openloop_iq;
-		foc_current_loop_step(&m->current_loop, &m->param, &m->tel.i_dq_ref, &m->tel.i_dq,
-				      m->fsm.openloop_speed, m->tel.v_bus, dt, &m->tel.u_dq);
+		foc_ctrl_path_step_current(&m->ctrl, &m->param, &m->tel.i_dq_ref, &m->tel.i_dq,
+					   m->fsm.openloop_speed, m->tel.v_bus, dt, &m->tel.u_dq);
 		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
 		return;
 	}
@@ -173,8 +173,8 @@ static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
 			    foc_clamp(i_ref_eff.q + iq_ff, -m->param.i_max, m->param.i_max);
 		}
 #endif
-		foc_current_loop_step(&m->current_loop, &m->param, &i_ref_eff, &m->tel.i_dq,
-				      m->tel.elec_speed, m->tel.v_bus, dt, &m->tel.u_dq);
+		foc_ctrl_path_step_current(&m->ctrl, &m->param, &i_ref_eff, &m->tel.i_dq,
+					   m->tel.elec_speed, m->tel.v_bus, dt, &m->tel.u_dq);
 
 #if FOC_ENABLE_COMP
 		/* 可选使用参考电流方向进行死区补偿，避免轻载采样噪声引起过零抖动 */
@@ -221,12 +221,11 @@ static void medium_on_state_change(foc_motor_t *m)
 	foc_pos_t cur_pos = get_current_mech_pos(m);
 
 	if (m->fsm.state == FOC_STATE_IDLE || m->fsm.state == FOC_STATE_FAULT) {
-		foc_current_loop_reset(&m->current_loop);
-		foc_speed_pos_loop_reset(&m->speed_pos_loop, &cur_pos, m->tel.mech_speed);
+		foc_ctrl_path_reset(&m->ctrl, &cur_pos, m->tel.mech_speed);
 		m->tel.i_dq_ref.d = FOC_ZERO;
 		m->tel.i_dq_ref.q = FOC_ZERO;
 	} else if (m->fsm.state == FOC_STATE_RUNNING || m->fsm.state == FOC_STATE_CALIB_ANTICOG) {
-		foc_speed_pos_loop_reset(&m->speed_pos_loop, &cur_pos, m->tel.mech_speed);
+		foc_ctrl_path_reset_outer(&m->ctrl, &cur_pos, m->tel.mech_speed);
 	}
 }
 
@@ -242,13 +241,9 @@ static void medium_run_outer_loop(foc_motor_t *m, foc_real_t dt)
 			m->calib_med_hook(m->calib_ctx, m->fsm.state, &m->tel, &cal_pos,
 					  &use_cal_pos, dt);
 		if (use_cal_pos) {
-			bool saved_traj = m->speed_pos_loop.traj.enabled;
-
-			m->speed_pos_loop.traj.enabled = false;
 			m->tel.i_dq_ref.d = FOC_ZERO;
-			m->tel.i_dq_ref.q = foc_pos_loop_step(&m->speed_pos_loop, &cal_pos,
-							      &cur_pos, m->tel.mech_speed, dt);
-			m->speed_pos_loop.traj.enabled = saved_traj;
+			m->tel.i_dq_ref.q = foc_ctrl_path_step_pos(&m->ctrl, &cal_pos, &cur_pos,
+								   m->tel.mech_speed, false, dt);
 		}
 		return;
 	}
@@ -264,15 +259,15 @@ static void medium_run_outer_loop(foc_motor_t *m, foc_real_t dt)
 	case FOC_MODE_SPEED:
 		m->tel.i_dq_ref.d = FOC_ZERO;
 		m->tel.i_dq_ref.q =
-		    foc_speed_loop_step(&m->speed_pos_loop, m->target_speed, m->tel.mech_speed, dt);
+		    foc_ctrl_path_step_speed(&m->ctrl, m->target_speed, m->tel.mech_speed, dt);
 		break;
 	case FOC_MODE_POSITION:
 		m->tel.i_dq_ref.d = FOC_ZERO;
-		m->tel.i_dq_ref.q = foc_pos_loop_step(&m->speed_pos_loop, &m->target_pos, &cur_pos,
-						      m->tel.mech_speed, dt);
+		m->tel.i_dq_ref.q = foc_ctrl_path_step_pos(&m->ctrl, &m->target_pos, &cur_pos,
+							   m->tel.mech_speed, true, dt);
 		break;
 	case FOC_MODE_IMPEDANCE: {
-		foc_real_t pos_err = foc_pos_diff_rad(&m->target_pos, &cur_pos, FOC_R(500.0));
+		foc_real_t pos_err = foc_pos_diff_rad(&m->target_pos, &cur_pos, FOC_POS_ERR_CLAMP);
 		foc_real_t iq_cmd = m->target_iq_ff + foc_mul(m->imp_kp, pos_err) +
 				    foc_mul(m->imp_kd, m->target_speed - m->tel.mech_speed);
 
@@ -320,12 +315,7 @@ foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg)
 	m->sensor = cfg->sensor;
 
 	foc_comp_init(&m->comp);
-	foc_current_loop_init(&m->current_loop);
-	foc_current_loop_auto_tune(&m->current_loop, &m->param, FOC_R(500.0));
-	if (m->param.v_max > FOC_ZERO)
-		m->current_loop.v_abs_limit = m->param.v_max;
-
-	foc_speed_pos_loop_init(&m->speed_pos_loop, m->param.i_max, m->param.speed_max);
+	foc_ctrl_path_init(&m->ctrl, &m->param);
 	foc_fsm_init(&m->fsm, &cfg->fsm_cfg);
 	foc_fault_init(&m->fault);
 	foc_monitor_init(&m->monitor, &cfg->monitor_cfg);
@@ -453,7 +443,7 @@ void foc_controller_medium_tick(foc_motor_t *m, foc_real_t dt)
 	is_running = (m->fsm.state == FOC_STATE_RUNNING || m->fsm.state == FOC_STATE_CALIB_ANTICOG);
 	require_sensor = is_running && (m->mode != FOC_MODE_OPENLOOP_VOLTAGE);
 	if (m->fsm.state == FOC_STATE_RUNNING && m->mode == FOC_MODE_POSITION)
-		follow_err = m->speed_pos_loop.pos_err;
+		follow_err = foc_ctrl_path_get_pos_err(&m->ctrl);
 
 	foc_monitor_medium_check(&m->monitor, &m->fault, &m->tel, follow_err,
 				 require_sensor ? sensor_valid : true, is_running, dt);

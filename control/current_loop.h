@@ -5,7 +5,7 @@
 #ifndef WG_FOC_CURRENT_LOOP_H
 #define WG_FOC_CURRENT_LOOP_H
 
-#include "core/pid.h"
+#include "control/pid.h"
 #include "core/types.h"
 
 #ifdef __cplusplus

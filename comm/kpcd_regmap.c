@@ -225,16 +225,18 @@ static void sync_motion_regs(kpcd_regmap_t *rm, const foc_telemetry_t *tel)
 	int32_t meas_spd = (int32_t)lrintf(FOC_TO_FLOAT(tel->mech_speed) * KPCD_RAD_TO_COUNTS);
 	int8_t tp_st = -1;
 
+	const foc_traj_t *traj = foc_ctrl_path_get_traj_const(&rm->motor->ctrl);
+	foc_real_t traj_vel = (traj != NULL) ? traj->vel : FOC_ZERO;
+
 	kpcd_wr_u16(&rm->mem[KPCD_REG_MEAS_ENCODER], enc_cnt);
 	kpcd_wr_i32(&rm->mem[KPCD_REG_MEAS_POS], raw_pos - bias_pos);
 	kpcd_wr_i32(&rm->mem[KPCD_REG_MEAS_SPEED], meas_spd);
 
 	if (rm->mem[KPCD_REG_STATE] == KPCD_STATE_TP_PROFILE)
-		tp_st = (foc_abs(rm->motor->speed_pos_loop.traj.vel) > FOC_R(0.01)) ? 1 : 0;
+		tp_st = (foc_abs(traj_vel) > FOC_R(0.01)) ? 1 : 0;
 	rm->mem[KPCD_REG_TP_STATE] = (uint8_t)tp_st;
-	kpcd_wr_i32(
-	    &rm->mem[KPCD_REG_TP_VEL_OUT],
-	    (int32_t)lrintf(FOC_TO_FLOAT(rm->motor->speed_pos_loop.traj.vel) * KPCD_RAD_TO_COUNTS));
+	kpcd_wr_i32(&rm->mem[KPCD_REG_TP_VEL_OUT],
+		    (int32_t)lrintf(FOC_TO_FLOAT(traj_vel) * KPCD_RAD_TO_COUNTS));
 }
 
 static void sync_electrical_and_hall_regs(kpcd_regmap_t *rm, const foc_telemetry_t *tel)
@@ -450,10 +452,9 @@ static void apply_pid_and_imp_regs(kpcd_regmap_t *rm, uint16_t offset, size_t le
 
 	cur_scale = get_cur_scale(rm);
 	if (range_overlaps(offset, len, KPCD_REG_PID_POS_KP, 8U)) {
-		foc_pid_set_gains(&m->speed_pos_loop.pid_pos,
-				  FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_POS_KP])),
-				  FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_POS_KI])),
-				  FOC_ZERO);
+		foc_ctrl_path_set_pos_gains(
+		    &m->ctrl, FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_POS_KP])),
+		    FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_POS_KI])));
 	}
 
 	if (range_overlaps(offset, len, KPCD_REG_PID_POS_OUT_MIN, 8U)) {
@@ -461,17 +462,16 @@ static void apply_pid_and_imp_regs(kpcd_regmap_t *rm, uint16_t offset, size_t le
 		int32_t pos_out_max = kpcd_rd_i32(&rm->mem[KPCD_REG_PID_POS_OUT_MAX]);
 
 		if (pos_out_min < pos_out_max) {
-			foc_pid_set_limits(&m->speed_pos_loop.pid_pos,
-					   FOC_FROM_FLOAT((float)pos_out_min * KPCD_COUNTS_TO_RAD),
-					   FOC_FROM_FLOAT((float)pos_out_max * KPCD_COUNTS_TO_RAD));
+			foc_ctrl_path_set_pos_speed_limits(
+			    &m->ctrl, FOC_FROM_FLOAT((float)pos_out_min * KPCD_COUNTS_TO_RAD),
+			    FOC_FROM_FLOAT((float)pos_out_max * KPCD_COUNTS_TO_RAD));
 		}
 	}
 
 	if (range_overlaps(offset, len, KPCD_REG_PID_SPEED_KP, 8U)) {
-		foc_pid_set_gains(&m->speed_pos_loop.pid_speed,
-				  FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_SPEED_KP])),
-				  FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_SPEED_KI])),
-				  FOC_ZERO);
+		foc_ctrl_path_set_speed_gains(
+		    &m->ctrl, FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_SPEED_KP])),
+		    FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_SPEED_KI])));
 	}
 
 	if (range_overlaps(offset, len, KPCD_REG_CUR_LIMIT_MIN, 4U)) {
@@ -479,24 +479,22 @@ static void apply_pid_and_imp_regs(kpcd_regmap_t *rm, uint16_t offset, size_t le
 		int16_t cur_max = kpcd_rd_i16(&rm->mem[KPCD_REG_CUR_LIMIT_MAX]);
 
 		if (cur_min < cur_max) {
-			foc_pid_set_limits(&m->speed_pos_loop.pid_speed,
-					   FOC_FROM_FLOAT((float)cur_min * cur_scale),
-					   FOC_FROM_FLOAT((float)cur_max * cur_scale));
+			foc_ctrl_path_set_current_limits(
+			    &m->ctrl, FOC_FROM_FLOAT((float)cur_min * cur_scale),
+			    FOC_FROM_FLOAT((float)cur_max * cur_scale));
 		}
 	}
 
 	if (range_overlaps(offset, len, KPCD_REG_PID_IQ_KP, 8U)) {
-		foc_pid_set_gains(&m->current_loop.pid_iq,
-				  FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_IQ_KP])),
-				  FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_IQ_KI])),
-				  FOC_ZERO);
+		foc_ctrl_path_set_current_gains(
+		    &m->ctrl, true, FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_IQ_KP])),
+		    FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_IQ_KI])));
 	}
 
 	if (range_overlaps(offset, len, KPCD_REG_PID_ID_KP, 8U)) {
-		foc_pid_set_gains(&m->current_loop.pid_id,
-				  FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_ID_KP])),
-				  FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_ID_KI])),
-				  FOC_ZERO);
+		foc_ctrl_path_set_current_gains(
+		    &m->ctrl, false, FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_ID_KP])),
+		    FOC_FROM_FLOAT(kpcd_rd_f32(&rm->mem[KPCD_REG_PID_ID_KI])));
 	}
 
 	if (range_overlaps(offset, len, KPCD_REG_IMP_KP, 8U)) {
@@ -513,34 +511,36 @@ static void apply_pid_and_imp_regs(kpcd_regmap_t *rm, uint16_t offset, size_t le
 static void apply_tp_state_and_targets(kpcd_regmap_t *rm, uint16_t offset, size_t len)
 {
 	foc_motor_t *m = rm->motor;
+	foc_traj_t *traj;
 	float cur_scale;
 
 	if (m == NULL)
 		return;
+	traj = foc_ctrl_path_get_traj(&m->ctrl);
 	cur_scale = get_cur_scale(rm);
 
 	/* 梯形规划器参数与最大跟随误差 (0x0150..0x0163) */
 	if (range_overlaps(offset, len, KPCD_REG_TP_POS, 20U)) {
-		if (range_overlaps(offset, len, KPCD_REG_TP_SPEED, 4U)) {
+		if (traj != NULL && range_overlaps(offset, len, KPCD_REG_TP_SPEED, 4U)) {
 			float tp_spd =
 			    (float)kpcd_rd_u32(&rm->mem[KPCD_REG_TP_SPEED]) * KPCD_COUNTS_TO_RAD;
 
 			if (tp_spd > 0.0f)
-				m->speed_pos_loop.traj.max_vel = FOC_FROM_FLOAT(tp_spd);
+				traj->max_vel = FOC_FROM_FLOAT(tp_spd);
 		}
-		if (range_overlaps(offset, len, KPCD_REG_TP_ACCEL_S, 4U)) {
+		if (traj != NULL && range_overlaps(offset, len, KPCD_REG_TP_ACCEL_S, 4U)) {
 			float tp_acc_s =
 			    (float)kpcd_rd_u32(&rm->mem[KPCD_REG_TP_ACCEL_S]) * KPCD_COUNTS_TO_RAD;
 
 			if (tp_acc_s > 0.0f)
-				m->speed_pos_loop.traj.max_accel = FOC_FROM_FLOAT(tp_acc_s);
+				traj->max_accel = FOC_FROM_FLOAT(tp_acc_s);
 		}
-		if (range_overlaps(offset, len, KPCD_REG_TP_ACCEL_E, 4U)) {
+		if (traj != NULL && range_overlaps(offset, len, KPCD_REG_TP_ACCEL_E, 4U)) {
 			float tp_acc_e =
 			    (float)kpcd_rd_u32(&rm->mem[KPCD_REG_TP_ACCEL_E]) * KPCD_COUNTS_TO_RAD;
 
 			if (tp_acc_e > 0.0f)
-				m->speed_pos_loop.traj.max_decel = FOC_FROM_FLOAT(tp_acc_e);
+				traj->max_decel = FOC_FROM_FLOAT(tp_acc_e);
 		}
 		if (range_overlaps(offset, len, KPCD_REG_TP_MAX_ERR, 4U)) {
 			float tp_err =
@@ -581,12 +581,14 @@ static void apply_tp_state_and_targets(kpcd_regmap_t *rm, uint16_t offset, size_
 			(void)foc_enable(m);
 			break;
 		case KPCD_STATE_POSITION:
-			m->speed_pos_loop.traj.enabled = false;
+			if (traj != NULL)
+				traj->enabled = false;
 			(void)foc_set_mode(m, FOC_MODE_POSITION);
 			(void)foc_enable(m);
 			break;
 		case KPCD_STATE_TP_PROFILE:
-			m->speed_pos_loop.traj.enabled = true;
+			if (traj != NULL)
+				traj->enabled = true;
 			(void)foc_set_mode(m, FOC_MODE_POSITION);
 			(void)foc_enable(m);
 			break;

@@ -168,7 +168,7 @@ static void run_closedloop_suite(foc_elec_sensor_type_t sensor_type, foc_lhall_m
 	app.motor.param.ld = FOC_FROM_FLOAT((float)sim_cfg.ld);
 	app.motor.param.lq = FOC_FROM_FLOAT((float)sim_cfg.lq);
 	app.motor.param.flux_linkage = FOC_FROM_FLOAT((float)sim_cfg.flux_linkage);
-	foc_current_loop_auto_tune(&app.motor.current_loop, &app.motor.param, FOC_R(400.0));
+	foc_ctrl_path_auto_tune_current(&app.motor.ctrl, &app.motor.param, FOC_R(400.0));
 
 	/* 1. 力矩（电流环 Iq）闭环验证 */
 	(void)foc_set_mode(&app.motor, FOC_MODE_TORQUE_IQ);
