@@ -31,6 +31,7 @@ void foc_param_set_defaults(foc_nv_params_t *p)
 	memset(p, 0, sizeof(*p));
 	p->magic = FOC_PARAM_MAGIC;
 	p->version = FOC_PARAM_VERSION;
+	p->ctrl_path_id = (uint8_t)FOC_CTRL_PATH;
 	p->pole_pairs = 7U;
 	p->encoder_dir = 1;
 	p->rs = 0.2f;
@@ -45,6 +46,13 @@ void foc_param_set_defaults(foc_nv_params_t *p)
 	p->speed_kp = 0.15f;
 	p->speed_ki = 2.0f;
 	p->pos_kp = 15.0f;
+	p->pos_ki = 0.0f;
+	p->lqr_pos_k_vel = 0.22f;
+	p->lqr_pos_k_acc_ff = 0.0f;
+	p->lqr_pos_int_zone = 0.5f;
+	p->fric_i_static = 0.0f;
+	p->fric_i_coulomb = 0.0f;
+	p->fric_k_viscous = 0.0f;
 	p->crc32 = foc_param_calc_crc32(p);
 }
 

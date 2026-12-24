@@ -12,12 +12,13 @@ extern "C" {
 #endif
 
 #define FOC_PARAM_MAGIC (0x57474643UL) /* 魔数 "WGFC" */
-#define FOC_PARAM_VERSION (1U)
+#define FOC_PARAM_VERSION (2U)
 
 typedef struct {
 	uint32_t magic;
 	uint16_t version;
-	uint16_t reserved;
+	uint8_t ctrl_path_id; /* 保存时的控制路径 ID（FOC_CTRL_PATH），跨路径刷机时防误加载 */
+	uint8_t reserved;
 
 	/* 电机与校准参数统一以 float 持久化，保证浮点/定点版本固件二进制兼容 */
 	uint8_t pole_pairs;
@@ -32,11 +33,22 @@ typedef struct {
 	float adc_offset_b;
 	float adc_offset_c;
 
-	/* 控制环路增益 */
+	/* 通用控制环路增益 */
 	float curr_bw_hz;
 	float speed_kp;
 	float speed_ki;
 	float pos_kp;
+	float pos_ki;
+
+	/* 混用 LQR 路径专属位置环状态反馈参数 */
+	float lqr_pos_k_vel;
+	float lqr_pos_k_acc_ff;
+	float lqr_pos_int_zone;
+
+	/* 摩擦前馈补偿参数（全零表示未启用） */
+	float fric_i_static;
+	float fric_i_coulomb;
+	float fric_k_viscous;
 
 	uint32_t crc32;
 } foc_nv_params_t;

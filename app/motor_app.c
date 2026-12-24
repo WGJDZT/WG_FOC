@@ -199,32 +199,60 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	if (err != FOC_OK)
 		return err;
 
-	/* 将掉电参数表中的环路增益与 ADC 零偏还原到控制器及 ADC 驱动 */
+	/* 将掉电参数表中的环路增益、补偿参数与 ADC 零偏还原到控制器及 ADC 驱动 */
 	if (app->params.curr_bw_hz > 0.0f) {
 		foc_ctrl_path_auto_tune_current(&app->motor.ctrl, &app->motor.param,
 						FOC_FROM_FLOAT(app->params.curr_bw_hz));
 	}
 	if (conf_from == 1U) {
-		foc_ctrl_path_set_speed_gains(&app->motor.ctrl,
-					      FOC_FROM_FLOAT(app->params.speed_kp),
-					      FOC_FROM_FLOAT(app->params.speed_ki));
-		foc_ctrl_path_set_pos_gains(&app->motor.ctrl, FOC_FROM_FLOAT(app->params.pos_kp),
-					    FOC_ZERO);
+		if (app->params.ctrl_path_id == (uint8_t)FOC_CTRL_PATH) {
+			foc_ctrl_path_set_speed_gains(&app->motor.ctrl,
+						      FOC_FROM_FLOAT(app->params.speed_kp),
+						      FOC_FROM_FLOAT(app->params.speed_ki));
+			foc_ctrl_path_set_pos_gains(&app->motor.ctrl,
+						    FOC_FROM_FLOAT(app->params.pos_kp),
+						    FOC_FROM_FLOAT(app->params.pos_ki));
+#if FOC_CTRL_PATH == FOC_CTRL_PATH_HYBRID_LQR
+			app->motor.ctrl.pos_lqr.k_vel = FOC_FROM_FLOAT(app->params.lqr_pos_k_vel);
+			app->motor.ctrl.pos_lqr.k_acc_ff =
+			    FOC_FROM_FLOAT(app->params.lqr_pos_k_acc_ff);
+			app->motor.ctrl.pos_lqr.int_zone =
+			    FOC_FROM_FLOAT(app->params.lqr_pos_int_zone);
+#endif
+		}
+#if FOC_ENABLE_COMP
+		if (app->params.fric_i_static > 0.0f || app->params.fric_i_coulomb > 0.0f ||
+		    app->params.fric_k_viscous > 0.0f) {
+			foc_comp_set_friction(&app->motor.comp, true,
+					      FOC_FROM_FLOAT(app->params.fric_i_static),
+					      FOC_FROM_FLOAT(app->params.fric_i_coulomb),
+					      FOC_FROM_FLOAT(app->params.fric_k_viscous),
+					      app->motor.comp.friction.speed_th);
+		}
+#endif
 		if (app->motor.hal_adc.ops != NULL &&
 		    app->motor.hal_adc.ops->set_current_offsets != NULL) {
 			app->motor.hal_adc.ops->set_current_offsets(
 			    app->motor.hal_adc.ctx, app->params.adc_offset_a,
 			    app->params.adc_offset_b, app->params.adc_offset_c);
 		}
-	} else {
-		/* 未加载到有效掉电配置时，保留当前控制路径自身的最优默认增益并回填参数镜像 */
-		foc_real_t skp = FOC_ZERO, ski = FOC_ZERO, pkp = FOC_ZERO;
+	}
+	if (conf_from != 1U || app->params.ctrl_path_id != (uint8_t)FOC_CTRL_PATH) {
+		/* 未加载到同路径有效配置时，保留当前控制路径自身的最优默认增益并回填参数镜像 */
+		foc_real_t skp = FOC_ZERO, ski = FOC_ZERO, pkp = FOC_ZERO, pki = FOC_ZERO;
 
 		foc_ctrl_path_get_speed_gains(&app->motor.ctrl, &skp, &ski);
-		foc_ctrl_path_get_pos_gains(&app->motor.ctrl, &pkp, NULL);
+		foc_ctrl_path_get_pos_gains(&app->motor.ctrl, &pkp, &pki);
+		app->params.ctrl_path_id = (uint8_t)FOC_CTRL_PATH;
 		app->params.speed_kp = FOC_TO_FLOAT(skp);
 		app->params.speed_ki = FOC_TO_FLOAT(ski);
 		app->params.pos_kp = FOC_TO_FLOAT(pkp);
+		app->params.pos_ki = FOC_TO_FLOAT(pki);
+#if FOC_CTRL_PATH == FOC_CTRL_PATH_HYBRID_LQR
+		app->params.lqr_pos_k_vel = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.k_vel);
+		app->params.lqr_pos_k_acc_ff = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.k_acc_ff);
+		app->params.lqr_pos_int_zone = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.int_zone);
+#endif
 	}
 
 	foc_controller_set_calib_hook(&app->motor, app_calib_fast_hook, app);
@@ -253,10 +281,11 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 
 foc_err_t foc_app_save_params(foc_app_t *app)
 {
-	foc_real_t skp = FOC_ZERO, ski = FOC_ZERO, pkp = FOC_ZERO;
+	foc_real_t skp = FOC_ZERO, ski = FOC_ZERO, pkp = FOC_ZERO, pki = FOC_ZERO;
 
 	if (app == NULL)
 		return FOC_ERR_INVALID_ARG;
+	app->params.ctrl_path_id = (uint8_t)FOC_CTRL_PATH;
 	app->params.pole_pairs = app->motor.param.pole_pairs;
 	app->params.rs = FOC_TO_FLOAT(app->motor.param.rs);
 	app->params.ld = FOC_TO_FLOAT(app->motor.param.ld);
@@ -270,10 +299,21 @@ foc_err_t foc_app_save_params(foc_app_t *app)
 		app->params.elec_offset = FOC_TO_FLOAT(app->encoder.cfg.elec_offset);
 	}
 	foc_ctrl_path_get_speed_gains(&app->motor.ctrl, &skp, &ski);
-	foc_ctrl_path_get_pos_gains(&app->motor.ctrl, &pkp, NULL);
+	foc_ctrl_path_get_pos_gains(&app->motor.ctrl, &pkp, &pki);
 	app->params.speed_kp = FOC_TO_FLOAT(skp);
 	app->params.speed_ki = FOC_TO_FLOAT(ski);
 	app->params.pos_kp = FOC_TO_FLOAT(pkp);
+	app->params.pos_ki = FOC_TO_FLOAT(pki);
+#if FOC_CTRL_PATH == FOC_CTRL_PATH_HYBRID_LQR
+	app->params.lqr_pos_k_vel = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.k_vel);
+	app->params.lqr_pos_k_acc_ff = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.k_acc_ff);
+	app->params.lqr_pos_int_zone = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.int_zone);
+#endif
+#if FOC_ENABLE_COMP
+	app->params.fric_i_static = FOC_TO_FLOAT(app->motor.comp.friction.i_static);
+	app->params.fric_i_coulomb = FOC_TO_FLOAT(app->motor.comp.friction.i_coulomb);
+	app->params.fric_k_viscous = FOC_TO_FLOAT(app->motor.comp.friction.k_viscous);
+#endif
 	return foc_param_save(&app->nv_storage, &app->params);
 }
 

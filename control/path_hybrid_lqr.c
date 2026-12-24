@@ -172,10 +172,8 @@ void foc_ctrl_path_set_speed_gains(foc_ctrl_path_t *path, foc_real_t kp, foc_rea
 {
 	if (path == NULL)
 		return;
-	/* 通用调参适配：将速度环 Kp/Ki 映射至速度 LQI 反馈矩阵 [K_vel, K_int] 并同步位置阻尼 K_vel
-	 */
+	/* 通用调参适配：仅更新速度 LQI 反馈矩阵 [K_vel, K_int]，避免误覆写已整定的位置阻尼 */
 	foc_lqr_speed_set_gains(&path->speed_lqr, kp, ki);
-	path->pos_lqr.k_vel = kp;
 }
 
 void foc_ctrl_path_get_speed_gains(const foc_ctrl_path_t *path, foc_real_t *kp, foc_real_t *ki)
