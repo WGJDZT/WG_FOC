@@ -8,7 +8,12 @@
 #include "core/motor_model.h"
 #include "core/transform.h"
 
-/* 可选硬件中断临界区保护（未挂载 hal_time 时自动退化为空操作） */
+/**
+ * foc_controller_lock() - 进入可选硬件中断临界区保护（未挂载 hal_time 时退化为空操作）
+ * @m: FOC 电机控制实例指针
+ *
+ * Return: 临界区保存的中断屏蔽键值；未挂载时返回 0
+ */
 uint32_t foc_controller_lock(const foc_motor_t *m)
 {
 	if (m != NULL && m->hal_time.ops != NULL && m->hal_time.ops->enter_critical != NULL)
@@ -16,22 +21,43 @@ uint32_t foc_controller_lock(const foc_motor_t *m)
 	return 0U;
 }
 
+/**
+ * foc_controller_unlock() - 退出可选硬件中断临界区保护并恢复中断状态
+ * @m: FOC 电机控制实例指针
+ * @key: 由 foc_controller_lock() 返回的中断屏蔽键值
+ */
 void foc_controller_unlock(const foc_motor_t *m, uint32_t key)
 {
 	if (m != NULL && m->hal_time.ops != NULL && m->hal_time.ops->exit_critical != NULL)
 		m->hal_time.ops->exit_critical(m->hal_time.ctx, key);
 }
 
+/**
+ * lock_irq() - 内部内联封装：进入电机控制器中断临界区
+ * @m: FOC 电机控制实例指针
+ *
+ * Return: 临界区保存的中断屏蔽键值
+ */
 static inline uint32_t lock_irq(const foc_motor_t *m)
 {
 	return foc_controller_lock(m);
 }
 
+/**
+ * unlock_irq() - 内部内联封装：退出电机控制器中断临界区
+ * @m: FOC 电机控制实例指针
+ * @primask: 由 lock_irq() 返回的中断屏蔽键值
+ */
 static inline void unlock_irq(const foc_motor_t *m, uint32_t primask)
 {
 	foc_controller_unlock(m, primask);
 }
 
+/**
+ * set_pwm_output() - 仅在状态变化时切换逆变器 PWM 硬件输出使能
+ * @m: FOC 电机控制实例指针
+ * @enable: true 使能 PWM 输出，false 关闭 PWM 输出
+ */
 static void set_pwm_output(foc_motor_t *m, bool enable)
 {
 	if (m->pwm_enabled != enable) {
@@ -41,6 +67,10 @@ static void set_pwm_output(foc_motor_t *m, bool enable)
 	}
 }
 
+/**
+ * apply_zero_duty() - 将三相占空比置为 50% 零矢量并清零遥测输出电压
+ * @m: FOC 电机控制实例指针
+ */
 static void apply_zero_duty(foc_motor_t *m)
 {
 	foc_pwm_duty_t zero = {FOC_HALF, FOC_HALF, FOC_HALF};
@@ -54,6 +84,12 @@ static void apply_zero_duty(foc_motor_t *m)
 		m->hal_pwm.ops->set_duty(m->hal_pwm.ctx, &zero);
 }
 
+/**
+ * get_current_mech_pos() - 从当前遥测字段组合并规范化多圈机械位置
+ * @m: FOC 电机控制实例指针
+ *
+ * Return: 规范化后的当前多圈机械位置
+ */
 static foc_pos_t get_current_mech_pos(const foc_motor_t *m)
 {
 	return foc_pos_make(m->tel.mech_turns, m->tel.mech_angle);
@@ -61,6 +97,10 @@ static foc_pos_t get_current_mech_pos(const foc_motor_t *m)
 
 /* ==================== 快环内部子阶段 ==================== */
 
+/**
+ * fast_sample_adc() - 在快环中采样三相相电流与直流母线电压并写入遥测
+ * @m: FOC 电机控制实例指针
+ */
 static void fast_sample_adc(foc_motor_t *m)
 {
 	if (m->hal_adc.ops == NULL)
@@ -72,6 +112,11 @@ static void fast_sample_adc(foc_motor_t *m)
 		m->tel.v_bus = m->hal_adc.ops->get_vbus(m->hal_adc.ctx);
 }
 
+/**
+ * fast_update_sensor() - 在快环中更新角度传感器或无感观测器并刷新遥测角度与转速
+ * @m: FOC 电机控制实例指针
+ * @dt: 快环时间步长 (s)
+ */
 static void fast_update_sensor(foc_motor_t *m, foc_real_t dt)
 {
 	if (m->sensor.ops == NULL)
@@ -98,7 +143,12 @@ static void fast_update_sensor(foc_motor_t *m, foc_real_t dt)
 		m->tel.mech_turns = m->sensor.ops->get_mech_turns(m->sensor.ctx);
 }
 
-/* 处理快环直接接管输出的离线校准状态（ADC 零偏 / 电机辨识 / 编码器对齐） */
+/**
+ * fast_run_direct_calib() - 处理快环直接接管输出的离线校准状态（ADC 零偏/电机辨识/编码器对齐）
+ * @m: FOC 电机控制实例指针
+ * @st: 当前处于离线校准的状态枚举值
+ * @dt: 快环时间步长 (s)
+ */
 static void fast_run_direct_calib(foc_motor_t *m, foc_state_t st, foc_real_t dt)
 {
 	foc_ab_t u_ab_ov = {FOC_ZERO, FOC_ZERO};
@@ -120,7 +170,13 @@ static void fast_run_direct_calib(foc_motor_t *m, foc_state_t st, foc_real_t dt)
 	}
 }
 
-/* 按当前运行态与控制模式计算目标静止电压矢量 u_ab，并输出用于死区补偿的相电流参考 */
+/**
+ * fast_compute_voltage() - 按当前运行态与控制模式计算目标静止电压矢量 u_ab 及死区补偿参考电流
+ * @m: FOC 电机控制实例指针
+ * @st: 当前状态机运行状态
+ * @dt: 快环时间步长 (s)
+ * @dt_comp_i_abc: 输出用于死区补偿的三相电流参考指针 (A)
+ */
 static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
 				 foc_abc_t *dt_comp_i_abc)
 {
@@ -260,6 +316,10 @@ static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
 
 /* ==================== 中环内部子阶段 ==================== */
 
+/**
+ * medium_sample_slow_and_estimate() - 在中环中采样温度、执行电阻温补并估算直流母线电流
+ * @m: FOC 电机控制实例指针
+ */
 static void medium_sample_slow_and_estimate(foc_motor_t *m)
 {
 	if (m->hal_adc.ops != NULL) {
@@ -302,6 +362,11 @@ static void medium_sample_slow_and_estimate(foc_motor_t *m)
 	}
 }
 
+/**
+ * reset_iq_notches() - 将两级 q 轴电流指令陷波器状态复位至指定初值
+ * @m: FOC 电机控制实例指针
+ * @init_iq: 陷波器复位初始电流值 (A)
+ */
 static void reset_iq_notches(foc_motor_t *m, foc_real_t init_iq)
 {
 #if FOC_ENABLE_NOTCH
@@ -313,6 +378,10 @@ static void reset_iq_notches(foc_motor_t *m, foc_real_t init_iq)
 #endif
 }
 
+/**
+ * medium_on_state_change() - 响应状态机迁移事件并复位对应的控制环路、陷波器或传感器状态
+ * @m: FOC 电机控制实例指针
+ */
 static void medium_on_state_change(foc_motor_t *m)
 {
 	foc_pos_t cur_pos = get_current_mech_pos(m);
@@ -331,6 +400,11 @@ static void medium_on_state_change(foc_motor_t *m)
 	}
 }
 
+/**
+ * medium_run_outer_loop() - 执行中环外环控制（速度/位置/阻抗）、陷波滤波、再生限流、MTPA 与热降额
+ * @m: FOC 电机控制实例指针
+ * @dt: 中环时间步长 (s)
+ */
 static void medium_run_outer_loop(foc_motor_t *m, foc_real_t dt)
 {
 	foc_pos_t cur_pos = get_current_mech_pos(m);
@@ -465,6 +539,10 @@ static void medium_run_outer_loop(foc_motor_t *m, foc_real_t dt)
 
 /* ==================== 公共初始化与调度入口 ==================== */
 
+/**
+ * foc_controller_default_cfg() - 填充单轴 FOC 顶层控制器的默认安全配置参数
+ * @cfg: 待初始化的控制器配置结构体指针
+ */
 void foc_controller_default_cfg(foc_controller_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -484,6 +562,14 @@ void foc_controller_default_cfg(foc_controller_cfg_t *cfg)
 	foc_monitor_default_cfg(&cfg->monitor_cfg);
 }
 
+/**
+ * foc_controller_init() - 初始化单轴 FOC 控制器、各内部子模块及已挂载硬件接口
+ * @m: 待初始化的 FOC 电机控制实例指针
+ * @cfg: 控制器配置指针（包含电机参数、HAL 及传感器接口）
+ *
+ * Return: FOC_OK 表示初始化成功，FOC_ERR_INVALID_ARG 表示参数为空，
+ *         或返回底层 PWM/ADC/传感器 init 回调的错误码
+ */
 foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg)
 {
 	if (m == NULL || cfg == NULL)
@@ -541,6 +627,12 @@ foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg)
 	return FOC_OK;
 }
 
+/**
+ * foc_controller_set_rs_nominal() - 在临界区保护下设置电机标称相电阻及温度补偿基准温度
+ * @m: FOC 电机控制实例指针
+ * @rs_ohm: 基准温度下的标称相电阻 (Ohm)，需大于 0
+ * @ref_temp_c: 标称相电阻对应的参考温度 (°C)
+ */
 void foc_controller_set_rs_nominal(foc_motor_t *m, foc_real_t rs_ohm, foc_real_t ref_temp_c)
 {
 	uint32_t key;
@@ -559,6 +651,12 @@ void foc_controller_set_rs_nominal(foc_motor_t *m, foc_real_t rs_ohm, foc_real_t
 	unlock_irq(m, key);
 }
 
+/**
+ * foc_controller_get_rs_effective() - 获取当前生效的电机相电阻（启用温补时返回温补后阻值）
+ * @m: FOC 电机控制实例指针
+ *
+ * Return: 当前生效相电阻 (Ohm)；m 为 NULL 时返回 0
+ */
 foc_real_t foc_controller_get_rs_effective(const foc_motor_t *m)
 {
 	if (m == NULL)
@@ -570,6 +668,11 @@ foc_real_t foc_controller_get_rs_effective(const foc_motor_t *m)
 #endif
 }
 
+/**
+ * foc_controller_set_voltage_model() - 切换内环工作在无电流环稳态电压模型或电流闭环模式
+ * @m: FOC 电机控制实例指针
+ * @enable: true 启用无电流环稳态电压模型，false 使用电流闭环（仅在编译启用电流环时生效）
+ */
 void foc_controller_set_voltage_model(foc_motor_t *m, bool enable)
 {
 	uint32_t key;
@@ -586,6 +689,12 @@ void foc_controller_set_voltage_model(foc_motor_t *m, bool enable)
 	unlock_irq(m, key);
 }
 
+/**
+ * foc_controller_set_calib_hook() - 注册快环离线校准钩子函数及其上下文指针
+ * @m: FOC 电机控制实例指针
+ * @hook: 快环校准回调函数指针（传 NULL 以注销）
+ * @ctx: 传递给校准回调的上下文指针
+ */
 void foc_controller_set_calib_hook(foc_motor_t *m, foc_calib_fast_hook_t hook, void *ctx)
 {
 	if (m == NULL)
@@ -594,6 +703,12 @@ void foc_controller_set_calib_hook(foc_motor_t *m, foc_calib_fast_hook_t hook, v
 	m->calib_ctx = ctx;
 }
 
+/**
+ * foc_controller_set_calib_medium_hook() - 注册中环校准钩子函数（如齿槽自标定）及其上下文指针
+ * @m: FOC 电机控制实例指针
+ * @hook: 中环校准回调函数指针（传 NULL 以注销）
+ * @ctx: 传递给校准回调的上下文指针
+ */
 void foc_controller_set_calib_medium_hook(foc_motor_t *m, foc_calib_medium_hook_t hook, void *ctx)
 {
 	if (m == NULL)
@@ -602,6 +717,11 @@ void foc_controller_set_calib_medium_hook(foc_motor_t *m, foc_calib_medium_hook_
 	m->calib_ctx = ctx;
 }
 
+/**
+ * foc_controller_get_telemetry() - 在临界区保护下原子拷贝当前电机实时遥测快照
+ * @m: FOC 电机控制实例指针
+ * @out: 输出遥测结构体指针
+ */
 void foc_controller_get_telemetry(const foc_motor_t *m, foc_telemetry_t *out)
 {
 	uint32_t key;
@@ -613,6 +733,11 @@ void foc_controller_get_telemetry(const foc_motor_t *m, foc_telemetry_t *out)
 	unlock_irq(m, key);
 }
 
+/**
+ * foc_controller_fast_tick() - 执行 FOC 快环周期任务（采样、保护、观测器、内环、SVPWM 与死区补偿）
+ * @m: FOC 电机控制实例指针
+ * @dt: 快环执行周期 (s)，需大于 0
+ */
 void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 {
 	foc_state_t st;
@@ -661,6 +786,11 @@ void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 		m->hal_pwm.ops->set_duty(m->hal_pwm.ctx, &m->tel.duty);
 }
 
+/**
+ * foc_controller_medium_tick() - 执行 FOC 中环周期任务（慢速采样、监控、状态机推进与外环控制）
+ * @m: FOC 电机控制实例指针
+ * @dt: 中环执行周期 (s)，需大于 0
+ */
 void foc_controller_medium_tick(foc_motor_t *m, foc_real_t dt)
 {
 	bool sensor_valid = true;
@@ -695,6 +825,13 @@ void foc_controller_medium_tick(foc_motor_t *m, foc_real_t dt)
 
 /* ==================== 线程/中断安全用户控制 API ==================== */
 
+/**
+ * foc_enable() - 请求使能电机并切换至运行态（中断安全）
+ * @m: FOC 电机控制实例指针
+ *
+ * Return: FOC_OK 表示请求已接收，FOC_ERR_INVALID_ARG 表示指针为空，
+ *         FOC_ERR_FAULT 表示当前存在未清除故障
+ */
 foc_err_t foc_enable(foc_motor_t *m)
 {
 	uint32_t key;
@@ -708,6 +845,10 @@ foc_err_t foc_enable(foc_motor_t *m)
 	return err;
 }
 
+/**
+ * foc_disable() - 请求禁用电机并切换回 IDLE 待机态（中断安全）
+ * @m: FOC 电机控制实例指针
+ */
 void foc_disable(foc_motor_t *m)
 {
 	uint32_t key;
@@ -719,6 +860,12 @@ void foc_disable(foc_motor_t *m)
 	unlock_irq(m, key);
 }
 
+/**
+ * foc_clear_fault() - 清除所有故障标志、复位监控器并请求返回 IDLE 状态（中断安全）
+ * @m: FOC 电机控制实例指针
+ *
+ * Return: FOC_OK 表示清除成功，FOC_ERR_INVALID_ARG 表示指针为空
+ */
 foc_err_t foc_clear_fault(foc_motor_t *m)
 {
 	uint32_t key;
@@ -734,6 +881,13 @@ foc_err_t foc_clear_fault(foc_motor_t *m)
 	return err;
 }
 
+/**
+ * foc_set_mode() - 切换 FOC 控制模式并标记无扰切换标志（中断安全）
+ * @m: FOC 电机控制实例指针
+ * @mode: 目标控制模式枚举值
+ *
+ * Return: FOC_OK 表示设置成功，FOC_ERR_INVALID_ARG 表示指针为空
+ */
 foc_err_t foc_set_mode(foc_motor_t *m, foc_ctrl_mode_t mode)
 {
 	uint32_t key;
@@ -749,6 +903,12 @@ foc_err_t foc_set_mode(foc_motor_t *m, foc_ctrl_mode_t mode)
 	return FOC_OK;
 }
 
+/**
+ * foc_set_target_voltage_dq() - 设置电压直驱模式的目标 d/q 轴电压指令（中断安全）
+ * @m: FOC 电机控制实例指针
+ * @ud: 目标 d 轴电压 (V)
+ * @uq: 目标 q 轴电压 (V)
+ */
 void foc_set_target_voltage_dq(foc_motor_t *m, foc_real_t ud, foc_real_t uq)
 {
 	uint32_t key;
@@ -761,6 +921,11 @@ void foc_set_target_voltage_dq(foc_motor_t *m, foc_real_t ud, foc_real_t uq)
 	unlock_irq(m, key);
 }
 
+/**
+ * foc_set_target_iq() - 设置力矩模式的目标 q 轴电流指令并将 d 轴指令清零（中断安全）
+ * @m: FOC 电机控制实例指针
+ * @iq: 目标 q 轴电流 (A)
+ */
 void foc_set_target_iq(foc_motor_t *m, foc_real_t iq)
 {
 	uint32_t key;
@@ -773,6 +938,12 @@ void foc_set_target_iq(foc_motor_t *m, foc_real_t iq)
 	unlock_irq(m, key);
 }
 
+/**
+ * foc_set_target_idq() - 同时设置力矩模式的目标 d/q 轴电流指令（中断安全）
+ * @m: FOC 电机控制实例指针
+ * @id: 目标 d 轴电流 (A)
+ * @iq: 目标 q 轴电流 (A)
+ */
 void foc_set_target_idq(foc_motor_t *m, foc_real_t id, foc_real_t iq)
 {
 	uint32_t key;
@@ -785,6 +956,11 @@ void foc_set_target_idq(foc_motor_t *m, foc_real_t id, foc_real_t iq)
 	unlock_irq(m, key);
 }
 
+/**
+ * foc_set_target_speed() - 设置目标机械角速度并按电机最大转速限幅（中断安全）
+ * @m: FOC 电机控制实例指针
+ * @mech_rad_s: 目标机械角速度 (rad/s)，限幅在 [-speed_max, speed_max]
+ */
 void foc_set_target_speed(foc_motor_t *m, foc_real_t mech_rad_s)
 {
 	uint32_t key;
@@ -798,6 +974,11 @@ void foc_set_target_speed(foc_motor_t *m, foc_real_t mech_rad_s)
 	unlock_irq(m, key);
 }
 
+/**
+ * foc_set_target_pos() - 以连续机械弧度设置目标位置（内部转换为多圈位置）
+ * @m: FOC 电机控制实例指针
+ * @mech_rad: 目标机械位置 (rad)
+ */
 void foc_set_target_pos(foc_motor_t *m, foc_real_t mech_rad)
 {
 	foc_pos_t pos = foc_pos_from_rad(mech_rad);
@@ -805,6 +986,11 @@ void foc_set_target_pos(foc_motor_t *m, foc_real_t mech_rad)
 	foc_set_target_pos_mt(m, &pos);
 }
 
+/**
+ * foc_set_target_pos_mt() - 以多圈位置结构设置目标机械位置并自动规范化（中断安全）
+ * @m: FOC 电机控制实例指针
+ * @pos: 目标多圈机械位置指针
+ */
 void foc_set_target_pos_mt(foc_motor_t *m, const foc_pos_t *pos)
 {
 	uint32_t key;
@@ -819,6 +1005,13 @@ void foc_set_target_pos_mt(foc_motor_t *m, const foc_pos_t *pos)
 	unlock_irq(m, key);
 }
 
+/**
+ * foc_set_impedance() - 设置 MIT 阻抗控制模式的刚度、阻尼与前馈电流参数（中断安全）
+ * @m: FOC 电机控制实例指针
+ * @kp: 位置刚度增益 (A/rad)
+ * @kd: 速度阻尼增益 (A/(rad/s))
+ * @iq_ff: 前馈 q 轴力矩电流 (A)
+ */
 void foc_set_impedance(foc_motor_t *m, foc_real_t kp, foc_real_t kd, foc_real_t iq_ff)
 {
 	uint32_t key;
@@ -832,6 +1025,12 @@ void foc_set_impedance(foc_motor_t *m, foc_real_t kp, foc_real_t kd, foc_real_t 
 	unlock_irq(m, key);
 }
 
+/**
+ * foc_set_openloop_voltage() - 设置开环电压拉转模式的电压幅值与电角速度（中断安全）
+ * @m: FOC 电机控制实例指针
+ * @v_mag: 开环 q 轴电压幅值 (V)
+ * @elec_rad_s: 开环旋转电角速度 (rad/s)
+ */
 void foc_set_openloop_voltage(foc_motor_t *m, foc_real_t v_mag, foc_real_t elec_rad_s)
 {
 	uint32_t key;
@@ -845,6 +1044,17 @@ void foc_set_openloop_voltage(foc_motor_t *m, foc_real_t v_mag, foc_real_t elec_
 }
 
 #if FOC_ENABLE_NOTCH
+/**
+ * foc_controller_set_notch() - 配置指定级次的 q 轴指令二阶陷波器并无扰切换状态（中断安全）
+ * @m: FOC 电机控制实例指针
+ * @stage: 陷波器级次索引，范围 [0, 1]
+ * @enable: 是否启用该级陷波器
+ * @center_hz: 陷波中心频率 (Hz)
+ * @q_factor: 品质因数 Q
+ * @sample_hz: 中环采样频率 (Hz)
+ *
+ * Return: FOC_OK 表示配置成功，FOC_ERR_INVALID_ARG 表示参数越界或无效
+ */
 foc_err_t foc_controller_set_notch(foc_motor_t *m, uint8_t stage, bool enable, float center_hz,
 				   float q_factor, float sample_hz)
 {

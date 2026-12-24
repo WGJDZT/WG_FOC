@@ -4,6 +4,13 @@
 
 #include "core/traj.h"
 
+/**
+ * foc_traj_init() - 初始化多圈速度轨迹规划器及运动学限值
+ * @traj: 待初始化的轨迹规划器实例指针
+ * @max_vel: 最大巡航角速度 (rad/s)，小于等于 0 时默认 50.0 rad/s
+ * @max_accel: 最大角加速度 (rad/s^2)，小于等于 0 时默认 200.0 rad/s^2
+ * @max_decel: 最大角减速度 (rad/s^2)，小于等于 0 时与 max_accel 相同
+ */
 void foc_traj_init(foc_traj_t *traj, foc_real_t max_vel, foc_real_t max_accel, foc_real_t max_decel)
 {
 	if (traj == NULL)
@@ -18,6 +25,12 @@ void foc_traj_init(foc_traj_t *traj, foc_real_t max_vel, foc_real_t max_accel, f
 	traj->max_jerk_ms = FOC_ZERO;
 }
 
+/**
+ * foc_traj_reset() - 将轨迹规划器内部位置、速度重置为当前状态并清零加速度
+ * @traj: 轨迹规划器实例指针
+ * @cur_pos: 当前多圈机械位置指针（传 NULL 时归零）
+ * @cur_vel: 当前机械角速度 (rad/s)
+ */
 void foc_traj_reset(foc_traj_t *traj, const foc_pos_t *cur_pos, foc_real_t cur_vel)
 {
 	if (traj == NULL)
@@ -30,6 +43,11 @@ void foc_traj_reset(foc_traj_t *traj, const foc_pos_t *cur_pos, foc_real_t cur_v
 	traj->accel = FOC_ZERO;
 }
 
+/**
+ * foc_traj_set_jerk() - 配置 S 型轨迹最大加加速度（设为 0 退化为梯形规划）
+ * @traj: 轨迹规划器实例指针
+ * @max_jerk_rad_s3: 最大加加速度 (rad/s^3)，内部按 0.001 缩放存储以防 IQ20 溢出
+ */
 void foc_traj_set_jerk(foc_traj_t *traj, float max_jerk_rad_s3)
 {
 	if (traj == NULL)
@@ -40,9 +58,15 @@ void foc_traj_set_jerk(foc_traj_t *traj, float max_jerk_rad_s3)
 		traj->max_jerk_ms = FOC_ZERO;
 }
 
-/*
- * 计算从 (v1 >= 0, a = 0) 按最大减速度 a_d 与最大加加速度 J (= 1000 * j_ms)
- * 无超调刹停至 (v = 0, a = 0) 所需的精确制动距离（兼容三角形与梯形减速度段，零浮点）。
+/**
+ * scurve_stop_dist() - 计算 S 型加加速度受限条件下无超调刹停所需的精确制动距离
+ * @v1: 起始同向速度 (rad/s)，需大于 0 且起始加速度为 0
+ * @a_d: 最大允许减速度 (rad/s^2)，需大于 0
+ * @j_ms: 缩放后的最大加加速度 (rad/s^2/ms)，对应物理加加速度 J = 1000 * j_ms
+ *
+ * 兼容三角形与梯形减速度段，全程零浮点，确保无超调刹停至 (v = 0, a = 0)。
+ *
+ * Return: 所需制动距离 (rad)；任一输入小于等于 0 时返回 0
  */
 static foc_real_t scurve_stop_dist(foc_real_t v1, foc_real_t a_d, foc_real_t j_ms)
 {
@@ -64,6 +88,12 @@ static foc_real_t scurve_stop_dist(foc_real_t v1, foc_real_t a_d, foc_real_t j_m
 	return foc_mul(v1, foc_sqrt(foc_mul(foc_div(v1, j_ms), FOC_R(0.001))));
 }
 
+/**
+ * foc_traj_step() - 单步推进多圈梯形或 7 段 S 型轨迹规划器
+ * @traj: 轨迹规划器实例指针（未启用时直接透传目标位置并清零速度与加速度）
+ * @target_pos: 目标多圈机械位置指针
+ * @dt: 本步时间步长 (s)，需大于 0
+ */
 void foc_traj_step(foc_traj_t *traj, const foc_pos_t *target_pos, foc_real_t dt)
 {
 	foc_real_t err, dist, dir, v_stop, v_des, dv, accel, max_dv, applied_dv;

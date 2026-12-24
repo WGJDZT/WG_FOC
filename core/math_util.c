@@ -27,8 +27,12 @@ static const foc_real_t k_sin_q_lut[65] = {
     FOC_R(0.97570213), FOC_R(0.98078528), FOC_R(0.98527764), FOC_R(0.98917651), FOC_R(0.99247953),
     FOC_R(0.99518473), FOC_R(0.99729046), FOC_R(0.99879546), FOC_R(0.99969882), FOC_R(1.00000000)};
 
-/*
- * 单次四分之一波查表同时输出 sin(a) 与 cos(a)（a 位于 [0, 2*pi)）：
+/**
+ * foc_sin_cos_lut_0_2pi() - 通过单次四分之一波查表同时输出 sin(a) 与 cos(a)
+ * @a: 已归一化至 [0, 2*pi) 区间的输入角度 (rad)
+ * @sin_out: 可选输出正弦值指针，范围 [-1, 1]（可为 NULL）
+ * @cos_out: 可选输出余弦值指针，范围 [-1, 1]（可为 NULL）
+ *
  * 利用 sin(u) 与 cos(u)=sin(pi/2-u) 的互补索引共享 idx/frac，快环三角运算提速近 2 倍。
  */
 static void foc_sin_cos_lut_0_2pi(foc_real_t a, foc_real_t *sin_out, foc_real_t *cos_out)
@@ -73,6 +77,12 @@ static void foc_sin_cos_lut_0_2pi(foc_real_t a, foc_real_t *sin_out, foc_real_t 
 }
 #endif /* FOC_USE_FAST_TRIG_LUT */
 
+/**
+ * foc_wrap_2pi() - 将任意角度归一化至 [0, 2*pi) 区间
+ * @angle: 输入角度 (rad)
+ *
+ * Return: 归一化后的角度 (rad)，范围 [0, 2*pi)
+ */
 foc_real_t foc_wrap_2pi(foc_real_t angle)
 {
 #if FOC_USE_FLOAT
@@ -102,6 +112,12 @@ foc_real_t foc_wrap_2pi(foc_real_t angle)
 #endif
 }
 
+/**
+ * foc_wrap_pi() - 将任意角度归一化至 [-pi, pi) 区间
+ * @angle: 输入角度 (rad)
+ *
+ * Return: 归一化后的角度 (rad)，范围 [-pi, pi)
+ */
 foc_real_t foc_wrap_pi(foc_real_t angle)
 {
 	if (angle >= -FOC_PI && angle < FOC_PI)
@@ -113,6 +129,10 @@ foc_real_t foc_wrap_pi(foc_real_t angle)
 	return foc_wrap_2pi(angle + FOC_PI) - FOC_PI;
 }
 
+/**
+ * foc_pos_normalize() - 规范化多圈位置结构，使单圈角度保持在 [0, 2*pi) 内并同步进位圈数
+ * @pos: 输入/输出多圈位置结构体指针
+ */
 void foc_pos_normalize(foc_pos_t *pos)
 {
 	if (pos == NULL)
@@ -127,6 +147,13 @@ void foc_pos_normalize(foc_pos_t *pos)
 	}
 }
 
+/**
+ * foc_pos_make() - 由整数圈数与单圈角度构造并规范化多圈位置
+ * @turns: 整数圈数 (rev)
+ * @angle: 单圈角度偏移 (rad)
+ *
+ * Return: 规范化后的多圈位置结构体
+ */
 foc_pos_t foc_pos_make(int32_t turns, foc_real_t angle)
 {
 	foc_pos_t p;
@@ -137,6 +164,12 @@ foc_pos_t foc_pos_make(int32_t turns, foc_real_t angle)
 	return p;
 }
 
+/**
+ * foc_pos_from_rad() - 将连续弧度值转换为规范化的多圈位置结构体
+ * @rad: 连续机械或电角度弧度值 (rad)
+ *
+ * Return: 规范化后的多圈位置结构体
+ */
 foc_pos_t foc_pos_from_rad(foc_real_t rad)
 {
 	foc_pos_t p;
@@ -148,6 +181,11 @@ foc_pos_t foc_pos_from_rad(foc_real_t rad)
 	return p;
 }
 
+/**
+ * foc_pos_add_rad() - 在多圈位置上累加弧度增量并自动规范化进位
+ * @pos: 输入/输出多圈位置结构体指针
+ * @delta_rad: 待累加的弧度增量 (rad)
+ */
 void foc_pos_add_rad(foc_pos_t *pos, foc_real_t delta_rad)
 {
 	if (pos == NULL)
@@ -156,6 +194,14 @@ void foc_pos_add_rad(foc_pos_t *pos, foc_real_t delta_rad)
 	foc_pos_normalize(pos);
 }
 
+/**
+ * foc_pos_diff_rad() - 计算两个多圈位置的有符号弧度差并执行防溢出限幅
+ * @target: 目标多圈位置指针
+ * @actual: 实际多圈位置指针
+ * @max_abs: 差值绝对值上限 (rad)，小于等于 0 时默认 1000.0 rad
+ *
+ * Return: 限幅在 [-max_abs, max_abs] 内的位置差 target - actual (rad)
+ */
 foc_real_t foc_pos_diff_rad(const foc_pos_t *target, const foc_pos_t *actual, foc_real_t max_abs)
 {
 	int64_t dt_turns;
@@ -180,6 +226,12 @@ foc_real_t foc_pos_diff_rad(const foc_pos_t *target, const foc_pos_t *actual, fo
 	return foc_clamp(diff, -max_limit, max_limit);
 }
 
+/**
+ * foc_sin_cos() - 计算任意角度的正弦与余弦值（支持快速查表与标准库切换）
+ * @angle: 输入角度 (rad)
+ * @sin_out: 可选输出正弦值指针，范围 [-1, 1]（可为 NULL）
+ * @cos_out: 可选输出余弦值指针，范围 [-1, 1]（可为 NULL）
+ */
 void foc_sin_cos(foc_real_t angle, foc_real_t *sin_out, foc_real_t *cos_out)
 {
 #if FOC_USE_FAST_TRIG_LUT
@@ -194,6 +246,13 @@ void foc_sin_cos(foc_real_t angle, foc_real_t *sin_out, foc_real_t *cos_out)
 #endif
 }
 
+/**
+ * foc_atan2() - 计算二维向量 (x, y) 的四象限反正切角（兼容浮点与零浮点定点）
+ * @y: 纵坐标分量
+ * @x: 横坐标分量
+ *
+ * Return: 夹角弧度值 (rad)，范围 [-pi, pi]；当 x 与 y 同为 0 时返回 0
+ */
 foc_real_t foc_atan2(foc_real_t y, foc_real_t x)
 {
 #if FOC_USE_FLOAT
@@ -221,7 +280,12 @@ foc_real_t foc_atan2(foc_real_t y, foc_real_t x)
 }
 
 #if !FOC_USE_FLOAT
-/* 64 位整数逐位开方辅助函数 */
+/**
+ * isqrt_u64() - 64 位无符号整数逐位开方辅助函数
+ * @val: 待开方的 64 位无符号整数
+ *
+ * Return: 向下取整的整数平方根 floor(sqrt(val))
+ */
 static uint64_t isqrt_u64(uint64_t val)
 {
 	uint64_t res = 0ULL;
@@ -242,6 +306,12 @@ static uint64_t isqrt_u64(uint64_t val)
 }
 #endif
 
+/**
+ * foc_sqrt() - 计算非负实数的平方根（兼容浮点与 IQ 定点）
+ * @x: 输入值，小于等于 0 时返回 0
+ *
+ * Return: sqrt(x)，非负
+ */
 foc_real_t foc_sqrt(foc_real_t x)
 {
 	if (x <= FOC_ZERO)
@@ -253,6 +323,13 @@ foc_real_t foc_sqrt(foc_real_t x)
 #endif
 }
 
+/**
+ * foc_hypot() - 计算二维向量的欧几里得模长 sqrt(a^2 + b^2) 并防止定点中间溢出
+ * @a: 第一分量
+ * @b: 第二分量
+ *
+ * Return: 向量模长，非负（定点模式下饱和至 INT32_MAX）
+ */
 foc_real_t foc_hypot(foc_real_t a, foc_real_t b)
 {
 #if FOC_USE_FLOAT
@@ -267,6 +344,13 @@ foc_real_t foc_hypot(foc_real_t a, foc_real_t b)
 #endif
 }
 
+/**
+ * foc_sqrt_mul() - 计算两个正数乘积的平方根 sqrt(a * b) 并防止定点乘积溢出
+ * @a: 第一正数因子
+ * @b: 第二正数因子
+ *
+ * Return: sqrt(a * b)；任一输入小于等于 0 时返回 0
+ */
 foc_real_t foc_sqrt_mul(foc_real_t a, foc_real_t b)
 {
 	if (a <= FOC_ZERO || b <= FOC_ZERO)
@@ -281,6 +365,14 @@ foc_real_t foc_sqrt_mul(foc_real_t a, foc_real_t b)
 #endif
 }
 
+/**
+ * foc_vec_limit() - 对二维向量 (x, y) 执行等相角圆形幅值限幅
+ * @x: 输入/输出 X 分量指针
+ * @y: 输入/输出 Y 分量指针
+ * @max_mag: 允许的最大向量模长，需大于 0
+ *
+ * Return: true 表示向量超出上限并被等比例缩放，false 表示未限幅或参数无效
+ */
 bool foc_vec_limit(foc_real_t *x, foc_real_t *y, foc_real_t max_mag)
 {
 	if (x == NULL || y == NULL || max_mag <= FOC_ZERO)
@@ -320,6 +412,14 @@ bool foc_vec_limit(foc_real_t *x, foc_real_t *y, foc_real_t max_mag)
 #endif
 }
 
+/**
+ * foc_crc16_modbus_update() - 增量更新 Modbus CRC16 (多项式 0xA001) 校验值
+ * @crc: 上一步的 CRC16 校验值（首次调用传 0xFFFF）
+ * @data: 待校验字节数组指针
+ * @len: 待校验字节长度 (bytes)
+ *
+ * Return: 更新后的 16 位 CRC 校验值
+ */
 uint16_t foc_crc16_modbus_update(uint16_t crc, const uint8_t *data, size_t len)
 {
 	size_t i;
@@ -340,11 +440,24 @@ uint16_t foc_crc16_modbus_update(uint16_t crc, const uint8_t *data, size_t len)
 	return crc;
 }
 
+/**
+ * foc_crc16_modbus() - 计算字节数组的完整 Modbus CRC16 校验值
+ * @data: 待校验字节数组指针
+ * @len: 待校验字节长度 (bytes)
+ *
+ * Return: 计算得到的 16 位 Modbus CRC 校验值
+ */
 uint16_t foc_crc16_modbus(const uint8_t *data, size_t len)
 {
 	return foc_crc16_modbus_update(0xFFFFU, data, len);
 }
 
+/**
+ * foc_lpf_init() - 初始化一阶低通滤波器并按截止频率与采样周期计算滤波系数
+ * @lpf: 待初始化的一阶低通滤波器实例指针
+ * @cutoff_hz: 截止频率 (Hz)，小于等于 0 时透传输入 (alpha = 1)
+ * @dt: 采样周期 (s)，小于等于 0 时透传输入 (alpha = 1)
+ */
 void foc_lpf_init(foc_lpf_t *lpf, foc_real_t cutoff_hz, foc_real_t dt)
 {
 	if (lpf == NULL)
@@ -360,6 +473,11 @@ void foc_lpf_init(foc_lpf_t *lpf, foc_real_t cutoff_hz, foc_real_t dt)
 	lpf->initialized = false;
 }
 
+/**
+ * foc_lpf_reset() - 重置一阶低通滤波器输出状态为指定初值
+ * @lpf: 一阶低通滤波器实例指针
+ * @init_val: 滤波状态初始输出值
+ */
 void foc_lpf_reset(foc_lpf_t *lpf, foc_real_t init_val)
 {
 	if (lpf == NULL)
@@ -368,6 +486,13 @@ void foc_lpf_reset(foc_lpf_t *lpf, foc_real_t init_val)
 	lpf->initialized = true;
 }
 
+/**
+ * foc_lpf_step() - 单步更新一阶低通滤波器（首次调用直接对齐输入以消除启动阶跃）
+ * @lpf: 一阶低通滤波器实例指针
+ * @x: 当前采样输入值
+ *
+ * Return: 滤波后的输出值；lpf 为 NULL 时直接返回 x
+ */
 foc_real_t foc_lpf_step(foc_lpf_t *lpf, foc_real_t x)
 {
 	if (lpf == NULL)
@@ -381,6 +506,12 @@ foc_real_t foc_lpf_step(foc_lpf_t *lpf, foc_real_t x)
 	return lpf->y;
 }
 
+/**
+ * foc_ramp_init() - 初始化斜坡限速器初值与最大变化率
+ * @ramp: 待初始化的斜坡限速器实例指针
+ * @init_val: 初始当前值
+ * @max_rate: 最大变化速率 (单位/s)，小于等于 0 表示不限速
+ */
 void foc_ramp_init(foc_ramp_t *ramp, foc_real_t init_val, foc_real_t max_rate)
 {
 	if (ramp == NULL)
@@ -389,6 +520,14 @@ void foc_ramp_init(foc_ramp_t *ramp, foc_real_t init_val, foc_real_t max_rate)
 	ramp->max_rate = (max_rate > FOC_ZERO) ? max_rate : FOC_ZERO;
 }
 
+/**
+ * foc_ramp_step() - 按最大变化率单步平滑逼近目标值
+ * @ramp: 斜坡限速器实例指针
+ * @target: 目标设定值
+ * @dt: 本步时间步长 (s)
+ *
+ * Return: 限速后的当前输出值；ramp 为 NULL 时直接返回 target
+ */
 foc_real_t foc_ramp_step(foc_ramp_t *ramp, foc_real_t target, foc_real_t dt)
 {
 	foc_real_t max_step, diff;
@@ -405,6 +544,13 @@ foc_real_t foc_ramp_step(foc_ramp_t *ramp, foc_real_t target, foc_real_t dt)
 	return ramp->current;
 }
 
+/**
+ * foc_pll_init() - 初始化二阶锁相环 (PLL) 角度/转速跟踪器参数
+ * @pll: 待初始化的 PLL 实例指针
+ * @bandwidth_hz: 闭环自然带宽 (Hz)，小于等于 0 时默认 50.0 Hz
+ * @damping: 阻尼比 zeta，小于等于 0 时默认 0.7071
+ * @speed_limit: 跟踪角速度绝对值上限 (rad/s)，小于等于 0 表示不限幅
+ */
 void foc_pll_init(foc_pll_t *pll, foc_real_t bandwidth_hz, foc_real_t damping,
 		  foc_real_t speed_limit)
 {
@@ -422,6 +568,12 @@ void foc_pll_init(foc_pll_t *pll, foc_real_t bandwidth_hz, foc_real_t damping,
 	pll->speed_limit = (speed_limit > FOC_ZERO) ? speed_limit : FOC_ZERO;
 }
 
+/**
+ * foc_pll_reset() - 重置二阶锁相环的内部估计角度与转速
+ * @pll: PLL 实例指针
+ * @angle: 初始估计角度 (rad)，内部归一化至 [0, 2*pi)
+ * @speed: 初始估计角速度 (rad/s)
+ */
 void foc_pll_reset(foc_pll_t *pll, foc_real_t angle, foc_real_t speed)
 {
 	if (pll == NULL)
@@ -430,7 +582,12 @@ void foc_pll_reset(foc_pll_t *pll, foc_real_t angle, foc_real_t speed)
 	pll->speed = speed;
 }
 
-/* PLL 公共更新内核 */
+/**
+ * pll_update_err() - PLL 公共二阶误差更新内核，积分更新估计转速与角度
+ * @pll: PLL 实例指针
+ * @err: 当前鉴相角度误差 (rad)
+ * @dt: 本步时间步长 (s)
+ */
 static void pll_update_err(foc_pll_t *pll, foc_real_t err, foc_real_t dt)
 {
 	foc_real_t wn_dt = foc_mul(pll->wn, dt);
@@ -441,6 +598,13 @@ static void pll_update_err(foc_pll_t *pll, foc_real_t err, foc_real_t dt)
 	pll->angle = foc_wrap_2pi(pll->angle + foc_mul(pll->speed + foc_mul(pll->kp, err), dt));
 }
 
+/**
+ * foc_pll_step_sincos() - 使用正交正余弦测量信号执行一步 PLL 角度与转速跟踪
+ * @pll: PLL 实例指针
+ * @sin_meas: 归一化正弦测量分量，范围 [-1, 1]
+ * @cos_meas: 归一化余弦测量分量，范围 [-1, 1]
+ * @dt: 本步时间步长 (s)，需大于 0
+ */
 void foc_pll_step_sincos(foc_pll_t *pll, foc_real_t sin_meas, foc_real_t cos_meas, foc_real_t dt)
 {
 	foc_real_t s_est, c_est, err;
@@ -452,6 +616,12 @@ void foc_pll_step_sincos(foc_pll_t *pll, foc_real_t sin_meas, foc_real_t cos_mea
 	pll_update_err(pll, err, dt);
 }
 
+/**
+ * foc_pll_step_angle() - 使用直接角度测量值执行一步 PLL 角度与转速跟踪
+ * @pll: PLL 实例指针
+ * @meas_angle: 实测角度值 (rad)
+ * @dt: 本步时间步长 (s)，需大于 0
+ */
 void foc_pll_step_angle(foc_pll_t *pll, foc_real_t meas_angle, foc_real_t dt)
 {
 	if (pll == NULL || dt <= FOC_ZERO)

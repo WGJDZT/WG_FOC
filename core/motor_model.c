@@ -5,6 +5,13 @@
 #include "core/motor_model.h"
 #include "core/math_util.h"
 
+/**
+ * foc_motor_model_vbus_limit() - 计算当前母线电压与电机参数共同约束下的最大相电压幅值
+ * @param: 电机参数指针（可为 NULL；其 v_max > 0 时参与取小约束）
+ * @v_bus: 当前直流母线电压 (V)
+ *
+ * Return: 线性调制区最大可用相电压矢量幅值 (V)
+ */
 foc_real_t foc_motor_model_vbus_limit(const foc_motor_param_t *param, foc_real_t v_bus)
 {
 	foc_real_t v_lim = (v_bus > FOC_ZERO) ? foc_mul(v_bus, FOC_INV_SQRT3) : FOC_ZERO;
@@ -14,6 +21,14 @@ foc_real_t foc_motor_model_vbus_limit(const foc_motor_param_t *param, foc_real_t
 	return v_lim;
 }
 
+/**
+ * foc_motor_model_calc_vdq() - 由 PMSM 稳态电磁电压方程计算目标 d/q 轴前馈电压并限幅
+ * @param: 电机电磁参数指针（Rs、Ld、Lq、磁链及电压上限）
+ * @i_dq_ref: 目标 d/q 轴电流参考值指针 (A)
+ * @elec_speed: 当前电角速度 (rad/s)
+ * @v_bus: 当前直流母线电压 (V)
+ * @u_dq_out: 输出限幅后的 d/q 轴电压矢量指针 (V)
+ */
 void foc_motor_model_calc_vdq(const foc_motor_param_t *param, const foc_dq_t *i_dq_ref,
 			      foc_real_t elec_speed, foc_real_t v_bus, foc_dq_t *u_dq_out)
 {
@@ -46,6 +61,14 @@ void foc_motor_model_calc_vdq(const foc_motor_param_t *param, const foc_dq_t *i_
 	u_dq_out->q = uq;
 }
 
+/**
+ * foc_motor_model_limit_vdq() - 基于反电势偏移与稳态阻抗包络对 d/q 轴电压执行防过流与母线限幅
+ * @param: 电机电磁参数指针
+ * @i_max_eff: 当前允许的有效最大相电流幅值 (A)，含热降额系数
+ * @elec_speed: 当前电角速度 (rad/s)
+ * @v_bus: 当前直流母线电压 (V)
+ * @u_dq_io: 输入/输出待限幅的 d/q 轴电压矢量指针 (V)
+ */
 void foc_motor_model_limit_vdq(const foc_motor_param_t *param, foc_real_t i_max_eff,
 			       foc_real_t elec_speed, foc_real_t v_bus, foc_dq_t *u_dq_io)
 {
@@ -92,6 +115,13 @@ void foc_motor_model_limit_vdq(const foc_motor_param_t *param, foc_real_t i_max_
 	u_dq_io->q = uq;
 }
 
+/**
+ * foc_motor_model_est_idq() - 逆解 PMSM 稳态阻抗方程以估算 d/q 轴相电流
+ * @param: 电机电磁参数指针（Rs 需大于 0.001 欧姆）
+ * @u_dq: 当前施加的 d/q 轴电压矢量指针 (V)
+ * @elec_speed: 当前电角速度 (rad/s)
+ * @i_dq_out: 输出估算得到的 d/q 轴电流指针 (A)
+ */
 void foc_motor_model_est_idq(const foc_motor_param_t *param, const foc_dq_t *u_dq,
 			     foc_real_t elec_speed, foc_dq_t *i_dq_out)
 {

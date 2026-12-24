@@ -5,6 +5,10 @@
 #include "core/svpwm.h"
 #include "core/math_util.h"
 
+/**
+ * foc_svpwm_default_cfg() - 填充 SVPWM 调制器的默认安全配置参数
+ * @cfg: 待初始化的 SVPWM 配置结构体指针
+ */
 void foc_svpwm_default_cfg(foc_svpwm_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -19,6 +23,16 @@ void foc_svpwm_default_cfg(foc_svpwm_cfg_t *cfg)
 	cfg->deadtime_i_th = FOC_R(0.2);
 }
 
+/**
+ * foc_svpwm_calc() - 根据静止电压矢量与母线电压计算三相 SVPWM 占空比与扇区
+ * @cfg: SVPWM 配置指针（传 NULL 时使用默认配置）
+ * @u_ab: 目标静止坐标系 alpha/beta 电压矢量指针 (V)
+ * @v_bus: 当前直流母线电压 (V)，需大于 0.001 V
+ * @duty: 输出三相 PWM 占空比结构体指针，范围 [duty_min, duty_max]
+ * @sector: 可选输出当前 60 度扇区号指针，范围 [1, 6]（可为 NULL）
+ *
+ * Return: FOC_OK 表示计算成功，FOC_ERR_INVALID_ARG 表示参数无效
+ */
 foc_err_t foc_svpwm_calc(const foc_svpwm_cfg_t *cfg, const foc_ab_t *u_ab, foc_real_t v_bus,
 			 foc_pwm_duty_t *duty, uint8_t *sector)
 {
@@ -103,6 +117,12 @@ foc_err_t foc_svpwm_calc(const foc_svpwm_cfg_t *cfg, const foc_ab_t *u_ab, foc_r
 	return FOC_OK;
 }
 
+/**
+ * foc_svpwm_deadtime_comp() - 按三相电流方向对 PWM 占空比施加平滑死区补偿
+ * @cfg: SVPWM 配置指针（提供死区补偿占空比、过零平滑阈值及占空比上下限）
+ * @i_abc: 三相电流指针 (A)，用于判定各相电流极性与平滑过渡
+ * @duty: 输入/输出三相 PWM 占空比指针，补偿后钳位在 [duty_min, duty_max]
+ */
 void foc_svpwm_deadtime_comp(const foc_svpwm_cfg_t *cfg, const foc_abc_t *i_abc,
 			     foc_pwm_duty_t *duty)
 {

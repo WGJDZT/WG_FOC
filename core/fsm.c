@@ -5,6 +5,10 @@
 #include "core/fsm.h"
 #include "core/math_util.h"
 
+/**
+ * foc_fsm_default_cfg() - 填充 FOC 状态机的默认对齐与无感开环启动配置
+ * @cfg: 待初始化的状态机配置结构体指针
+ */
 void foc_fsm_default_cfg(foc_fsm_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -17,6 +21,11 @@ void foc_fsm_default_cfg(foc_fsm_cfg_t *cfg)
 	cfg->use_sensorless_startup = false;
 }
 
+/**
+ * foc_fsm_init() - 初始化 FOC 运行状态机为 IDLE 状态并加载配置
+ * @fsm: 待初始化的状态机实例指针
+ * @cfg: 状态机配置指针（传 NULL 时使用默认配置）
+ */
 void foc_fsm_init(foc_fsm_t *fsm, const foc_fsm_cfg_t *cfg)
 {
 	if (fsm == NULL)
@@ -34,6 +43,14 @@ void foc_fsm_init(foc_fsm_t *fsm, const foc_fsm_cfg_t *cfg)
 	fsm->calib_failed = false;
 }
 
+/**
+ * foc_fsm_request_state() - 向状态机提交目标运行状态请求
+ * @fsm: 状态机实例指针
+ * @target: 请求切换的目标状态枚举值
+ *
+ * Return: FOC_OK 表示请求已接收，FOC_ERR_INVALID_ARG 表示指针为空，
+ *         FOC_ERR_FAULT 表示当前处于故障态且目标非 IDLE
+ */
 foc_err_t foc_fsm_request_state(foc_fsm_t *fsm, foc_state_t target)
 {
 	if (fsm == NULL)
@@ -44,6 +61,11 @@ foc_err_t foc_fsm_request_state(foc_fsm_t *fsm, foc_state_t target)
 	return FOC_OK;
 }
 
+/**
+ * foc_fsm_notify_calib_result() - 通知状态机当前离线校准已完成及其结果
+ * @fsm: 状态机实例指针
+ * @ok: true 表示校准成功，false 表示校准失败（将触发切入 FAULT）
+ */
 void foc_fsm_notify_calib_result(foc_fsm_t *fsm, bool ok)
 {
 	if (fsm == NULL)
@@ -52,6 +74,10 @@ void foc_fsm_notify_calib_result(foc_fsm_t *fsm, bool ok)
 	fsm->calib_failed = !ok;
 }
 
+/**
+ * foc_fsm_force_fault() - 立即强制状态机进入 FAULT 故障停机态
+ * @fsm: 状态机实例指针
+ */
 void foc_fsm_force_fault(foc_fsm_t *fsm)
 {
 	if (fsm == NULL)
@@ -61,6 +87,11 @@ void foc_fsm_force_fault(foc_fsm_t *fsm)
 	fsm->state_timer_s = FOC_ZERO;
 }
 
+/**
+ * fsm_enter() - 执行内部状态迁移并复位状态计时器、校准标志与开环状态
+ * @fsm: 状态机实例指针
+ * @next: 即将进入的下一状态枚举值
+ */
 static void fsm_enter(foc_fsm_t *fsm, foc_state_t next)
 {
 	fsm->state = next;
@@ -73,6 +104,15 @@ static void fsm_enter(foc_fsm_t *fsm, foc_state_t next)
 	}
 }
 
+/**
+ * foc_fsm_step() - 单步推进 FOC 运行状态机并处理故障、校准与启动迁移
+ * @fsm: 状态机实例指针
+ * @has_fatal_fault: 当前是否存在致命故障标志
+ * @sensor_valid: 角度传感器或无感观测器是否已收敛有效
+ * @dt: 本步时间步长 (s)，需大于 0
+ *
+ * Return: true 表示本步发生了状态切换，false 表示状态保持不变或参数无效
+ */
 bool foc_fsm_step(foc_fsm_t *fsm, bool has_fatal_fault, bool sensor_valid, foc_real_t dt)
 {
 	foc_state_t prev;
