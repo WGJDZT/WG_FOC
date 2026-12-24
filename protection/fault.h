@@ -27,6 +27,7 @@ extern "C" {
 #define FOC_FAULT_DRV_FAULT (1UL << 11)		/* 预驱芯片报错 */
 #define FOC_FAULT_OVER_CURRENT_SLOW (1UL << 12) /* 慢速持续过流保护 */
 #define FOC_FAULT_FOLLOW_ERR (1UL << 13)	/* 位置规划跟随超差 */
+#define FOC_FAULT_PHASE_LOSS (1UL << 14)	/* 三相电流不平衡/断相保护 */
 
 typedef uint32_t foc_fault_flags_t;
 

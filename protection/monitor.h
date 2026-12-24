@@ -29,6 +29,8 @@ typedef struct {
 	foc_real_t stall_speed_th;   /* 堵转判定低速阈值 (rad/s) */
 	foc_real_t stall_time_s;     /* 连续堵转触发时长 (s, 0 关闭) */
 	foc_real_t tp_max_err;	     /* 规划位置最大跟随误差阈值 (rad, 0 关闭) */
+	foc_real_t phase_unbal_limit; /* 三相电流零序和 |ia+ib+ic| 不平衡阈值 (A, 0 关闭) */
+	foc_real_t phase_loss_time_s; /* 三相不平衡/断相持续触发时长 (s, 0 关闭) */
 } foc_monitor_cfg_t;
 
 typedef struct {
@@ -38,6 +40,7 @@ typedef struct {
 	foc_real_t ov_timer_s;
 	foc_real_t uv_timer_s;
 	foc_real_t stall_timer_s;
+	foc_real_t phase_loss_timer_s;	 /* 三相不平衡/断相去抖计时器 (s) */
 	foc_real_t thermal_derate_scale; /* 当前热降额电流缩放系数 [0.2, 1.0] */
 	bool ov_temp_inhibit; /* 超压未达 voltage_time_s 前的临时关断/限能标志 */
 } foc_monitor_t;

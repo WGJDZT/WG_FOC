@@ -28,6 +28,8 @@ void foc_monitor_default_cfg(foc_monitor_cfg_t *cfg)
 	cfg->stall_speed_th = FOC_R(0.5);
 	cfg->stall_time_s = FOC_R(1.0);
 	cfg->tp_max_err = FOC_ZERO;
+	cfg->phase_unbal_limit = FOC_R(2.0);
+	cfg->phase_loss_time_s = FOC_R(0.05);
 }
 
 /**
@@ -59,6 +61,7 @@ void foc_monitor_reset(foc_monitor_t *mon)
 	mon->ov_timer_s = FOC_ZERO;
 	mon->uv_timer_s = FOC_ZERO;
 	mon->stall_timer_s = FOC_ZERO;
+	mon->phase_loss_timer_s = FOC_ZERO;
 	mon->thermal_derate_scale = FOC_ONE;
 	mon->ov_temp_inhibit = false;
 }
@@ -215,6 +218,21 @@ static void check_running_limits(foc_monitor_t *mon, foc_fault_mgr_t *fault,
 	/* 位置规划跟随超差保护 */
 	if (mon->cfg.tp_max_err > FOC_ZERO && foc_abs(pos_follow_err) > mon->cfg.tp_max_err)
 		foc_fault_raise(fault, FOC_FAULT_FOLLOW_ERR);
+
+	/* 三相电流零序不平衡 / 采样断相定时保护：正常星型绕组应满足 ia + ib + ic ≈ 0 */
+	if (mon->cfg.phase_unbal_limit > FOC_ZERO && mon->cfg.phase_loss_time_s > FOC_ZERO) {
+		foc_real_t i_sum = foc_abs(tel->i_abc.a + tel->i_abc.b + tel->i_abc.c);
+
+		if (i_sum > mon->cfg.phase_unbal_limit) {
+			mon->phase_loss_timer_s += dt;
+			if (mon->phase_loss_timer_s >= mon->cfg.phase_loss_time_s)
+				foc_fault_raise(fault, FOC_FAULT_PHASE_LOSS);
+		} else {
+			mon->phase_loss_timer_s = FOC_ZERO;
+		}
+	} else {
+		mon->phase_loss_timer_s = FOC_ZERO;
+	}
 }
 
 /**
@@ -242,5 +260,6 @@ void foc_monitor_medium_check(foc_monitor_t *mon, foc_fault_mgr_t *fault,
 	} else {
 		mon->ocp_slow_timer_s = FOC_ZERO;
 		mon->stall_timer_s = FOC_ZERO;
+		mon->phase_loss_timer_s = FOC_ZERO;
 	}
 }
