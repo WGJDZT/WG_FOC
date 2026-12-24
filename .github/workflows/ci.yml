@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ctrl_path: [ CASCADE_PID, HYBRID_LQR ]
+        ctrl_path: [ CASCADE_PID, HYBRID_LQR, ADRC ]
         use_float: [ ON, OFF ]
 
     steps:
@@ -44,7 +44,10 @@ jobs:
             build/CMakeFiles/wg_foc_core.dir/core/transform.c.o \
             build/CMakeFiles/wg_foc_core.dir/core/traj.c.o \
             build/CMakeFiles/wg_foc_core.dir/observer/speed_est.c.o \
-            build/CMakeFiles/wg_foc_core.dir/observer/hall.c.o; do
+            build/CMakeFiles/wg_foc_core.dir/observer/hall.c.o \
+            build/CMakeFiles/wg_foc_core.dir/observer/linear_hall.c.o \
+            build/CMakeFiles/wg_foc_core.dir/observer/sensor_redundancy.c.o \
+            build/CMakeFiles/wg_foc_core.dir/app/dual_motor.c.o; do
             if objdump -d "$obj" | grep -E "$FP_RE"; then
               echo "ERROR: Unexpected FP instruction found in $obj"
               exit 1
@@ -52,7 +55,8 @@ jobs:
           done
           for pair in \
             "build/CMakeFiles/wg_foc_core.dir/core/comp.c.o:foc_comp_calc_total_iq_ff" \
-            "build/CMakeFiles/wg_foc_core.dir/control/current_loop.c.o:foc_current_loop_step"; do
+            "build/CMakeFiles/wg_foc_core.dir/control/current_loop.c.o:foc_current_loop_step" \
+            "build/CMakeFiles/wg_foc_core.dir/control/notch.c.o:foc_notch_step"; do
             obj="${pair%%:*}"
             fn="${pair##*:}"
             if objdump -d --disassemble="$fn" "$obj" | grep -E "$FP_RE"; then
@@ -69,13 +73,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build all optional modules enabled + comp/scope disabled
+      - name: Build all optional modules enabled + minimal feature pruning
         run: |
           cmake -S . -B build_all \
             -DFOC_USE_FLOAT=OFF \
             -DFOC_CTRL_PATH=HYBRID_LQR \
             -DFOC_BUILD_TESTS=OFF \
-            -DCMAKE_C_FLAGS="-O2 -DFOC_ENABLE_SMO=1 -DFOC_ENABLE_FLUX_OBS=1 -DFOC_ENABLE_HFI=1 -DFOC_ENABLE_FIELD_WEAKENING=1 -DFOC_ENABLE_COMP=0 -DFOC_ENABLE_SCOPE=0 -Werror"
+            -DCMAKE_C_FLAGS="-O2 -DFOC_ENABLE_SMO=1 -DFOC_ENABLE_FLUX_OBS=1 -DFOC_ENABLE_HFI=1 -DFOC_ENABLE_FIELD_WEAKENING=1 -DFOC_ENABLE_COMP=0 -DFOC_ENABLE_SCOPE=0 -DFOC_ENABLE_NOTCH=0 -DFOC_ENABLE_MTPA=0 -DFOC_ENABLE_REGEN_LIMIT=0 -DFOC_ENABLE_ENC_INL=0 -Werror"
           cmake --build build_all -j
 
       - name: Build field weakening enabled (float + cascade PID) + STM32G4 BSP syntax check

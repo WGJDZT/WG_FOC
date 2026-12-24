@@ -224,44 +224,49 @@ stateDiagram-v2
 ```text
 WG_FOC/
 ├── CMakeLists.txt                   # 顶层构建脚本（支持 -DFOC_USE_FLOAT 与 -DFOC_CTRL_PATH）
-├── foc_config.h                     # 全局编译期宏开关（精度、定点乘法饱和、控制路径、弱磁、功能裁剪）
+├── foc_config.h                     # 全局编译期宏开关（精度、定点饱和、控制路径、弱磁、陷波、MTPA、再生限流、INL、功能裁剪）
 ├── .clang-format                    # Linux 内核 C 代码风格配置
 │
 ├── core/                            # 【核心基础设施层】纯 C99，硬件无关且与具体控制算法解耦
 │   ├── types.h                      # 基础类型、零双精度 IQ 定点原语（饱和乘/除）、多圈 foc_pos_t 与枚举
 │   ├── math_util.h / .c             # 查表三角、三阶定点 atan2、防溢出 hypot/sqrt_mul、多圈位置、CRC16、正交 PLL
 │   ├── transform.h / .c             # 等幅值 Clarke / Park / 反变换
-│   ├── svpwm.h / .c                 # 7 段/5 段 SVPWM 与死区补偿
+│   ├── svpwm.h / .c                 # 7 段/5 段 SVPWM、六边形等相角过调制与死区补偿
 │   ├── comp.h / .c                  # 死区（实测/参考电流）、静/动摩擦、齿槽转矩查表插值补偿
 │   ├── traj.h / .c                  # 公共无溢出多圈梯形速度轨迹规划器（含加速度前馈）
 │   ├── fsm.h / .c                   # 电机运行状态机（含四类自校准态与故障停机）
-│   └── controller.h / .c            # 单轴 FOC 总控调度骨架（临界区锁、无扰切模式、仅依赖 ctrl_path.h）
+│   └── controller.h / .c            # 单轴 FOC 总控调度（临界区锁、无扰切模式、2 级陷波、MTPA、再生限流）
 │
 ├── control/                         # 【独立控制器与编译期可选控制路径层】
 │   ├── ctrl_path.h                  # 控制路径统一契约（电流/速度/位置/阻抗，编译期择一绑定，零虚函数开销）
 │   ├── pid.h / .c                   # 独立积木：离散 PID（条件钳位/回算抗饱和、微分低通、前馈）
 │   ├── current_loop.h / .c          # 独立积木：d/q 电流环（极零点自整定、解耦、d 轴优先动态圆限幅、可选弱磁）
+│   ├── notch.h / .c                 # 独立积木：2 级级联机械谐振抑制二阶陷波滤波器（DF-II 转置零浮点）
 │   ├── lqr.h / .c                   # 独立积木：LQR/LQI 状态反馈控制器（含离线双精度 2x2/3x3 DARE 求解器）
+│   ├── adrc.h / .c                  # 独立积木：一阶线性自抗扰速度控制器（LADRC，二阶 LESO 主动抗扰）
 │   ├── path_cascade_pid.h / .c      # 【默认控制路径】纯 PID 串级：位置 PID -> 速度 PI -> 电流 d/q PI
-│   └── path_hybrid_lqr.h / .c       # 【混用 LQR 路径】外环全状态反馈 LQI/LQR + 内环 FOC 电流环
+│   ├── path_hybrid_lqr.h / .c       # 【混用 LQR 路径】外环全状态反馈 LQI/LQR + 内环 FOC 电流环
+│   └── path_adrc.h / .c             # 【ADRC 自抗扰路径】位置 PID -> 速度 LADRC + 内环 FOC 电流环
 │
 ├── observer/                        # 【传感器与观测器层】
 │   ├── sensor_if.h                  # 统一传感器/观测器虚函数表接口
 │   ├── speed_est.h / .c             # 低/中/高速全覆盖自适应速度解算器（M/T + 自适应三阶 ESO）
-│   ├── encoder.h / .c               # 磁编码器 / 正交编码器解算、多圈计数、相位超前与 CPR 自适配测速
+│   ├── encoder.h / .c               # 磁编/ABZ 解算、64 点单圈 INL/偏心查表补偿、多圈计数与 CPR 自适配测速
 │   ├── linear_hall.h / .c           # 线性霍尔（3 路 120° / 2 路 90°）独立高速正交 PLL 锁相、量程标定与全速域测速
 │   ├── hall.h / .c                  # 开关霍尔 6 扇区解码、扇区约束自适应正交 PLL 锁相、6 扇区均值测速与硬件捕获接口
-│   └── obs_{smo,flux,hfi}.h / .c    # 预留无感观测器（滑模 / 非线性磁链 / 高频注入）
+│   ├── obs_{smo,flux,hfi}.h / .c    # 预留无感观测器（滑模 / 归一化高精度非线性磁链 / 高频注入）
+│   └── sensor_redundancy.h / .c     # 双模传感器热备容错聚合器（有感为主 + 无感热备防抖平滑切换）
 │
 ├── calibration/                     # 【参数辨识与自校准层】
 │   ├── calib_offset.h / .c          # ADC 电流零偏自动校准（float 计数防 IQ20 溢出）
-│   ├── calib_motor.h / .c           # 相电阻 Rs 与相电感 Ls 离线辨识
-│   ├── calib_encoder.h / .c         # 编码器/线性霍尔方向检测与电角度零偏对齐
-│   └── calib_anticog.h / .c         # 正反转均值消摩擦的 256 点齿槽转矩自动标定
+│   ├── calib_motor.h / .c           # 相电阻 Rs、零压泄放与扣电阻压降的相电感 Ls 离线辨识
+│   ├── calib_encoder.h / .c         # 编码器/线性霍尔方向检测、极对数校验与双向圆平均消摩擦零偏对齐
+│   ├── calib_anticog.h / .c         # 正反转均值消摩擦的 256 点齿槽转矩自动标定
+│   └── calib_inertia.h / .c         # 正弦激励锁相解调机械转动惯量 J 与阻尼 B 辨识（直连 LQR DARE）
 │
 ├── protection/                      # 【安全与故障保护层】
 │   ├── fault.h / .c                 # 32 位故障位图、锁存与清除管理
-│   └── monitor.h / .c               # 快/慢过流、超压瞬时抑止与定时过欠压、过温、堵转与跟随超差
+│   └── monitor.h / .c               # 快/慢过流、超压瞬时抑止与定时过欠压、再生限流阈值、过温、堵转与跟随超差
 │
 ├── hal/                             # 【硬件抽象接口层】纯头文件契约
 │   └── hal_{pwm,adc,encoder,time}.h # PWM、ADC、编码器/霍尔（含硬件周期捕获）、微秒时间与临界区接口
@@ -278,9 +283,10 @@ WG_FOC/
 │
 ├── app/                             # 【应用集成层】
 │   ├── param_store.h / .c           # 带 CRC32 的掉电参数表 v2（支持控制路径 ID 校验、LQR 与摩擦参数持久化）
-│   └── motor_app.h / .c             # 顶层装配入口（电角度源切换、1.5 拍相位超前、掉电参数还原与四类校准）
+│   ├── motor_app.h / .c             # 单轴顶层装配入口（电角度源切换、1.5 拍相位超前、掉电参数还原与四类校准）
+│   └── dual_motor.h / .c            # 双轴 FOC 错相 180° 同步调度、跨轴故障联动急停与总母线电流估算
 │
-├── .github/workflows/ci.yml         # GitHub Actions CI（四矩阵构建、零浮点指令断言与 clang-format 检查）
+├── .github/workflows/ci.yml         # GitHub Actions CI（六矩阵构建、零浮点指令断言与 clang-format 检查）
 │
 └── tests/                           # 【PC 仿真与单元测试】
     ├── sim_pmsm.h / .c              # RK4 PMSM 连续物理模型（含编码器与线性霍尔模拟）
@@ -332,25 +338,31 @@ cmake -S . -B build_lqr_fixed -DFOC_USE_FLOAT=OFF -DFOC_CTRL_PATH=HYBRID_LQR
 cmake --build build_lqr_fixed
 ctest --test-dir build_lqr_fixed --output-on-failure
 
-# 4. 验证预留无感观测器同时编译
-cmake -S . -B build_sless -DFOC_USE_FLOAT=OFF \
-      -DCMAKE_C_FLAGS="-DFOC_ENABLE_SMO=1 -DFOC_ENABLE_FLUX_OBS=1 -DFOC_ENABLE_HFI=1"
-cmake --build build_sless
-ctest --test-dir build_sless --output-on-failure
+# 4. 线性自抗扰 ADRC 路径（位置 PID -> 速度 LADRC + 内环 FOC 电流环）
+cmake -S . -B build_adrc_fixed -DFOC_USE_FLOAT=OFF -DFOC_CTRL_PATH=ADRC
+cmake --build build_adrc_fixed
+ctest --test-dir build_adrc_fixed --output-on-failure
+
+# 5. 按需裁剪/组合全部功能宏（示例：开启无感+弱磁，关闭不需要的扩展模块）
+cmake -S . -B build_custom -DFOC_USE_FLOAT=OFF -DFOC_CTRL_PATH=CASCADE_PID \
+      -DCMAKE_C_FLAGS="-DFOC_ENABLE_SMO=1 -DFOC_ENABLE_FLUX_OBS=1 -DFOC_ENABLE_HFI=1 -DFOC_ENABLE_FIELD_WEAKENING=1"
+cmake --build build_custom
+ctest --test-dir build_custom --output-on-failure
 ```
 
 ---
 
 ## 静态内存占用基线（RAM）
 
-以下为默认开启全部有感模块、补偿表（256 点）、KPCD 协议与 VOFA+ 波形缓冲时的核心结构体占用（64 位主机实测，32 位 ARM Cortex-M 上因指针由 8B 缩为 4B，总 RAM 还将减少约 200~300 字节）：
+以下为默认开启全部有感模块、64 点编码器 INL 表、256 点齿槽补偿表、2 级陷波器、KPCD 协议与 VOFA+ 波形缓冲时的核心结构体占用（64 位主机实测，32 位 ARM Cortex-M 上因指针由 8B 缩为 4B，总 RAM 还将减少约 200~300 字节）：
 
 | 编译配置 | `foc_ctrl_path_t` | `foc_motor_t`（纯核控） | `foc_app_t`（含协议/校准/波形） | `foc_nv_params_t`（Flash 参数表 v2） |
 | :--- | :---: | :---: | :---: | :---: |
-| **`CASCADE_PID`（浮点 / IQ20 定点）** | 264 B | 1024 B | 5904 B | 92 B |
-| **`HYBRID_LQR`（浮点 / IQ20 定点）** | 228 B | 984 B | 5864 B | 92 B |
+| **`CASCADE_PID`（浮点 / IQ20 定点）** | 264 B | 1096 B | 6072 B | 92 B |
+| **`HYBRID_LQR`（浮点 / IQ20 定点）** | 228 B | 1056 B | 6032 B | 92 B |
+| **`ADRC`（浮点 / IQ20 定点）** | 248 B | 1080 B | 6056 B | 92 B |
 
-> 全工程零动态内存分配（无 `malloc`/`free`）；资源极紧张的 MCU 可在 `foc_config.h` 中关闭 `FOC_ENABLE_SCOPE=0` / `FOC_ENABLE_COMP=0` 进一步裁剪 RAM。
+> 全工程零动态内存分配（无 `malloc`/`free`）；实际产品固件可在 `foc_config.h` 中按需开关 `FOC_ENABLE_SCOPE` / `FOC_ENABLE_COMP` / `FOC_ENABLE_NOTCH` / `FOC_ENABLE_MTPA` / `FOC_ENABLE_REGEN_LIMIT` / `FOC_ENABLE_ENC_INL` / `FOC_ENABLE_FIELD_WEAKENING` 自由组合裁剪。
 
 ---
 
