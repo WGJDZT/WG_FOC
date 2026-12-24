@@ -18,6 +18,7 @@
 
 - [核心特性](#核心特性)
 - [总体分层架构](#总体分层架构)
+- [编译期可选控制算法路径](#编译期可选控制算法路径)
 - [FOC 控制与非线性补偿流程图](#foc-控制与非线性补偿流程图)
 - [电机运行状态机](#电机运行状态机)
 - [实时调度模型](#实时调度模型)
@@ -33,7 +34,10 @@
 ## 核心特性
 
 - **纯 C99 与多实例、线程/中断安全设计**：全部算法模块以 `foc_motor_t *` 句柄传参，零动态内存分配（无 `malloc`）；遥测快照与目标指令写入经 `foc_hal_time_t` 临界区原子保护，避免跨中断撕裂；采用 Linux 风格按层组织的精简文件命名与根相对 `#include`。
-- **浮点 / 定点编译期无缝切换**：通过 `FOC_USE_FLOAT` 一键在 `float`（带 FPU 主控）与 `int32_t` IQ 定点（无 FPU 主控，默认 IQ20，可配置 `FOC_FIXED_Q`）之间切换；快环与中环 ISR（含速度解算、波形捕获与 BSP 电流重构模板）在定点模式下**零浮点指令**，无双精度软浮点库依赖，并通过 `foc_pos_t` 多圈结构体、饱和 `foc_div` 与 64 位 `foc_hypot`/`foc_sqrt_mul` 彻底消除溢出。
+- **编译期可插拔双控制算法路径**：`control/` 层将不同控制器按独立文件隔离，通过统一契约 [`control/ctrl_path.h`](control/ctrl_path.h) 与 `FOC_CTRL_PATH` 在编译期择一链接（零未用代码、零虚函数开销）：
+  - **默认路径（`CASCADE_PID`）**：纯 PID 串级路径（[path_cascade_pid.c](control/path_cascade_pid.c)，位置 PID → 速度 PI → d/q 电流 PI）；
+  - **混用 LQR 路径（`HYBRID_LQR`）**：外环全状态反馈 LQI/LQR（[lqr.c](control/lqr.c) + [path_hybrid_lqr.c](control/path_hybrid_lqr.c)，内置 2×2/3×3 离线 DARE 黎卡提求解自整定与加速度前馈）+ 内环 FOC d/q 电流环；后续可无痛扩展 ADRC / MPC / SMC 等独立路径文件。
+- **浮点 / 定点编译期无缝切换**：通过 `FOC_USE_FLOAT` 一键在 `float`（带 FPU 主控）与 `int32_t` IQ 定点（无 FPU 主控，默认 IQ20，可配置 `FOC_FIXED_Q`）之间切换；快环与中环 ISR（含 LQR/PID 控制、速度解算、波形捕获与 BSP 电流重构模板）在定点模式下**零浮点指令**，无双精度软浮点库依赖，并通过 `foc_pos_t` 多圈结构体、饱和 `foc_div` 与 64 位 `foc_hypot`/`foc_sqrt_mul` 彻底消除溢出。
 - **双电角度源兼容 + 低/中/高速全覆盖速度解算 + 无感预留**：
   - 有感方案同时兼容 **磁编码器 / 正交编码器**（SPI/I2C/ABZ）、**线性霍尔**（三路 120° / 两路 90°，含在线量程标定与断线检测）与 **开关霍尔**（6 扇区插值）；
   - 内置统一全速域自适应速度解算器 [`observer/speed_est`](observer/speed_est.h)：低速段采用有符号 M/T 事件测速与连续减速包络衰减抑制量化抖动，加减速/中高速段由转速与相位误差双触发快起缓降带宽并启用防溢出三阶加速度 ESO 消除稳态滞后，高速段支持飞车重同步与相位超前补偿；开关霍尔支持 6 扇区整周期均值融合与连续减速包络。
@@ -53,9 +57,15 @@ flowchart TD
         COMM["comm/kpcd_protocol + kpcd_regmap + scope<br/>KPCD Rev4.4 帧路由 / 稀疏默认寄存器表 / 零浮点波形捕获"]
     end
 
-    subgraph CTRL_LAYER["核心算法与安全层（纯 C99，硬件无关）"]
-        CORE["core/<br/>三环控制 / 阻抗模式 / 多圈梯形规划 / 状态机<br/>Clarke-Park / SVPWM / PID / 防溢出数学库"]
-        COMP["core/comp<br/>死区补偿(实测/参考电流) / 静动摩擦 / 齿槽查表"]
+    subgraph CTRL_PATH_LAYER["可插拔控制算法路径层（control/，编译期择一链接）"]
+        CONTRACT["control/ctrl_path.h<br/>统一控制路径契约（路径无关调用）"]
+        PATH_PID["path_cascade_pid（默认）<br/>纯 PID 串级：位置 PID → 速度 PI → 电流 PI"]
+        PATH_LQR["path_hybrid_lqr + lqr<br/>外环三态/二态 LQI(DARE 自整定) + 内环 FOC 电流环"]
+        PATH_EXT["未来可扩展 path_adrc / path_mpc ..."]
+    end
+
+    subgraph CORE_LAYER["核心基础设施与安全层（纯 C99，硬件无关）"]
+        CORE["core/<br/>controller 骨架 / traj 多圈规划 / fsm 状态机<br/>Clarke-Park / SVPWM / comp 补偿 / 防溢出数学库"]
         CALIB["calibration/<br/>ADC 零偏 / Rs-Ls 辨识 / 编码器对齐 / 齿槽双向自标定"]
         PROT["protection/<br/>32 位故障位图 / 快慢过流-超压抑止-过温-堵转-跟随超差"]
     end
@@ -78,7 +88,10 @@ flowchart TD
     APP --> COMM
     APP --> CALIB
     COMM --> CORE
-    CORE --> COMP
+    CORE --> CONTRACT
+    CONTRACT -. 默认编译路径 .-> PATH_PID
+    CONTRACT -. HYBRID_LQR 编译路径 .-> PATH_LQR
+    CONTRACT -. 扩展路径 .-> PATH_EXT
     CORE --> PROT
     CORE --> OBS_LAYER
     ENC --> SPD
@@ -92,18 +105,30 @@ flowchart TD
 
 ---
 
+## 编译期可选控制算法路径
+
+通过 `CMake` 选项 `-DFOC_CTRL_PATH=...` 或 `foc_config.h` 宏 `FOC_CTRL_PATH` 在编译期择一链接，未选中的控制器既不占用 Flash 也不占用 `foc_motor_t` RAM：
+
+| 编译路径值 | 对应实现文件 | 算法结构与适用场景 |
+| :--- | :--- | :--- |
+| **`CASCADE_PID`（默认）** | [control/path_cascade_pid.c](control/path_cascade_pid.c) + [control/pid.c](control/pid.c) + [control/current_loop.c](control/current_loop.c) | 经典三环串级（位置 PID → 速度 PI → 电流 d/q PI），参数物理意义直观、与 KPCD 寄存器 1:1 映射，通用性最强 |
+| **`HYBRID_LQR`** | [control/path_hybrid_lqr.c](control/path_hybrid_lqr.c) + [control/lqr.c](control/lqr.c) + [control/current_loop.c](control/current_loop.c) | 外环全状态反馈 LQI/LQR（统一协调位置误差、速度阻尼、积分抗扰与轨迹加速度前馈，内置离线 2×2/3×3 DARE 黎卡提求解自整定）+ 内环 FOC d/q 电流环 |
+| **自定义扩展（如 ADRC / MPC）** | 新增 `control/path_<name>.h/.c` 实现 [control/ctrl_path.h](control/ctrl_path.h) 契约 | 无需改动 `core/controller.c`、`comm/kpcd_regmap.c` 与 `app/motor_app.c`，在 `CMakeLists.txt` 与 `foc_config.h` 注册路径即可 |
+
+---
+
 ## FOC 控制与非线性补偿流程图
 
 ```mermaid
 flowchart LR
-    REF["目标指令<br/>位置 / 速度 / 力矩 / 阻抗"] --> TRAJ["梯形速度规划<br/>foc_traj_t"]
-    TRAJ --> OUTER["外环控制器<br/>位置 P / 速度 PI / 阻抗 PD"]
+    REF["目标指令<br/>位置 / 速度 / 力矩 / 阻抗"] --> TRAJ["公共梯形轨迹规划<br/>core/traj (pos, vel, accel)"]
+    TRAJ --> OUTER{"编译期可选外环路径<br/>CASCADE_PID: 位置PID→速度PI<br/>HYBRID_LQR: 状态反馈 LQI+加速度前馈"}
     OUTER --> SUM_IQ(("＋"))
 
     FRIC["静摩擦 + 库仑 + 粘滞<br/>摩擦前馈 core/comp"] --> SUM_IQ
     COG["齿槽转矩查表插值<br/>Anti-Cogging LUT"] --> SUM_IQ
 
-    SUM_IQ -->|"Iq_ref（限幅）"| CURR["d/q 电流环 PI<br/>+ 交叉耦合/反电势解耦<br/>+ 圆形电压限幅"]
+    SUM_IQ -->|"Iq_ref（限幅）"| CURR["内环 d/q 电流控制<br/>control/current_loop<br/>解耦前馈 + 圆形电压限幅"]
     CURR -->|"Ud, Uq"| IPARK["反 Park 变换"]
     IPARK -->|"Uα, Uβ"| SVPWM["SVPWM 调制<br/>7 段 / 5 段"]
     SVPWM --> DT["死区补偿<br/>实测/参考电流平滑过零"]
@@ -198,21 +223,27 @@ stateDiagram-v2
 
 ```text
 WG_FOC/
-├── CMakeLists.txt                   # 顶层构建脚本（支持 -DFOC_USE_FLOAT=ON/OFF）
-├── foc_config.h                     # 全局编译期宏开关（浮点/定点、功能裁剪、缓冲区大小）
+├── CMakeLists.txt                   # 顶层构建脚本（支持 -DFOC_USE_FLOAT 与 -DFOC_CTRL_PATH）
+├── foc_config.h                     # 全局编译期宏开关（精度、控制路径选择、功能裁剪、缓冲区大小）
 ├── .clang-format                    # Linux 内核 C 代码风格配置
 │
-├── core/                            # 【核心控制层】纯 C99，硬件无关
+├── core/                            # 【核心基础设施层】纯 C99，硬件无关且与具体控制算法解耦
 │   ├── types.h                      # 基础类型、零双精度 IQ 定点原语（饱和除法）、多圈 foc_pos_t 与枚举
 │   ├── math_util.h / .c             # 查表三角、三阶定点 atan2、防溢出 hypot/sqrt_mul、多圈位置、CRC16、PLL
 │   ├── transform.h / .c             # 等幅值 Clarke / Park / 反变换
 │   ├── svpwm.h / .c                 # 7 段/5 段 SVPWM 与死区补偿
-│   ├── pid.h / .c                   # 离散 PID（条件钳位/回算抗饱和、微分低通、前馈）
 │   ├── comp.h / .c                  # 死区（实测/参考电流）、静/动摩擦、齿槽转矩查表插值补偿
-│   ├── current_loop.h / .c          # d/q 电流环（极零点自整定、解耦前馈、圆形电压限幅）
-│   ├── speed_pos_loop.h / .c        # 速度环、无溢出多圈位置环与梯形速度轨迹规划器
+│   ├── traj.h / .c                  # 公共无溢出多圈梯形速度轨迹规划器（含加速度前馈）
 │   ├── fsm.h / .c                   # 电机运行状态机（含四类自校准态）
-│   └── controller.h / .c            # 单轴 FOC 总控（分阶段快/中环调度与临界区原子接口）
+│   └── controller.h / .c            # 单轴 FOC 总控调度骨架（仅依赖 control/ctrl_path.h 契约）
+│
+├── control/                         # 【独立控制器与编译期可选控制路径层】
+│   ├── ctrl_path.h                  # 控制路径统一接口契约（编译期择一绑定，零虚函数开销）
+│   ├── pid.h / .c                   # 独立积木：离散 PID（条件钳位/回算抗饱和、微分低通、前馈）
+│   ├── current_loop.h / .c          # 独立积木：d/q 电流环（极零点自整定、解耦前馈、圆形电压限幅）
+│   ├── lqr.h / .c                   # 独立积木：LQR/LQI 状态反馈控制器（含离线 2x2/3x3 DARE 求解器）
+│   ├── path_cascade_pid.h / .c      # 【默认控制路径】纯 PID 串级：位置 PID -> 速度 PI -> 电流 d/q PI
+│   └── path_hybrid_lqr.h / .c       # 【混用 LQR 路径】外环全状态反馈 LQI/LQR + 内环 FOC 电流环
 │
 ├── observer/                        # 【传感器与观测器层】
 │   ├── sensor_if.h                  # 统一传感器/观测器虚函数表接口
@@ -283,17 +314,22 @@ WG_FOC/
 ## PC 端编译与仿真测试
 
 ```bash
-# 1. 单精度浮点模式构建与全套单测
-cmake -S . -B build_float -DFOC_USE_FLOAT=ON
-cmake --build build_float
-ctest --test-dir build_float --output-on-failure
+# 1. 默认纯 PID 串级路径（单精度浮点）
+cmake -S . -B build_pid_float -DFOC_USE_FLOAT=ON -DFOC_CTRL_PATH=CASCADE_PID
+cmake --build build_pid_float
+ctest --test-dir build_pid_float --output-on-failure
 
-# 2. IQ20 定点模式构建与全套单测（模拟无 FPU MCU）
-cmake -S . -B build_fixed -DFOC_USE_FLOAT=OFF
-cmake --build build_fixed
-ctest --test-dir build_fixed --output-on-failure
+# 2. 默认纯 PID 串级路径（IQ20 定点，模拟无 FPU MCU）
+cmake -S . -B build_pid_fixed -DFOC_USE_FLOAT=OFF -DFOC_CTRL_PATH=CASCADE_PID
+cmake --build build_pid_fixed
+ctest --test-dir build_pid_fixed --output-on-failure
 
-# 3. 验证预留无感观测器同时编译
+# 3. 混用 LQR 路径（外环 LQI + 内环 FOC 电流环，浮点 / 定点均可切换）
+cmake -S . -B build_lqr_fixed -DFOC_USE_FLOAT=OFF -DFOC_CTRL_PATH=HYBRID_LQR
+cmake --build build_lqr_fixed
+ctest --test-dir build_lqr_fixed --output-on-failure
+
+# 4. 验证预留无感观测器同时编译
 cmake -S . -B build_sless -DFOC_USE_FLOAT=OFF \
       -DCMAKE_C_FLAGS="-DFOC_ENABLE_SMO=1 -DFOC_ENABLE_FLUX_OBS=1 -DFOC_ENABLE_HFI=1"
 cmake --build build_sless
@@ -310,8 +346,9 @@ ctest --test-dir build_sless --output-on-failure
    - `bsp_adc.c`：PWM 谷底触发 ADC 注入采样与三电阻/双电阻电流重构；
    - `bsp_encoder.c`：SPI/I2C/ABZ 磁编读取，或线性霍尔 ADC 通道读取；
    - `bsp_time.c`：微秒计数与临界区中断开关。
-3. **选择精度与电角度源**：
+3. **选择精度、控制路径与电角度源**：
    - 无 FPU 芯片在编译选项或 `foc_config.h` 中设 `FOC_USE_FLOAT=0`；
+   - 编译期通过 `-DFOC_CTRL_PATH=CASCADE_PID`（默认）或 `-DFOC_CTRL_PATH=HYBRID_LQR` 选择对应控制路径（非 CMake IDE 可直接配置 `FOC_CTRL_PATH` 宏并加入对应 `control/path_*.c`）；
    - 初始化 `foc_app_hw_t` 时指定 `elec_sensor_type = FOC_ELEC_SENSOR_ENCODER` 或 `FOC_ELEC_SENSOR_LINEAR_HALL`。
 4. **挂载入口函数**：
    - ADC 注入中断调用 `foc_app_fast_isr(&g_app)`；
