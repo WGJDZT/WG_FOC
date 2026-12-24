@@ -138,6 +138,10 @@ static void lhall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real
 		lh->mech_turns = 0;
 		foc_pll_reset(&lh->angle_pll, elec_ang, FOC_ZERO);
 		foc_speed_est_reset(&lh->speed_est, elec_ang, FOC_ZERO);
+#if FOC_SPEED_EST_DIV > 1U
+		lh->speed_div_cnt = 0U;
+		lh->speed_dt_acc = FOC_ZERO;
+#endif
 		lh->elec_speed = FOC_ZERO;
 		lh->initialized = true;
 	} else {
@@ -148,7 +152,18 @@ static void lhall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real
 		else if (diff < -FOC_PI)
 			lh->elec_turns++;
 		lh->raw_elec_angle = elec_ang;
+#if FOC_SPEED_EST_DIV > 1U
+		lh->speed_dt_acc += dt;
+		lh->speed_div_cnt++;
+		if (lh->speed_div_cnt >= (uint8_t)FOC_SPEED_EST_DIV) {
+			lh->elec_speed =
+			    foc_speed_est_step(&lh->speed_est, elec_ang, lh->speed_dt_acc);
+			lh->speed_div_cnt = 0U;
+			lh->speed_dt_acc = FOC_ZERO;
+		}
+#else
 		lh->elec_speed = foc_speed_est_step(&lh->speed_est, elec_ang, dt);
+#endif
 		if (lh->cfg.enable_angle_pll)
 			foc_pll_step_angle(&lh->angle_pll, elec_ang, dt);
 	}

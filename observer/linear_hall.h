@@ -61,6 +61,10 @@ typedef struct {
 	uint16_t cali_min[3];
 	uint16_t cali_max[3];
 
+#if FOC_SPEED_EST_DIV > 1U
+	uint8_t speed_div_cnt;	 /* 快环测速分频计数器 */
+	foc_real_t speed_dt_acc; /* 分频区间累计时间步长 (s) */
+#endif
 	bool initialized;
 	bool valid;
 } foc_linear_hall_t;

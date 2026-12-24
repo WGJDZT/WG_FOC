@@ -153,6 +153,15 @@ extern "C" {
 #define FOC_SCOPE_RING_DEPTH 8U
 #endif
 
+/*
+ * 快环全速域速度解算器（speed_est）分频系数（默认 1 表示每拍执行）：
+ * 针对 Cortex-M0+ / 72 MHz F103 等低主频无 FPU 主控，可设为 2 或 4（如 20 kHz / 4 = 5 kHz），
+ * 其余快环拍仍实时更新精确电角度与多圈计数并沿用最新速度，可降低快环约 20%~25% CPU 负载。
+ */
+#ifndef FOC_SPEED_EST_DIV
+#define FOC_SPEED_EST_DIV 1U
+#endif
+
 /* 通信收发缓冲区大小（KPCD 单帧最大 258 字节） */
 #ifndef FOC_COMM_RX_BUF_SIZE
 #define FOC_COMM_RX_BUF_SIZE 260

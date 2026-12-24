@@ -40,6 +40,10 @@ typedef struct {
 	int8_t inl_lut[FOC_ENC_INL_LUT_SIZE]; /* 归一化单圈偏心/INL 修正表 [-127, 127] */
 	uint16_t inl_crc;		      /* INL 查表数据 Modbus CRC16 校验值 */
 #endif
+#if FOC_SPEED_EST_DIV > 1U
+	uint8_t speed_div_cnt;	 /* 快环测速分频计数器 */
+	foc_real_t speed_dt_acc; /* 分频区间累计时间步长 (s) */
+#endif
 	bool initialized;
 	bool valid;
 } foc_encoder_t;

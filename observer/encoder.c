@@ -122,12 +122,17 @@ static void enc_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 	mech = foc_wrap_2pi(mech + encoder_eval_inl_corr(enc, mech));
 #endif
 
+	pp = (enc->cfg.pole_pairs > 0U) ? FOC_FROM_INT(enc->cfg.pole_pairs) : FOC_ONE;
 	if (!enc->initialized) {
 		enc->last_raw = raw;
 		enc->mech_angle = mech;
 		enc->turns = 0;
 		foc_speed_est_reset(&enc->speed_est, mech, FOC_ZERO);
-		mech_spd = FOC_ZERO;
+#if FOC_SPEED_EST_DIV > 1U
+		enc->speed_div_cnt = 0U;
+		enc->speed_dt_acc = FOC_ZERO;
+#endif
+		enc->elec_speed = FOC_ZERO;
 		enc->initialized = true;
 	} else {
 		/* 跨 0/2pi 边界检测，更新多圈机械圈数 */
@@ -139,11 +144,21 @@ static void enc_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 			enc->turns++;
 		enc->last_raw = raw;
 		enc->mech_angle = mech;
+#if FOC_SPEED_EST_DIV > 1U
+		enc->speed_dt_acc += dt;
+		enc->speed_div_cnt++;
+		if (enc->speed_div_cnt >= (uint8_t)FOC_SPEED_EST_DIV) {
+			mech_spd = foc_speed_est_step(&enc->speed_est, mech, enc->speed_dt_acc);
+			enc->elec_speed = foc_mul(mech_spd, pp);
+			enc->speed_div_cnt = 0U;
+			enc->speed_dt_acc = FOC_ZERO;
+		}
+#else
 		mech_spd = foc_speed_est_step(&enc->speed_est, mech, dt);
+		enc->elec_speed = foc_mul(mech_spd, pp);
+#endif
 	}
 
-	pp = (enc->cfg.pole_pairs > 0U) ? FOC_FROM_INT(enc->cfg.pole_pairs) : FOC_ONE;
-	enc->elec_speed = foc_mul(mech_spd, pp);
 	lead = (enc->cfg.phase_lead_s > FOC_ZERO) ? foc_mul(enc->elec_speed, enc->cfg.phase_lead_s)
 						  : FOC_ZERO;
 	enc->elec_angle = foc_wrap_2pi(foc_mul(enc->mech_angle, pp) - enc->cfg.elec_offset + lead);
