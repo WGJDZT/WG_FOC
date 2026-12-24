@@ -224,7 +224,7 @@ stateDiagram-v2
 ```text
 WG_FOC/
 ├── CMakeLists.txt                   # 顶层构建脚本（支持 -DFOC_USE_FLOAT 与 -DFOC_CTRL_PATH）
-├── foc_config.h                     # 全局编译期宏开关（精度、定点饱和、控制路径、弱磁、陷波、MTPA、再生限流、温升降额、INL、波形队列深度、功能裁剪）
+├── foc_config.h                     # 全局编译期宏开关（精度、定点饱和、控制路径、弱磁、陷波、MTPA、再生限流、温升降额、Rs 温补、测速分频、INL、波形队列深度、功能裁剪）
 ├── .clang-format                    # Linux 内核 C 代码风格配置
 │
 ├── core/                            # 【核心基础设施层】纯 C99，硬件无关且与具体控制算法解耦
@@ -233,9 +233,9 @@ WG_FOC/
 │   ├── transform.h / .c             # 等幅值 Clarke / Park / 反变换
 │   ├── svpwm.h / .c                 # 7 段/5 段 SVPWM、六边形等相角过调制与死区补偿
 │   ├── comp.h / .c                  # 死区（实测/参考电流）、静/动摩擦、齿槽转矩查表插值补偿
-│   ├── traj.h / .c                  # 公共无溢出多圈梯形 / 可选 S 型加加速度受限（S-Curve）轨迹规划器（含加速度前馈）
+│   ├── traj.h / .c                  # 公共无溢出多圈梯形 / 精确 7 段式在线无超调 S 型轨迹规划器（含加速度前馈）
 │   ├── fsm.h / .c                   # 电机运行状态机（含四类自校准态与故障停机）
-│   └── controller.h / .c            # 单轴 FOC 总控调度（临界区锁、无扰切模式、2 级陷波、MTPA、再生限流与温升软降额）
+│   └── controller.h / .c            # 单轴 FOC 总控调度（临界区锁、无扰切模式、2 级陷波、MTPA、再生限流、温升软降额与 Rs 铜阻在线温补）
 │
 ├── control/                         # 【独立控制器与编译期可选控制路径层】
 │   ├── ctrl_path.h                  # 控制路径统一契约（电流/速度/位置/阻抗，编译期择一绑定，零虚函数开销）
@@ -251,8 +251,8 @@ WG_FOC/
 ├── observer/                        # 【传感器与观测器层】
 │   ├── sensor_if.h                  # 统一传感器/观测器虚函数表接口
 │   ├── speed_est.h / .c             # 低/中/高速全覆盖自适应速度解算器（M/T + 自适应三阶 ESO）
-│   ├── encoder.h / .c               # 磁编/ABZ 解算、64 点单圈 INL/偏心查表补偿、多圈计数与 CPR 自适配测速
-│   ├── linear_hall.h / .c           # 线性霍尔（3 路 120° / 2 路 90°）独立高速正交 PLL 锁相、量程标定与全速域测速
+│   ├── encoder.h / .c               # 磁编/ABZ 解算、64 点单圈 INL/偏心查表补偿、多圈计数、CPR 自适配与可选分频测速
+│   ├── linear_hall.h / .c           # 线性霍尔（3 路 120° / 2 路 90°）独立高速正交 PLL 锁相、量程标定与可选分频全速域测速
 │   ├── hall.h / .c                  # 开关霍尔 6 扇区解码、扇区约束自适应正交 PLL 锁相、6 扇区均值测速与硬件捕获接口
 │   ├── obs_{smo,flux,hfi}.h / .c    # 预留无感观测器（滑模动态 LPF+相位滞后补偿 / 归一化非线性磁链 / 高频注入+N/S 极性判别）
 │   └── sensor_redundancy.h / .c     # 双模传感器热备容错聚合器（有感为主 + 无感热备防抖平滑切换）
@@ -358,11 +358,11 @@ ctest --test-dir build_custom --output-on-failure
 
 | 编译配置 | `foc_ctrl_path_t` | `foc_motor_t`（纯核控） | `foc_app_t`（含协议/校准/波形） | `foc_nv_params_t`（Flash 参数表 v2） |
 | :--- | :---: | :---: | :---: | :---: |
-| **`CASCADE_PID`（浮点 / IQ20 定点）** | 268 B | 1104 B | 6312 B | 92 B |
-| **`HYBRID_LQR`（浮点 / IQ20 定点）** | 232 B | 1072 B | 6280 B | 92 B |
-| **`ADRC`（浮点 / IQ20 定点）** | 252 B | 1088 B | 6296 B | 92 B |
+| **`CASCADE_PID`（浮点 / IQ20 定点）** | 268 B | 1112 B | 6320 B | 92 B |
+| **`HYBRID_LQR`（浮点 / IQ20 定点）** | 232 B | 1080 B | 6288 B | 92 B |
+| **`ADRC`（浮点 / IQ20 定点）** | 252 B | 1096 B | 6304 B | 92 B |
 
-> 全工程零动态内存分配（无 `malloc`/`free`）；实际产品固件可在 `foc_config.h` 中按需开关 `FOC_ENABLE_SCOPE` / `FOC_SCOPE_RING_DEPTH` / `FOC_ENABLE_COMP` / `FOC_ENABLE_NOTCH` / `FOC_ENABLE_MTPA` / `FOC_ENABLE_REGEN_LIMIT` / `FOC_ENABLE_THERMAL_DERATING` / `FOC_ENABLE_ENC_INL` / `FOC_ENABLE_FIELD_WEAKENING` 自由组合裁剪。
+> 全工程零动态内存分配（无 `malloc`/`free`）；实际产品固件可在 `foc_config.h` 中按需开关 `FOC_ENABLE_SCOPE` / `FOC_SCOPE_RING_DEPTH` / `FOC_ENABLE_COMP` / `FOC_ENABLE_NOTCH` / `FOC_ENABLE_MTPA` / `FOC_ENABLE_REGEN_LIMIT` / `FOC_ENABLE_THERMAL_DERATING` / `FOC_ENABLE_RS_TEMP_COMP` / `FOC_SPEED_EST_DIV` / `FOC_ENABLE_ENC_INL` / `FOC_ENABLE_FIELD_WEAKENING` 自由组合裁剪。
 
 ---
 
