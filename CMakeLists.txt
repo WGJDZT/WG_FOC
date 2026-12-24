@@ -132,4 +132,17 @@ if(FOC_BUILD_TESTS)
     )
     target_link_libraries(test_kpcd_protocol PRIVATE wg_foc_core)
     add_test(NAME test_kpcd_protocol COMMAND test_kpcd_protocol)
+
+    add_executable(test_sensorless_calib
+        tests/sim_pmsm.c
+        tests/test_sensorless_calib.c
+        observer/obs_flux.c
+        observer/obs_smo.c
+    )
+    target_compile_definitions(test_sensorless_calib PRIVATE
+        FOC_ENABLE_FLUX_OBS=1
+        FOC_ENABLE_SMO=1
+    )
+    target_link_libraries(test_sensorless_calib PRIVATE wg_foc_core)
+    add_test(NAME test_sensorless_calib COMMAND test_sensorless_calib)
 endif()

@@ -47,14 +47,12 @@ static void flux_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_
 	/*
 	 * 归一化磁链观测器（标称转子磁链模长 = 1.0）：
 	 *  psi_norm = x_norm - (Ls / psi_f) * i_ab
-	 *  d(x_norm)/dt = (u_ab - Rs * i_ab) / psi_f + (gamma * psi_f^2) * (1 - |psi_norm|^2) *
-	 * psi_norm 相比物理量纲积分，IQ20 下幅值平方误差有效精度提升约 10^4 倍。
+	 *  d(x_norm)/dt = (u_ab - Rs * i_ab) / psi_f + gamma_norm * (1 - |psi_norm|^2) * psi_norm
+	 * 直接使用归一化增益 gain_gamma (1/s) 彻底避免小磁链 psi_f^2 在 IQ20 下下溢。
 	 */
 	inv_psi = foc_div(FOC_ONE, f->cfg.flux_linkage);
 	ls_norm = foc_div(f->cfg.ls, f->cfg.flux_linkage);
-	gamma_norm = foc_mul(foc_mul(f->cfg.gain_gamma, f->cfg.flux_linkage), f->cfg.flux_linkage);
-	if (gamma_norm < FOC_R(0.01))
-		gamma_norm = FOC_R(0.01);
+	gamma_norm = foc_clamp(f->cfg.gain_gamma, FOC_R(10.0), FOC_R(1000.0));
 
 	psi_a = f->x_flux.alpha - foc_mul(ls_norm, in->i_ab.alpha);
 	psi_b = f->x_flux.beta - foc_mul(ls_norm, in->i_ab.beta);
@@ -75,7 +73,8 @@ static void flux_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_
 	psi_b = f->x_flux.beta - foc_mul(ls_norm, in->i_ab.beta);
 
 	foc_pll_step_sincos(&f->pll, psi_b, psi_a, dt);
-	f->valid = true;
+	psi_sq = foc_mul(psi_a, psi_a) + foc_mul(psi_b, psi_b);
+	f->valid = (psi_sq >= FOC_R(0.25) && psi_sq <= FOC_R(2.5));
 }
 
 static foc_real_t flux_ops_get_elec_angle(const void *ctx)
@@ -116,7 +115,7 @@ void foc_obs_flux_default_cfg(foc_obs_flux_cfg_t *cfg)
 	cfg->rs = FOC_R(0.2);
 	cfg->ls = FOC_R(0.0002);
 	cfg->flux_linkage = FOC_R(0.01);
-	cfg->gain_gamma = FOC_R(1000.0);
+	cfg->gain_gamma = FOC_R(200.0);
 	cfg->pll_bw_hz = FOC_R(50.0);
 }
 

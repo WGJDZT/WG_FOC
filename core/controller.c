@@ -264,6 +264,9 @@ static void medium_on_state_change(foc_motor_t *m)
 		reset_iq_notches(m, FOC_ZERO);
 		m->tel.i_dq_ref.d = FOC_ZERO;
 		m->tel.i_dq_ref.q = FOC_ZERO;
+	} else if (m->fsm.state == FOC_STATE_ALIGN) {
+		if (m->sensor.ops != NULL && m->sensor.ops->reset != NULL)
+			m->sensor.ops->reset(m->sensor.ctx, FOC_ZERO);
 	} else if (m->fsm.state == FOC_STATE_RUNNING || m->fsm.state == FOC_STATE_CALIB_ANTICOG) {
 		foc_ctrl_path_reset_outer(&m->ctrl, &cur_pos, m->tel.mech_speed);
 		reset_iq_notches(m, FOC_ZERO);
