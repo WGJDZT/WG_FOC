@@ -143,6 +143,11 @@ extern "C" {
 #define FOC_SCOPE_MAX_CHANNELS 8
 #endif
 
+/* 波形无锁 SPSC 环形缓冲深度（须为 2 的幂，默认 8 帧，防止慢环抖动丢帧） */
+#ifndef FOC_SCOPE_RING_DEPTH
+#define FOC_SCOPE_RING_DEPTH 8U
+#endif
+
 /* 通信收发缓冲区大小（KPCD 单帧最大 258 字节） */
 #ifndef FOC_COMM_RX_BUF_SIZE
 #define FOC_COMM_RX_BUF_SIZE 260
