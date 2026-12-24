@@ -6,6 +6,7 @@
 #define WG_FOC_CONTROLLER_H
 
 #include "control/ctrl_path.h"
+#include "control/notch.h"
 #include "core/comp.h"
 #include "core/fsm.h"
 #include "core/svpwm.h"
@@ -54,6 +55,9 @@ typedef struct {
 	foc_svpwm_cfg_t svpwm_cfg;
 	foc_comp_t comp; /* 死区/静摩擦/齿槽转矩补偿上下文 */
 	foc_ctrl_path_t ctrl; /* 编译期选定的控制算法路径实例（默认串级 PID，或混用 LQR 等） */
+#if FOC_ENABLE_NOTCH
+	foc_notch_t iq_notch[2]; /* 2 级级联机械谐振二阶陷波器（作用于外环输出 Iq_ref） */
+#endif
 	foc_fsm_t fsm;
 	foc_fault_mgr_t fault;
 	foc_monitor_t monitor;
@@ -115,6 +119,11 @@ void foc_set_target_pos(foc_motor_t *m, foc_real_t mech_rad);
 void foc_set_target_pos_mt(foc_motor_t *m, const foc_pos_t *pos);
 void foc_set_impedance(foc_motor_t *m, foc_real_t kp, foc_real_t kd, foc_real_t iq_ff);
 void foc_set_openloop_voltage(foc_motor_t *m, foc_real_t v_mag, foc_real_t elec_rad_s);
+#if FOC_ENABLE_NOTCH
+/* 配置第 stage (0/1) 级机械谐振二阶陷波滤波器（内置临界区保护） */
+foc_err_t foc_controller_set_notch(foc_motor_t *m, uint8_t stage, bool enable, float center_hz,
+				   float q_factor, float sample_hz);
+#endif
 
 #ifdef __cplusplus
 }

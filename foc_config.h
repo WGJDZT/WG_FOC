@@ -92,6 +92,11 @@ extern "C" {
 #define FOC_ENABLE_FIELD_WEAKENING 0
 #endif
 
+/* 机械谐振抑制二阶陷波滤波器（2 级级联）开关（默认启用，运行期默认关闭按需配置） */
+#ifndef FOC_ENABLE_NOTCH
+#define FOC_ENABLE_NOTCH 1
+#endif
+
 /* 死区/静摩擦/齿槽转矩补偿模块开关 */
 #ifndef FOC_ENABLE_COMP
 #define FOC_ENABLE_COMP 1

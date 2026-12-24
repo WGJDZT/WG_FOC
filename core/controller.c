@@ -226,16 +226,29 @@ static void medium_sample_slow_and_estimate(foc_motor_t *m)
 	}
 }
 
+static void reset_iq_notches(foc_motor_t *m, foc_real_t init_iq)
+{
+#if FOC_ENABLE_NOTCH
+	foc_notch_reset(&m->iq_notch[0], init_iq);
+	foc_notch_reset(&m->iq_notch[1], init_iq);
+#else
+	(void)m;
+	(void)init_iq;
+#endif
+}
+
 static void medium_on_state_change(foc_motor_t *m)
 {
 	foc_pos_t cur_pos = get_current_mech_pos(m);
 
 	if (m->fsm.state == FOC_STATE_IDLE || m->fsm.state == FOC_STATE_FAULT) {
 		foc_ctrl_path_reset(&m->ctrl, &cur_pos, m->tel.mech_speed);
+		reset_iq_notches(m, FOC_ZERO);
 		m->tel.i_dq_ref.d = FOC_ZERO;
 		m->tel.i_dq_ref.q = FOC_ZERO;
 	} else if (m->fsm.state == FOC_STATE_RUNNING || m->fsm.state == FOC_STATE_CALIB_ANTICOG) {
 		foc_ctrl_path_reset_outer(&m->ctrl, &cur_pos, m->tel.mech_speed);
+		reset_iq_notches(m, FOC_ZERO);
 	}
 }
 
@@ -265,6 +278,7 @@ static void medium_run_outer_loop(foc_motor_t *m, foc_real_t dt)
 	if (m->mode_changed) {
 		m->mode_changed = false;
 		foc_ctrl_path_reset_outer(&m->ctrl, &cur_pos, m->tel.mech_speed);
+		reset_iq_notches(m, m->tel.i_dq_ref.q);
 	}
 
 	switch (m->mode) {
@@ -298,6 +312,17 @@ static void medium_run_outer_loop(foc_motor_t *m, foc_real_t dt)
 	default:
 		break;
 	}
+
+#if FOC_ENABLE_NOTCH
+	/* 闭环外环模式（速度/位置/阻抗）可选经过 2 级机械谐振二阶陷波器滤波 */
+	if (m->mode == FOC_MODE_SPEED || m->mode == FOC_MODE_POSITION ||
+	    m->mode == FOC_MODE_IMPEDANCE) {
+		foc_real_t iq_f = foc_notch_step(&m->iq_notch[0], m->tel.i_dq_ref.q);
+
+		iq_f = foc_notch_step(&m->iq_notch[1], iq_f);
+		m->tel.i_dq_ref.q = foc_clamp(iq_f, -m->param.i_max, m->param.i_max);
+	}
+#endif
 }
 
 /* ==================== 公共初始化与调度入口 ==================== */
@@ -336,6 +361,10 @@ foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg)
 
 	foc_comp_init(&m->comp);
 	foc_ctrl_path_init(&m->ctrl, &m->param);
+#if FOC_ENABLE_NOTCH
+	foc_notch_init(&m->iq_notch[0]);
+	foc_notch_init(&m->iq_notch[1]);
+#endif
 	foc_fsm_init(&m->fsm, &cfg->fsm_cfg);
 	foc_fault_init(&m->fault);
 	foc_monitor_init(&m->monitor, &cfg->monitor_cfg);
@@ -625,3 +654,26 @@ void foc_set_openloop_voltage(foc_motor_t *m, foc_real_t v_mag, foc_real_t elec_
 	m->openloop_elec_speed = elec_rad_s;
 	unlock_irq(m, key);
 }
+
+#if FOC_ENABLE_NOTCH
+foc_err_t foc_controller_set_notch(foc_motor_t *m, uint8_t stage, bool enable, float center_hz,
+				   float q_factor, float sample_hz)
+{
+	foc_notch_t tmp;
+	foc_err_t err;
+	uint32_t key;
+
+	if (m == NULL || stage >= 2U)
+		return FOC_ERR_INVALID_ARG;
+	foc_notch_init(&tmp);
+	err = foc_notch_config(&tmp, enable, center_hz, q_factor, sample_hz);
+	if (err != FOC_OK)
+		return err;
+
+	key = lock_irq(m);
+	m->iq_notch[stage] = tmp;
+	foc_notch_reset(&m->iq_notch[stage], m->tel.i_dq_ref.q);
+	unlock_irq(m, key);
+	return FOC_OK;
+}
+#endif

@@ -42,6 +42,7 @@ set(WG_FOC_SOURCES
     core/traj.c
     core/fsm.c
     core/controller.c
+    control/notch.c
     ${WG_FOC_CTRL_PATH_SOURCES}
     observer/speed_est.c
     observer/encoder.c
