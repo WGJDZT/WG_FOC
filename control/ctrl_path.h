@@ -45,12 +45,16 @@ void foc_ctrl_path_step_current(foc_ctrl_path_t *path, const foc_motor_param_t *
 				foc_real_t elec_speed, foc_real_t v_bus, foc_real_t dt,
 				foc_dq_t *u_dq_out);
 
-/* 3. 外环（中环 1~4 kHz）：速度控制与多圈位置控制（输出 q 轴目标电流 Iq_ref） */
+/* 3. 外环（中环 1~4 kHz）：速度、多圈位置与阻抗（MIT）控制（输出 q 轴目标电流 Iq_ref） */
 foc_real_t foc_ctrl_path_step_speed(foc_ctrl_path_t *path, foc_real_t speed_ref,
 				    foc_real_t speed_fbk, foc_real_t dt);
 foc_real_t foc_ctrl_path_step_pos(foc_ctrl_path_t *path, const foc_pos_t *pos_ref,
 				  const foc_pos_t *pos_fbk, foc_real_t speed_fbk, bool use_traj,
 				  foc_real_t dt);
+foc_real_t foc_ctrl_path_step_impedance(foc_ctrl_path_t *path, const foc_pos_t *pos_ref,
+					const foc_pos_t *pos_fbk, foc_real_t speed_ref,
+					foc_real_t speed_fbk, foc_real_t kp, foc_real_t kd,
+					foc_real_t iq_ff);
 
 /* 4. 轨迹规划器与跟随误差统一访问接口 */
 foc_traj_t *foc_ctrl_path_get_traj(foc_ctrl_path_t *path);

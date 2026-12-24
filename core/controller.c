@@ -287,9 +287,9 @@ static void medium_run_outer_loop(foc_motor_t *m, foc_real_t dt)
 							   m->tel.mech_speed, true, dt);
 		break;
 	case FOC_MODE_IMPEDANCE: {
-		foc_real_t pos_err = foc_pos_diff_rad(&m->target_pos, &cur_pos, FOC_POS_ERR_CLAMP);
-		foc_real_t iq_cmd = m->target_iq_ff + foc_mul(m->imp_kp, pos_err) +
-				    foc_mul(m->imp_kd, m->target_speed - m->tel.mech_speed);
+		foc_real_t iq_cmd = foc_ctrl_path_step_impedance(
+		    &m->ctrl, &m->target_pos, &cur_pos, m->target_speed, m->tel.mech_speed,
+		    m->imp_kp, m->imp_kd, m->target_iq_ff);
 
 		m->tel.i_dq_ref.d = FOC_ZERO;
 		m->tel.i_dq_ref.q = foc_clamp(iq_cmd, -m->param.i_max, m->param.i_max);

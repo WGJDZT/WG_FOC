@@ -121,6 +121,21 @@ foc_real_t foc_ctrl_path_step_pos(foc_ctrl_path_t *path, const foc_pos_t *pos_re
 				dt);
 }
 
+foc_real_t foc_ctrl_path_step_impedance(foc_ctrl_path_t *path, const foc_pos_t *pos_ref,
+					const foc_pos_t *pos_fbk, foc_real_t speed_ref,
+					foc_real_t speed_fbk, foc_real_t kp, foc_real_t kd,
+					foc_real_t iq_ff)
+{
+	foc_real_t filt_fbk, iq_cmd;
+
+	if (path == NULL || pos_ref == NULL || pos_fbk == NULL)
+		return FOC_ZERO;
+	path->pos_err = foc_pos_diff_rad(pos_ref, pos_fbk, FOC_POS_ERR_CLAMP);
+	filt_fbk = foc_lpf_step(&path->speed_lpf, speed_fbk);
+	iq_cmd = iq_ff + foc_mul(kp, path->pos_err) + foc_mul(kd, speed_ref - filt_fbk);
+	return foc_clamp(iq_cmd, path->pos_lqr.out_min, path->pos_lqr.out_max);
+}
+
 foc_traj_t *foc_ctrl_path_get_traj(foc_ctrl_path_t *path)
 {
 	return (path != NULL) ? &path->traj : NULL;
