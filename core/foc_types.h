@@ -1,5 +1,5 @@
 /*
- * foc_types.h - 基础数据类型、浮点/定点运算原语、坐标系与枚举定义
+ * foc_types.h - 基础数据类型、浮点/定点运算原语、坐标系、多圈位置与枚举定义
  */
 
 #ifndef WG_FOC_TYPES_H
@@ -33,16 +33,22 @@ static inline foc_real_t foc_div(foc_real_t a, foc_real_t b)
 	return a / b;
 }
 #else
-/* 有符号 IQ 定点数（默认 IQ20：1 位符号 + 11 位整数 + 20 位小数） */
+/*
+ * 有符号 IQ 定点数（默认 IQ20：1 位符号 + 11 位整数 + 20 位小数）
+ * 注意：FOC_R(x) 仅用于编译期常量折叠；运行期浮点转换使用精确 2^Q 单精度乘法，
+ * 避免在无 FPU MCU 上引入体积庞大的软双精度（double）库。
+ */
 typedef int32_t foc_real_t;
 
 #define FOC_FIXED_SCALE ((double)(1LL << FOC_FIXED_Q))
+#define FOC_FIXED_SCALE_F ((float)(1UL << FOC_FIXED_Q))
+#define FOC_FIXED_INV_SCALE_F (1.0f / (float)(1UL << FOC_FIXED_Q))
 #define FOC_R(x) \
 	((foc_real_t)((x) >= 0.0 ? ((x) * FOC_FIXED_SCALE + 0.5) : ((x) * FOC_FIXED_SCALE - 0.5)))
-#define FOC_FROM_FLOAT(x)                                                 \
-	((foc_real_t)((x) >= 0.0f ? ((double)(x) * FOC_FIXED_SCALE + 0.5) \
-				  : ((double)(x) * FOC_FIXED_SCALE - 0.5)))
-#define FOC_TO_FLOAT(x) ((float)((double)(x) / FOC_FIXED_SCALE))
+#define FOC_FROM_FLOAT(x)                                                   \
+	((foc_real_t)((x) >= 0.0f ? ((float)(x) * FOC_FIXED_SCALE_F + 0.5f) \
+				  : ((float)(x) * FOC_FIXED_SCALE_F - 0.5f)))
+#define FOC_TO_FLOAT(x) ((float)(x) * FOC_FIXED_INV_SCALE_F)
 #define FOC_FROM_INT(x) ((foc_real_t)((int32_t)(x) << FOC_FIXED_Q))
 #define FOC_TO_INT(x) ((int32_t)((x) >> FOC_FIXED_Q))
 
@@ -71,6 +77,7 @@ static inline foc_real_t foc_div(foc_real_t a, foc_real_t b)
 #define FOC_PI FOC_R(3.14159265358979323846)
 #define FOC_TWO_PI FOC_R(6.28318530717958647692)
 #define FOC_HALF_PI FOC_R(1.57079632679489661923)
+#define FOC_SQRT2 FOC_R(1.41421356237309504880)
 #define FOC_SQRT3 FOC_R(1.73205080756887729352)
 #define FOC_INV_SQRT3 FOC_R(0.57735026918962576451)
 #define FOC_SQRT3_BY_2 FOC_R(0.86602540378443864676)
@@ -115,6 +122,12 @@ typedef struct {
 	foc_real_t tc;
 } foc_pwm_duty_t;
 
+/* 多圈机械位置（整圈数 + 单圈角 [0, 2*pi)），消除定点大圈数溢出与浮点尾数漂移 */
+typedef struct {
+	int32_t turns;	  /* 累计整圈数 */
+	foc_real_t angle; /* 单圈机械角 [0, 2*pi) (rad) */
+} foc_pos_t;
+
 /* 电机控制运行模式 */
 typedef enum {
 	FOC_MODE_DISABLED = 0,
@@ -132,6 +145,7 @@ typedef enum {
 	FOC_STATE_CALIB_OFFSET,
 	FOC_STATE_CALIB_MOTOR,
 	FOC_STATE_CALIB_ENCODER,
+	FOC_STATE_CALIB_ANTICOG,
 	FOC_STATE_ALIGN,
 	FOC_STATE_OPENLOOP_START,
 	FOC_STATE_RUNNING,
@@ -150,7 +164,7 @@ typedef struct {
 	foc_real_t speed_max;	 /* 最大机械角速度 (rad/s) */
 } foc_motor_param_t;
 
-/* 实时遥测快照（快/中环更新） */
+/* 实时遥测快照（快/中环更新，慢环经临界区原子拷贝读取） */
 typedef struct {
 	foc_abc_t i_abc;       /* 采样三相电流 (A) */
 	foc_ab_t i_ab;	       /* alpha/beta 轴电流 (A) */
@@ -162,10 +176,11 @@ typedef struct {
 	uint8_t svm_sector;    /* SVPWM 扇区号 [1..6] */
 	foc_real_t elec_angle; /* 电角度 [0, 2*pi) (rad) */
 	foc_real_t elec_speed; /* 电角速度 (rad/s) */
-	foc_real_t mech_angle; /* 机械角度 [0, 2*pi) (rad) */
+	foc_real_t mech_angle; /* 机械单圈角 [0, 2*pi) (rad) */
 	foc_real_t mech_speed; /* 机械角速度 (rad/s) */
 	int32_t mech_turns;    /* 多圈累计机械圈数 */
 	foc_real_t v_bus;      /* 直流母线电压 (V) */
+	foc_real_t i_bus_est;  /* 基于功率守恒估算的直流母线电流 (A) */
 	foc_real_t temp_mos;   /* 功率管温度 (deg C) */
 	foc_real_t temp_motor; /* 电机绕组温度 (deg C) */
 } foc_telemetry_t;

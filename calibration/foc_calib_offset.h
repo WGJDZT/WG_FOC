@@ -24,9 +24,9 @@ typedef struct {
 	int64_t sum_b;
 	int64_t sum_c;
 	uint32_t count;
-	foc_real_t offset_a;
-	foc_real_t offset_b;
-	foc_real_t offset_c;
+	float offset_a; /* 三相零电流原始 ADC 计数值均值（使用 float 防止定点溢出） */
+	float offset_b;
+	float offset_c;
 	bool running;
 	bool done;
 	bool passed;

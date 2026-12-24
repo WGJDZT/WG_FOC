@@ -15,9 +15,8 @@ typedef struct {
 	foc_err_t (*init)(void *ctx);
 	/* 读取三相电流通道原始 ADC 计数值（供零偏校准使用） */
 	foc_err_t (*read_currents_raw)(void *ctx, int32_t *raw_a, int32_t *raw_b, int32_t *raw_c);
-	/* 写入校准后的零电流偏移量 */
-	void (*set_current_offsets)(void *ctx, foc_real_t off_a, foc_real_t off_b,
-				    foc_real_t off_c);
+	/* 写入校准后的零电流原始 ADC 偏移量（使用 float 避免 12/16 位 ADC 中点超出 IQ20 范围） */
+	void (*set_current_offsets)(void *ctx, float off_a, float off_b, float off_c);
 	/* 按当前 SVPWM 扇区重构并读取三相相电流 (A) */
 	foc_err_t (*get_phase_currents)(void *ctx, uint8_t svm_sector, foc_abc_t *i_abc);
 	/* 读取直流母线电压 (V) */

@@ -4,9 +4,16 @@
 
 #include "bsp_board_cfg.h"
 
+#if FOC_USE_FLOAT
 static float s_off_a = 2048.0f;
 static float s_off_b = 2048.0f;
 static float s_off_c = 2048.0f;
+#else
+/* 定点模式以 Q4 (1/16 LSB) 存原始偏移，快环电流重构零浮点指令且兼容 12/16 位 ADC */
+static int32_t s_off_a_q4 = 2048 << 4;
+static int32_t s_off_b_q4 = 2048 << 4;
+static int32_t s_off_c_q4 = 2048 << 4;
+#endif
 
 static foc_err_t bsp_adc_init(void *ctx)
 {
@@ -29,21 +36,27 @@ static foc_err_t bsp_adc_read_currents_raw(void *ctx, int32_t *raw_a, int32_t *r
 	return FOC_OK;
 }
 
-static void bsp_adc_set_offsets(void *ctx, foc_real_t off_a, foc_real_t off_b, foc_real_t off_c)
+static void bsp_adc_set_offsets(void *ctx, float off_a, float off_b, float off_c)
 {
 	(void)ctx;
-	s_off_a = FOC_TO_FLOAT(off_a);
-	s_off_b = FOC_TO_FLOAT(off_b);
-	s_off_c = FOC_TO_FLOAT(off_c);
+#if FOC_USE_FLOAT
+	s_off_a = off_a;
+	s_off_b = off_b;
+	s_off_c = off_c;
+#else
+	s_off_a_q4 = (int32_t)(off_a * 16.0f + 0.5f);
+	s_off_b_q4 = (int32_t)(off_b * 16.0f + 0.5f);
+	s_off_c_q4 = (int32_t)(off_c * 16.0f + 0.5f);
+#endif
 }
 
 static foc_err_t bsp_adc_get_phase_currents(void *ctx, uint8_t svm_sector, foc_abc_t *i_abc)
 {
-	const float scale = (BSP_ADC_VREF_V / BSP_ADC_RESOLUTION) /
-			    (BSP_SHUNT_RESISTANCE_OHM * BSP_CURRENT_AMP_GAIN);
+	const foc_real_t k_cur_scale = FOC_R((BSP_ADC_VREF_V / BSP_ADC_RESOLUTION) /
+					     (BSP_SHUNT_RESISTANCE_OHM * BSP_CURRENT_AMP_GAIN));
 	int32_t ra = 0, rb = 0, rc = 0;
 	foc_err_t err;
-	float ia, ib, ic;
+	foc_real_t ia, ib, ic;
 
 	if (i_abc == NULL)
 		return FOC_ERR_INVALID_ARG;
@@ -52,9 +65,15 @@ static foc_err_t bsp_adc_get_phase_currents(void *ctx, uint8_t svm_sector, foc_a
 	if (err != FOC_OK)
 		return err;
 
-	ia = ((float)ra - s_off_a) * scale;
-	ib = ((float)rb - s_off_b) * scale;
-	ic = ((float)rc - s_off_c) * scale;
+#if FOC_USE_FLOAT
+	ia = ((float)ra - s_off_a) * k_cur_scale;
+	ib = ((float)rb - s_off_b) * k_cur_scale;
+	ic = ((float)rc - s_off_c) * k_cur_scale;
+#else
+	ia = (foc_real_t)(((int64_t)((ra << 4) - s_off_a_q4) * (int64_t)k_cur_scale) >> 4);
+	ib = (foc_real_t)(((int64_t)((rb << 4) - s_off_b_q4) * (int64_t)k_cur_scale) >> 4);
+	ic = (foc_real_t)(((int64_t)((rc << 4) - s_off_c_q4) * (int64_t)k_cur_scale) >> 4);
+#endif
 
 	/* 三电阻电流重构：按当前扇区剔除占空比最大（下桥臂导通窗口最短）的一相 */
 	switch (svm_sector) {
@@ -74,9 +93,9 @@ static foc_err_t bsp_adc_get_phase_currents(void *ctx, uint8_t svm_sector, foc_a
 		break;
 	}
 
-	i_abc->a = FOC_FROM_FLOAT(ia);
-	i_abc->b = FOC_FROM_FLOAT(ib);
-	i_abc->c = FOC_FROM_FLOAT(ic);
+	i_abc->a = ia;
+	i_abc->b = ib;
+	i_abc->c = ic;
 	return FOC_OK;
 }
 

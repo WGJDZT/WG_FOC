@@ -60,8 +60,7 @@ static void smo_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 	s->e_est.beta = foc_lpf_step(&s->e_beta_lpf, z_b);
 
 	/* 反电动势矢量关系：e_alpha = -E*sin(theta), e_beta = E*cos(theta) */
-	mag = foc_sqrt(foc_mul(s->e_est.alpha, s->e_est.alpha) +
-		       foc_mul(s->e_est.beta, s->e_est.beta));
+	mag = foc_hypot(s->e_est.alpha, s->e_est.beta);
 	if (mag > FOC_R(0.05)) {
 		foc_real_t sin_m = -foc_div(s->e_est.alpha, mag);
 		foc_real_t cos_m = foc_div(s->e_est.beta, mag);

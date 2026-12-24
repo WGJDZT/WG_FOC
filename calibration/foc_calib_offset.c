@@ -57,9 +57,9 @@ bool foc_calib_offset_step(foc_calib_offset_t *cal, const foc_hal_adc_t *hal_adc
 			  (avg_b >= cal->cfg.min_valid_raw && avg_b <= cal->cfg.max_valid_raw) &&
 			  (avg_c >= cal->cfg.min_valid_raw && avg_c <= cal->cfg.max_valid_raw);
 
-		cal->offset_a = FOC_FROM_FLOAT((float)cal->sum_a / (float)cal->count);
-		cal->offset_b = FOC_FROM_FLOAT((float)cal->sum_b / (float)cal->count);
-		cal->offset_c = FOC_FROM_FLOAT((float)cal->sum_c / (float)cal->count);
+		cal->offset_a = (float)cal->sum_a / (float)cal->count;
+		cal->offset_b = (float)cal->sum_b / (float)cal->count;
+		cal->offset_c = (float)cal->sum_c / (float)cal->count;
 
 		if (ok && hal_adc != NULL && hal_adc->ops != NULL &&
 		    hal_adc->ops->set_current_offsets != NULL) {

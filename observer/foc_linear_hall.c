@@ -113,7 +113,7 @@ static void lhall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real
 	}
 
 	/* 合成矢量幅值健康检查（用于发现霍尔断线、供电异常或磁钢脱落） */
-	mag = foc_sqrt(foc_mul(alpha, alpha) + foc_mul(beta, beta));
+	mag = foc_hypot(alpha, beta);
 	if (mag < lh->cfg.mag_min || mag > lh->cfg.mag_max) {
 		lh->valid = false;
 		return;

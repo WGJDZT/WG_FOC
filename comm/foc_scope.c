@@ -1,5 +1,5 @@
 /*
- * foc_scope.c - VOFA+ JustFloat 波形上报实现
+ * foc_scope.c - VOFA+ JustFloat 波形上报实现（浮点转换延迟至慢环）
  */
 
 #include "foc_scope.h"
@@ -30,13 +30,13 @@ void foc_scope_capture(foc_scope_t *scope, const foc_real_t *values, uint8_t cou
 		return;
 	scope->tick_cnt = 0U;
 
-	/* 若上一帧尚未由主循环发送完成则丢弃本帧，避免撕裂 */
+	/* 若上一帧尚未由慢环发送完成则丢弃本帧，避免数据撕裂 */
 	if (scope->frame_ready)
 		return;
 
 	n = (count > FOC_SCOPE_MAX_CHANNELS) ? FOC_SCOPE_MAX_CHANNELS : count;
 	for (i = 0U; i < n; i++)
-		scope->snapshot[i] = FOC_TO_FLOAT(values[i]);
+		scope->snapshot[i] = values[i];
 	scope->num_channels = n;
 	scope->frame_ready = true;
 }
@@ -47,12 +47,17 @@ void foc_scope_flush(foc_scope_t *scope)
 		return;
 	if (scope->comm.ops != NULL && scope->comm.ops->send != NULL) {
 		uint8_t pkt[FOC_SCOPE_MAX_CHANNELS * sizeof(float) + sizeof(k_vofa_tail)];
-		size_t payload_bytes = (size_t)scope->num_channels * sizeof(float);
+		uint8_t i;
+		size_t offset = 0U;
 
-		memcpy(pkt, scope->snapshot, payload_bytes);
-		memcpy(pkt + payload_bytes, k_vofa_tail, sizeof(k_vofa_tail));
-		(void)scope->comm.ops->send(scope->comm.ctx, pkt,
-					    payload_bytes + sizeof(k_vofa_tail));
+		for (i = 0U; i < scope->num_channels; i++) {
+			float fval = FOC_TO_FLOAT(scope->snapshot[i]);
+
+			memcpy(&pkt[offset], &fval, sizeof(fval));
+			offset += sizeof(fval);
+		}
+		memcpy(&pkt[offset], k_vofa_tail, sizeof(k_vofa_tail));
+		(void)scope->comm.ops->send(scope->comm.ctx, pkt, offset + sizeof(k_vofa_tail));
 	}
 	scope->frame_ready = false;
 }
