@@ -2,7 +2,7 @@
  * sim_pmsm.c - 4 阶龙格-库塔（RK4）永磁同步电机物理模型实现
  */
 
-#include "sim_pmsm.h"
+#include "tests/sim_pmsm.h"
 #include <math.h>
 #include <string.h>
 

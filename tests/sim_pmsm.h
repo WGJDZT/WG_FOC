@@ -5,7 +5,7 @@
 #ifndef WG_FOC_SIM_PMSM_H
 #define WG_FOC_SIM_PMSM_H
 
-#include "foc_types.h"
+#include "core/types.h"
 
 #ifdef __cplusplus
 extern "C" {

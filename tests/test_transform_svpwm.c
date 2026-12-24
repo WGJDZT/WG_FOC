@@ -5,11 +5,11 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "foc_comp.h"
-#include "foc_math.h"
-#include "foc_pid.h"
-#include "foc_svpwm.h"
-#include "foc_transform.h"
+#include "core/comp.h"
+#include "core/math_util.h"
+#include "core/pid.h"
+#include "core/svpwm.h"
+#include "core/transform.h"
 
 static int g_failures = 0;
 

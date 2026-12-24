@@ -1,0 +1,534 @@
+/*
+ * kpcd_protocol.c - KPCD Rev4.4 串口协议帧解析与端口路由实现
+ */
+
+#include "comm/kpcd_protocol.h"
+#include <string.h>
+#include "core/math_util.h"
+
+uint16_t kpcd_crc16(const uint8_t *data, size_t len)
+{
+	return foc_crc16_modbus(data, len);
+}
+
+static void kpcd_send_frame(foc_protocol_t *p, uint8_t dst_mac, uint8_t src_port, uint8_t dst_port,
+			    const uint8_t *payload, size_t payload_len)
+{
+	uint8_t frame[KPCD_MAX_FRAME_LEN];
+	size_t body_len;
+	uint16_t crc;
+
+	if (p == NULL || p->comm.ops == NULL || p->comm.ops->send == NULL)
+		return;
+	if (payload_len > KPCD_MAX_PAYLOAD_LEN)
+		return;
+
+	frame[0] = p->mac;
+	frame[1] = dst_mac;
+	frame[2] = (uint8_t)(payload_len + 2U);
+	frame[3] = (uint8_t)(src_port & 0x7FU);
+	frame[4] = (uint8_t)(dst_port & 0x7FU);
+	if (payload != NULL && payload_len > 0U)
+		memcpy(&frame[5], payload, payload_len);
+
+	body_len = 5U + payload_len;
+	crc = foc_crc16_modbus(frame, body_len);
+	kpcd_wr_u16(&frame[body_len], crc);
+	(void)p->comm.ops->send(p->comm.ctx, frame, body_len + 2U);
+}
+
+static uint8_t kpcd_build_ret8(const foc_protocol_t *p, uint8_t err_code)
+{
+	uint8_t ret = (uint8_t)(err_code & 0x0FU);
+
+	if (p->regmap.mem[KPCD_REG_ERROR_FLAG] != 0U || p->regmap.mem[KPCD_REG_ERROR_FLAG2] != 0U)
+		ret |= 0x80U;
+	if (p->regmap.mem[KPCD_REG_WARN_FLAG] != 0U)
+		ret |= 0x40U;
+	return ret;
+}
+
+/* ==================== 各功能端口处理函数 ==================== */
+
+/* 端口 0x01：基础信息查询与 0x10 条件查找（支持随机延时错峰回复） */
+static void handle_port_info(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port,
+			     const uint8_t *payload, size_t payload_len)
+{
+	if (payload_len == 0U) {
+		p->port05_muted = false;
+		p->search_reply_pending = false;
+		kpcd_send_frame(p, src_mac, KPCD_PORT_INFO, src_port, (const uint8_t *)p->info_str,
+				strlen(p->info_str));
+		return;
+	}
+
+	if (payload[0] == 0x10U && payload_len >= 5U) {
+		/* 格式：[0x10, max_time_16, mac_start, mac_end, "string"] */
+		uint16_t max_time_ms = kpcd_rd_u16(&payload[1]);
+		uint8_t mac_start = payload[3];
+		uint8_t mac_end = payload[4];
+		size_t str_len = payload_len - 5U;
+		bool mac_match = (p->mac >= mac_start) && (p->mac <= mac_end);
+		bool str_match = true;
+
+		if (str_len > 0U) {
+			char needle[64];
+			size_t copy_len =
+			    (str_len < sizeof(needle) - 1U) ? str_len : (sizeof(needle) - 1U);
+
+			memcpy(needle, &payload[5], copy_len);
+			needle[copy_len] = '\0';
+			str_match = (strstr(p->info_str, needle) != NULL);
+		}
+
+		if (mac_match && str_match) {
+			p->port05_muted = false;
+			if (max_time_ms == 0U) {
+				kpcd_send_frame(p, src_mac, KPCD_PORT_INFO, src_port,
+						(const uint8_t *)p->info_str, strlen(p->info_str));
+			} else {
+				/* 基于设备唯一信息串哈希生成确定性伪随机延时，错开同地址冲突 */
+				uint16_t hash = foc_crc16_modbus((const uint8_t *)p->info_str,
+								 strlen(p->info_str));
+
+				p->search_reply_mac = src_mac;
+				p->search_reply_port = src_port;
+				p->search_delay_ms = (uint32_t)(hash % max_time_ms);
+				p->search_reply_pending = true;
+			}
+		} else {
+			p->port05_muted = true;
+			p->search_reply_pending = false;
+		}
+	}
+}
+
+/* 端口 0x05：寄存器读 / 读默认值 / 写 / 无回复写 */
+static void handle_port_reg(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port,
+			    const uint8_t *payload, size_t payload_len)
+{
+	uint8_t subcmd;
+	uint16_t offset;
+	uint8_t resp[KPCD_MAX_PAYLOAD_LEN];
+
+	if (p->port05_muted || payload_len < 3U)
+		return;
+
+	subcmd = payload[0];
+	offset = kpcd_rd_u16(&payload[1]);
+	kpcd_regmap_sync_from_motor(&p->regmap);
+
+	if (subcmd == KPCD_REG_CMD_READ || subcmd == KPCD_REG_CMD_READ_DFT) {
+		uint8_t rlen;
+
+		if (payload_len < 4U)
+			return;
+		rlen = payload[3];
+		if ((uint32_t)offset + (uint32_t)rlen > KPCD_REG_MEM_SIZE ||
+		    (size_t)rlen + 1U > sizeof(resp)) {
+			resp[0] = kpcd_build_ret8(p, 1U);
+			kpcd_send_frame(p, src_mac, KPCD_PORT_REG, src_port, resp, 1U);
+			return;
+		}
+		resp[0] = kpcd_build_ret8(p, 0U);
+		if (subcmd == KPCD_REG_CMD_READ)
+			memcpy(&resp[1], &p->regmap.mem[offset], rlen);
+		else
+			kpcd_regmap_read_default(offset, &resp[1], rlen);
+		kpcd_send_frame(p, src_mac, KPCD_PORT_REG, src_port, resp, (size_t)rlen + 1U);
+	} else if (subcmd == KPCD_REG_CMD_WRITE || subcmd == KPCD_REG_CMD_WRITE_NR) {
+		size_t wlen = payload_len - 3U;
+		uint8_t err = 0U;
+
+		if ((uint32_t)offset + wlen > KPCD_REG_MEM_SIZE) {
+			err = 1U;
+		} else if (wlen > 0U) {
+			memcpy(&p->regmap.mem[offset], &payload[3], wlen);
+			kpcd_regmap_apply_write(&p->regmap, offset, wlen);
+		}
+		if (subcmd == KPCD_REG_CMD_WRITE) {
+			resp[0] = kpcd_build_ret8(p, err);
+			kpcd_send_frame(p, src_mac, KPCD_PORT_REG, src_port, resp, 1U);
+		}
+		/* 写入完成后再切换新单播地址，确保本次写应答仍以旧地址返回给主机 */
+		p->mac = p->regmap.mem[KPCD_REG_MAC];
+	}
+}
+
+/* 端口 0x06：单轴/多轴寄存器快速读写（qxchg） */
+static void handle_port_qxchg(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port,
+			      const uint8_t *payload, size_t payload_len)
+{
+	bool is_multi = ((src_port & 0x10U) != 0U);
+	bool no_reply = ((src_port & 0x08U) != 0U);
+	const uint8_t *in_ptr = payload;
+	size_t in_rem = payload_len;
+	uint8_t resp[KPCD_MAX_PAYLOAD_LEN];
+	size_t resp_len = 0U;
+	uint8_t i;
+
+	if (is_multi) {
+		uint16_t m_off = kpcd_rd_u16(&p->regmap.mem[KPCD_REG_QXCHG_MCAST]);
+		uint8_t m_len = p->regmap.mem[KPCD_REG_QXCHG_MCAST + 2U];
+
+		if (m_len == 0U || (size_t)m_off + (size_t)m_len > payload_len) {
+			if (!no_reply)
+				kpcd_send_frame(p, src_mac, KPCD_PORT_QXCHG, src_port, NULL, 0U);
+			return;
+		}
+		in_ptr = &payload[m_off];
+		in_rem = m_len;
+	}
+
+	/* 按 qxchg_set[4] 定义依次写入（支持部分写入） */
+	for (i = 0U; i < 4U && in_rem > 0U; i++) {
+		const uint8_t *entry = &p->regmap.mem[KPCD_REG_QXCHG_SET + (size_t)i * 4U];
+		uint16_t reg_off = kpcd_rd_u16(entry);
+		uint16_t reg_len = kpcd_rd_u16(entry + 2U);
+		size_t chunk;
+
+		if (reg_len == 0U)
+			break;
+		chunk = (in_rem < reg_len) ? in_rem : reg_len;
+		if ((uint32_t)reg_off + chunk > KPCD_REG_MEM_SIZE) {
+			if (!no_reply)
+				kpcd_send_frame(p, src_mac, KPCD_PORT_QXCHG, src_port, NULL, 0U);
+			return;
+		}
+		memcpy(&p->regmap.mem[reg_off], in_ptr, chunk);
+		kpcd_regmap_apply_write(&p->regmap, reg_off, chunk);
+		in_ptr += chunk;
+		in_rem -= chunk;
+	}
+
+	if (no_reply)
+		return;
+
+	kpcd_regmap_sync_from_motor(&p->regmap);
+
+	/* 按 qxchg_ret[5] 定义依次拼装返回遥测数据 */
+	for (i = 0U; i < 5U; i++) {
+		const uint8_t *entry = &p->regmap.mem[KPCD_REG_QXCHG_RET + (size_t)i * 4U];
+		uint16_t reg_off = kpcd_rd_u16(entry);
+		uint16_t reg_len = kpcd_rd_u16(entry + 2U);
+
+		if (reg_len == 0U)
+			break;
+		if ((uint32_t)reg_off + (uint32_t)reg_len > KPCD_REG_MEM_SIZE ||
+		    resp_len + (size_t)reg_len > sizeof(resp)) {
+			kpcd_send_frame(p, src_mac, KPCD_PORT_QXCHG, src_port, NULL, 0U);
+			return;
+		}
+		memcpy(&resp[resp_len], &p->regmap.mem[reg_off], reg_len);
+		resp_len += reg_len;
+	}
+	kpcd_send_frame(p, src_mac, KPCD_PORT_QXCHG, src_port, resp, resp_len);
+}
+
+/* 端口 0x08：IAP Flash 擦除 / 写入 / 读取 / 流式 CRC 校验 */
+static void handle_port_iap(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port,
+			    const uint8_t *payload, size_t payload_len)
+{
+	uint8_t subcmd;
+	uint32_t addr;
+	uint8_t resp[KPCD_MAX_PAYLOAD_LEN];
+
+	if (payload_len < 5U)
+		return;
+	subcmd = payload[0];
+	addr = kpcd_rd_u32(&payload[1]);
+
+	if (subcmd == KPCD_IAP_CMD_ERASE && payload_len >= 9U) {
+		uint32_t elen = kpcd_rd_u32(&payload[5]);
+		foc_err_t err = (p->hooks.flash_erase != NULL)
+				    ? p->hooks.flash_erase(p->hooks.ctx, addr, elen)
+				    : FOC_ERR_UNSUPPORTED;
+
+		resp[0] = (err == FOC_OK) ? 0U : 1U;
+		kpcd_send_frame(p, src_mac, KPCD_PORT_IAP, src_port, resp, 1U);
+	} else if (subcmd == KPCD_IAP_CMD_WRITE || subcmd == KPCD_IAP_CMD_WRITE_NR) {
+		size_t wlen = payload_len - 5U;
+		foc_err_t err = (p->hooks.flash_write != NULL)
+				    ? p->hooks.flash_write(p->hooks.ctx, addr, &payload[5], wlen)
+				    : FOC_ERR_UNSUPPORTED;
+
+		if (subcmd == KPCD_IAP_CMD_WRITE) {
+			resp[0] = (err == FOC_OK) ? 0U : 1U;
+			kpcd_send_frame(p, src_mac, KPCD_PORT_IAP, src_port, resp, 1U);
+		}
+	} else if (subcmd == KPCD_IAP_CMD_READ && payload_len >= 6U) {
+		uint8_t rlen = payload[5];
+		foc_err_t err;
+
+		if ((size_t)rlen + 1U > sizeof(resp) || p->hooks.flash_read == NULL) {
+			resp[0] = 1U;
+			kpcd_send_frame(p, src_mac, KPCD_PORT_IAP, src_port, resp, 1U);
+			return;
+		}
+		err = p->hooks.flash_read(p->hooks.ctx, addr, &resp[1], rlen);
+		if (err != FOC_OK) {
+			resp[0] = 1U;
+			kpcd_send_frame(p, src_mac, KPCD_PORT_IAP, src_port, resp, 1U);
+		} else {
+			resp[0] = 0U;
+			kpcd_send_frame(p, src_mac, KPCD_PORT_IAP, src_port, resp,
+					(size_t)rlen + 1U);
+		}
+	} else if (subcmd == KPCD_IAP_CMD_CAL_CRC && payload_len >= 9U) {
+		uint32_t rem = kpcd_rd_u32(&payload[5]);
+		uint32_t cur = addr;
+		uint16_t crc = 0xFFFFU;
+		uint8_t chunk[64];
+
+		if (p->hooks.flash_read == NULL) {
+			resp[0] = 1U;
+			kpcd_send_frame(p, src_mac, KPCD_PORT_IAP, src_port, resp, 1U);
+			return;
+		}
+		while (rem > 0U) {
+			size_t n = (rem > sizeof(chunk)) ? sizeof(chunk) : (size_t)rem;
+
+			if (p->hooks.flash_read(p->hooks.ctx, cur, chunk, n) != FOC_OK) {
+				resp[0] = 1U;
+				kpcd_send_frame(p, src_mac, KPCD_PORT_IAP, src_port, resp, 1U);
+				return;
+			}
+			crc = foc_crc16_modbus_update(crc, chunk, n);
+			cur += (uint32_t)n;
+			rem -= (uint32_t)n;
+		}
+		resp[0] = 0U;
+		kpcd_wr_u16(&resp[1], crc);
+		kpcd_send_frame(p, src_mac, KPCD_PORT_IAP, src_port, resp, 3U);
+	}
+}
+
+/* ==================== 帧分发与流式重组 ==================== */
+
+static void dispatch_frame(foc_protocol_t *p, const uint8_t *frame)
+{
+	uint8_t src_mac = frame[0];
+	uint8_t dst_mac = frame[1];
+	uint8_t len = frame[2];
+	uint8_t src_port = frame[3];
+	uint8_t dst_port = frame[4];
+	const uint8_t *payload = &frame[5];
+	size_t payload_len = (size_t)len - 2U;
+	bool addr_ok;
+
+	addr_ok = (dst_mac == p->mac) || (dst_mac == KPCD_MAC_BROADCAST) ||
+		  (p->multicast_mac != KPCD_MAC_BROADCAST && dst_mac == p->multicast_mac);
+	if (!addr_ok)
+		return;
+
+	/* CDNET L0 端口规则：最高位保留为 0，源端口 >= 0x40，目标功能端口 < 0x40 */
+	if ((src_port & 0x80U) != 0U || (dst_port & 0x80U) != 0U || src_port < 0x40U ||
+	    dst_port >= 0x40U)
+		return;
+
+	p->host_mac = src_mac;
+	p->comm_idle_ms = 0U;
+
+	switch (dst_port) {
+	case KPCD_PORT_INFO:
+		handle_port_info(p, src_mac, src_port, payload, payload_len);
+		break;
+	case KPCD_PORT_REG:
+		handle_port_reg(p, src_mac, src_port, payload, payload_len);
+		break;
+	case KPCD_PORT_QXCHG:
+		handle_port_qxchg(p, src_mac, src_port, payload, payload_len);
+		break;
+	case KPCD_PORT_IAP:
+		handle_port_iap(p, src_mac, src_port, payload, payload_len);
+		break;
+	default:
+		break;
+	}
+}
+
+static void try_parse_rx_buffer(foc_protocol_t *p)
+{
+	while (p->rx_len >= 7U) {
+		uint8_t len = p->rx_buf[2];
+		size_t total;
+		uint16_t calc_crc, recv_crc;
+
+		if (len < 2U || len > 253U) {
+			memmove(p->rx_buf, &p->rx_buf[1], p->rx_len - 1U);
+			p->rx_len--;
+			continue;
+		}
+		total = (size_t)len + 5U;
+		if (p->rx_len < total)
+			break;
+
+		calc_crc = foc_crc16_modbus(p->rx_buf, total - 2U);
+		recv_crc = kpcd_rd_u16(&p->rx_buf[total - 2U]);
+		if (calc_crc == recv_crc) {
+			size_t rem = p->rx_len - total;
+
+			dispatch_frame(p, p->rx_buf);
+			if (rem > 0U)
+				memmove(p->rx_buf, &p->rx_buf[total], rem);
+			p->rx_len = rem;
+		} else {
+			memmove(p->rx_buf, &p->rx_buf[1], p->rx_len - 1U);
+			p->rx_len--;
+		}
+	}
+}
+
+/* ==================== 公共 API ==================== */
+
+void foc_protocol_init(foc_protocol_t *proto, foc_comm_if_t comm, foc_motor_t *motor)
+{
+	if (proto == NULL)
+		return;
+	memset(proto, 0, sizeof(*proto));
+	proto->comm = comm;
+	proto->mac = KPCD_MAC_SLAVE_DEFAULT;
+	proto->multicast_mac = KPCD_MAC_BROADCAST;
+	proto->host_mac = KPCD_MAC_HOST_DEFAULT;
+	(void)strncpy(proto->info_str, "M: wgfoc; S: 00000001; HW: v1.0; BL: v1.0; SW: v1.0",
+		      sizeof(proto->info_str) - 1U);
+	kpcd_regmap_init(&proto->regmap, motor, &proto->hooks);
+}
+
+void foc_protocol_set_encoder(foc_protocol_t *proto, foc_encoder_t *enc)
+{
+	if (proto == NULL)
+		return;
+	proto->regmap.encoder = enc;
+}
+
+void foc_protocol_set_linear_hall(foc_protocol_t *proto, foc_linear_hall_t *lh)
+{
+	if (proto == NULL)
+		return;
+	proto->regmap.linear_hall = lh;
+	if (lh != NULL) {
+		kpcd_wr_u16(&proto->regmap.mem[KPCD_REG_HALL_A_RANGE], lh->cfg.range_a[0]);
+		kpcd_wr_u16(&proto->regmap.mem[KPCD_REG_HALL_A_RANGE + 2U], lh->cfg.range_a[1]);
+		kpcd_wr_u16(&proto->regmap.mem[KPCD_REG_HALL_B_RANGE], lh->cfg.range_b[0]);
+		kpcd_wr_u16(&proto->regmap.mem[KPCD_REG_HALL_B_RANGE + 2U], lh->cfg.range_b[1]);
+		kpcd_wr_u16(&proto->regmap.mem[KPCD_REG_HALL_C_RANGE], lh->cfg.range_c[0]);
+		kpcd_wr_u16(&proto->regmap.mem[KPCD_REG_HALL_C_RANGE + 2U], lh->cfg.range_c[1]);
+	}
+}
+
+void foc_protocol_set_info(foc_protocol_t *proto, const char *info_str)
+{
+	if (proto == NULL || info_str == NULL)
+		return;
+	(void)strncpy(proto->info_str, info_str, sizeof(proto->info_str) - 1U);
+	proto->info_str[sizeof(proto->info_str) - 1U] = '\0';
+}
+
+void foc_protocol_set_hooks(foc_protocol_t *proto, const kpcd_hooks_t *hooks)
+{
+	if (proto == NULL || hooks == NULL)
+		return;
+	proto->hooks = *hooks;
+}
+
+void foc_protocol_feed_bytes(foc_protocol_t *proto, const uint8_t *data, size_t len)
+{
+	size_t idx = 0U;
+
+	if (proto == NULL || data == NULL || len == 0U)
+		return;
+	while (idx < len) {
+		size_t space = sizeof(proto->rx_buf) - proto->rx_len;
+		size_t take;
+
+		if (space == 0U) {
+			proto->rx_len = 0U;
+			space = sizeof(proto->rx_buf);
+		}
+		take = ((len - idx) < space) ? (len - idx) : space;
+		memcpy(&proto->rx_buf[proto->rx_len], &data[idx], take);
+		proto->rx_len += take;
+		idx += take;
+		try_parse_rx_buffer(proto);
+	}
+}
+
+void foc_protocol_poll(foc_protocol_t *proto)
+{
+	uint8_t tmp[64];
+	size_t n;
+
+	if (proto == NULL)
+		return;
+	kpcd_regmap_sync_from_motor(&proto->regmap);
+
+	/* 条件查找随机延时到期后在慢环主循环统一发送，避免在定时中断内操作串口 */
+	if (proto->search_reply_pending && proto->search_delay_ms == 0U) {
+		proto->search_reply_pending = false;
+		kpcd_send_frame(proto, proto->search_reply_mac, KPCD_PORT_INFO,
+				proto->search_reply_port, (const uint8_t *)proto->info_str,
+				strlen(proto->info_str));
+	}
+
+	if (proto->comm.ops == NULL || proto->comm.ops->recv == NULL)
+		return;
+	n = proto->comm.ops->recv(proto->comm.ctx, tmp, sizeof(tmp));
+	if (n > 0U)
+		foc_protocol_feed_bytes(proto, tmp, n);
+}
+
+void foc_protocol_tick_ms(foc_protocol_t *proto, uint32_t elapsed_ms)
+{
+	uint16_t tmo;
+
+	if (proto == NULL || elapsed_ms == 0U)
+		return;
+
+	/* 仅推进端口 01 条件查找随机延时倒计时，实际回包由慢环 foc_protocol_poll 发出 */
+	if (proto->search_reply_pending && proto->search_delay_ms > 0U) {
+		if (proto->search_delay_ms <= elapsed_ms)
+			proto->search_delay_ms = 0U;
+		else
+			proto->search_delay_ms -= elapsed_ms;
+	}
+
+	/* 推进通讯超时看门狗 */
+	tmo = kpcd_rd_u16(&proto->regmap.mem[KPCD_REG_COMM_TMO]);
+	if (tmo == 0U) {
+		proto->comm_idle_ms = 0U;
+		return;
+	}
+	proto->comm_idle_ms += elapsed_ms;
+	if (proto->comm_idle_ms >= (uint32_t)tmo) {
+		proto->regmap.mem[KPCD_REG_ERROR_FLAG2] |= (1U << 4);
+		proto->regmap.mem[KPCD_REG_STATE] = KPCD_STATE_IDLE;
+		if (proto->regmap.motor != NULL)
+			foc_disable(proto->regmap.motor);
+	}
+}
+
+void kpcd_send_debug_print(foc_protocol_t *proto, const char *text)
+{
+	size_t n;
+
+	if (proto == NULL || text == NULL || proto->regmap.mem[KPCD_REG_DBG_EN] == 0U)
+		return;
+	n = strlen(text);
+	if (n > KPCD_MAX_PAYLOAD_LEN)
+		n = KPCD_MAX_PAYLOAD_LEN;
+	kpcd_send_frame(proto, proto->host_mac, 0x40U, KPCD_PORT_DBG_PRINT, (const uint8_t *)text,
+			n);
+}
+
+void kpcd_send_waveform(foc_protocol_t *proto, uint8_t wave_index, const uint8_t *payload,
+			size_t payload_len)
+{
+	uint8_t src_port;
+
+	if (proto == NULL || payload == NULL || payload_len == 0U ||
+	    proto->regmap.mem[KPCD_REG_DBG_RAW_EN] == 0U)
+		return;
+	src_port = (uint8_t)(0x40U | (wave_index & 0x0FU));
+	kpcd_send_frame(proto, proto->host_mac, src_port, KPCD_PORT_DBG_WAVE, payload, payload_len);
+}

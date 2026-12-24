@@ -5,10 +5,10 @@
 #ifndef WG_FOC_BSP_BOARD_CFG_H
 #define WG_FOC_BSP_BOARD_CFG_H
 
-#include "foc_hal_adc.h"
-#include "foc_hal_encoder.h"
-#include "foc_hal_pwm.h"
-#include "foc_hal_time.h"
+#include "hal/hal_adc.h"
+#include "hal/hal_encoder.h"
+#include "hal/hal_pwm.h"
+#include "hal/hal_time.h"
 
 #ifdef __cplusplus
 extern "C" {

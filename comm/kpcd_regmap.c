@@ -2,10 +2,10 @@
  * kpcd_regmap.c - KPCD Rev4.4 寄存器表默认生成、小端编解码与电机双向同步实现
  */
 
-#include "kpcd_regmap.h"
+#include "comm/kpcd_regmap.h"
 #include <math.h>
 #include <string.h>
-#include "foc_math.h"
+#include "core/math_util.h"
 
 #define KPCD_COUNTS_PER_REV (65536.0f)
 #define KPCD_TWO_PI_F (6.28318530717958647692f)

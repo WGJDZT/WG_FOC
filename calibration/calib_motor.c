@@ -1,0 +1,125 @@
+/*
+ * calib_motor.c - 离线相电阻 Rs 与相电感 Ls 辨识实现
+ */
+
+#include "calibration/calib_motor.h"
+#include <math.h>
+#include <string.h>
+#include "core/math_util.h"
+
+void foc_calib_motor_default_cfg(foc_calib_motor_cfg_t *cfg)
+{
+	if (cfg == NULL)
+		return;
+	cfg->test_current = FOC_R(2.0);
+	cfg->max_voltage = FOC_R(6.0);
+	cfg->rs_duration_s = FOC_R(0.5);
+	cfg->ls_test_v = FOC_R(2.0);
+	cfg->ls_pulses = 400U;
+}
+
+void foc_calib_motor_start(foc_calib_motor_t *cal, const foc_calib_motor_cfg_t *cfg)
+{
+	if (cal == NULL)
+		return;
+	memset(cal, 0, sizeof(*cal));
+	if (cfg != NULL)
+		cal->cfg = *cfg;
+	else
+		foc_calib_motor_default_cfg(&cal->cfg);
+	cal->stage = FOC_MCAL_MEASURE_RS;
+	cal->ls_sign = 1;
+}
+
+bool foc_calib_motor_step(foc_calib_motor_t *cal, const foc_ab_t *i_ab, foc_ab_t *u_ab_out,
+			  foc_real_t dt)
+{
+	float dt_f, ia_f;
+
+	if (cal == NULL || i_ab == NULL || u_ab_out == NULL || dt <= FOC_ZERO)
+		return false;
+
+	u_ab_out->alpha = FOC_ZERO;
+	u_ab_out->beta = FOC_ZERO;
+
+	dt_f = FOC_TO_FLOAT(dt);
+	ia_f = FOC_TO_FLOAT(i_ab->alpha);
+
+	if (cal->stage == FOC_MCAL_MEASURE_RS) {
+		float err, v_cmd, v_max;
+
+		cal->timer_s += dt;
+		/* 沿 alpha 轴积分调节至恒定测试电流 */
+		err = FOC_TO_FLOAT(cal->cfg.test_current) - ia_f;
+		v_cmd = FOC_TO_FLOAT(cal->v_alpha_cmd) + 5.0f * err * dt_f;
+		v_max = FOC_TO_FLOAT(cal->cfg.max_voltage);
+		if (v_cmd > v_max)
+			v_cmd = v_max;
+		if (v_cmd < -v_max)
+			v_cmd = -v_max;
+		cal->v_alpha_cmd = FOC_FROM_FLOAT(v_cmd);
+		u_ab_out->alpha = cal->v_alpha_cmd;
+
+		/* 后半段电流稳态后采样平均 */
+		if (cal->timer_s >= foc_mul(cal->cfg.rs_duration_s, FOC_HALF)) {
+			cal->sum_v += v_cmd;
+			cal->sum_i += ia_f;
+			cal->sample_cnt++;
+		}
+
+		if (cal->timer_s >= cal->cfg.rs_duration_s) {
+			if (cal->sample_cnt > 0U && fabsf(cal->sum_i) > 1e-3f) {
+				float rs = cal->sum_v / cal->sum_i;
+
+				if (rs > 1e-4f && rs < 100.0f) {
+					cal->rs_est = FOC_FROM_FLOAT(rs);
+					cal->stage = FOC_MCAL_MEASURE_LS;
+					cal->timer_s = FOC_ZERO;
+					cal->prev_i_alpha = ia_f;
+					cal->sum_di_dt = 0.0f;
+					cal->ls_pulse_cnt = 0U;
+					cal->ls_sign = 1;
+					return false;
+				}
+			}
+			cal->stage = FOC_MCAL_FAILED;
+			return true;
+		}
+		return false;
+	}
+
+	if (cal->stage == FOC_MCAL_MEASURE_LS) {
+		/* 高频正负方波电压激励，由 di/dt = V / L 反推相电感 */
+		float v_inj = (float)cal->ls_sign * FOC_TO_FLOAT(cal->cfg.ls_test_v);
+
+		if (cal->ls_pulse_cnt > 0U) {
+			float di = ia_f - cal->prev_i_alpha;
+			float prev_sign = (float)(-cal->ls_sign);
+
+			cal->sum_di_dt += (prev_sign * di) / dt_f;
+		}
+		cal->prev_i_alpha = ia_f;
+		u_ab_out->alpha = FOC_FROM_FLOAT(v_inj);
+		cal->ls_sign = (int8_t)(-cal->ls_sign);
+		cal->ls_pulse_cnt++;
+
+		if (cal->ls_pulse_cnt >= cal->cfg.ls_pulses) {
+			float avg_di_dt = cal->sum_di_dt / (float)(cal->ls_pulse_cnt - 1U);
+
+			if (avg_di_dt > 1e-2f) {
+				float ls = FOC_TO_FLOAT(cal->cfg.ls_test_v) / avg_di_dt;
+
+				if (ls > 1e-6f && ls < 0.5f) {
+					cal->ls_est = FOC_FROM_FLOAT(ls);
+					cal->stage = FOC_MCAL_DONE;
+					return true;
+				}
+			}
+			cal->stage = FOC_MCAL_FAILED;
+			return true;
+		}
+		return false;
+	}
+
+	return true;
+}

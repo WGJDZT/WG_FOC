@@ -5,9 +5,9 @@
 #ifndef WG_FOC_KPCD_REGMAP_H
 #define WG_FOC_KPCD_REGMAP_H
 
-#include "foc_controller.h"
-#include "foc_encoder.h"
-#include "foc_linear_hall.h"
+#include "core/controller.h"
+#include "observer/encoder.h"
+#include "observer/linear_hall.h"
 
 #ifdef __cplusplus
 extern "C" {

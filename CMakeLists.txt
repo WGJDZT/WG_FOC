@@ -10,45 +10,39 @@ option(FOC_BUILD_TESTS "Build PC unit tests and PMSM closed-loop simulation" ON)
 option(FOC_BUILD_BSP_TEMPLATE "Compile BSP template for syntax verification" ON)
 
 set(WG_FOC_SOURCES
-    core/foc_math.c
-    core/foc_transform.c
-    core/foc_svpwm.c
-    core/foc_pid.c
-    core/foc_comp.c
-    core/foc_current_loop.c
-    core/foc_speed_pos_loop.c
-    core/foc_fsm.c
-    core/foc_controller.c
-    observer/foc_encoder.c
-    observer/foc_hall.c
-    observer/foc_linear_hall.c
-    observer/foc_obs_smo.c
-    observer/foc_obs_flux.c
-    observer/foc_obs_hfi.c
-    calibration/foc_calib_offset.c
-    calibration/foc_calib_motor.c
-    calibration/foc_calib_encoder.c
-    calibration/foc_calib_anticog.c
-    protection/foc_fault.c
-    protection/foc_monitor.c
+    core/math_util.c
+    core/transform.c
+    core/svpwm.c
+    core/pid.c
+    core/comp.c
+    core/current_loop.c
+    core/speed_pos_loop.c
+    core/fsm.c
+    core/controller.c
+    observer/encoder.c
+    observer/hall.c
+    observer/linear_hall.c
+    observer/obs_smo.c
+    observer/obs_flux.c
+    observer/obs_hfi.c
+    calibration/calib_offset.c
+    calibration/calib_motor.c
+    calibration/calib_encoder.c
+    calibration/calib_anticog.c
+    protection/fault.c
+    protection/monitor.c
     comm/kpcd_regmap.c
-    comm/foc_protocol.c
-    comm/foc_scope.c
-    app/foc_param_store.c
-    app/foc_app.c
+    comm/kpcd_protocol.c
+    comm/scope.c
+    app/param_store.c
+    app/motor_app.c
 )
 
 add_library(wg_foc_core STATIC ${WG_FOC_SOURCES})
 
+# 仅暴露工程根目录，强制使用 "core/xxx.h"、"observer/xxx.h" 等分层路径引用，避免与标准库同名冲突
 target_include_directories(wg_foc_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/core
-    ${CMAKE_CURRENT_SOURCE_DIR}/observer
-    ${CMAKE_CURRENT_SOURCE_DIR}/calibration
-    ${CMAKE_CURRENT_SOURCE_DIR}/protection
-    ${CMAKE_CURRENT_SOURCE_DIR}/hal
-    ${CMAKE_CURRENT_SOURCE_DIR}/comm
-    ${CMAKE_CURRENT_SOURCE_DIR}/app
 )
 
 target_compile_definitions(wg_foc_core PUBLIC
@@ -88,13 +82,12 @@ if(FOC_BUILD_TESTS)
     target_link_libraries(test_transform_svpwm PRIVATE wg_foc_core)
     add_test(NAME test_transform_svpwm COMMAND test_transform_svpwm)
 
-    add_executable(test_foc_closedloop
+    add_executable(test_closedloop
         tests/sim_pmsm.c
-        tests/test_foc_closedloop.c
+        tests/test_closedloop.c
     )
-    target_include_directories(test_foc_closedloop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-    target_link_libraries(test_foc_closedloop PRIVATE wg_foc_core)
-    add_test(NAME test_foc_closedloop COMMAND test_foc_closedloop)
+    target_link_libraries(test_closedloop PRIVATE wg_foc_core)
+    add_test(NAME test_closedloop COMMAND test_closedloop)
 
     add_executable(test_kpcd_protocol
         tests/test_kpcd_protocol.c

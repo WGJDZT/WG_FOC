@@ -6,8 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "foc_controller.h"
-#include "foc_protocol.h"
+#include "core/controller.h"
+#include "comm/kpcd_protocol.h"
 
 static int g_failures = 0;
 

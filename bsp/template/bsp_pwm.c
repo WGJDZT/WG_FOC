@@ -1,5 +1,5 @@
 /*
- * bsp_pwm.c - 三相互补 PWM 板级驱动移植模板（实现 foc_hal_pwm.h）
+ * bsp_pwm.c - 三相互补 PWM 板级驱动移植模板（实现 hal/hal_pwm.h）
  *             移植时请将 TODO 处替换为目标 MCU 高级定时器（如 STM32 TIM1）操作
  */
 
