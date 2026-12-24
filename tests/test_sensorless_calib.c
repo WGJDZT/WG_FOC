@@ -567,6 +567,84 @@ static void test_voltage_model_closedloop(void)
  *
  * Return: 全部测试用例通过返回 EXIT_SUCCESS，存在失败返回 EXIT_FAILURE
  */
+/**
+ * test_flying_start_catch_spin() - 验证高速自由滑行（50 rad/s）状态下飞车捕捉直接无冲击切入闭环
+ */
+static void test_flying_start_catch_spin(void)
+{
+#if FOC_ENABLE_FLYING_START
+	static const foc_hal_encoder_ops_t k_enc_ops = {
+	    .init = vmodel_enc_init, .read_raw_count = vmodel_enc_read, .get_cpr = vmodel_enc_cpr};
+	sim_pmsm_t sim;
+	foc_encoder_t enc;
+	foc_encoder_cfg_t ecfg;
+	foc_motor_t motor;
+	foc_controller_cfg_t cfg;
+	float peak_iq = 0.0f;
+	int ms, k;
+
+	sim_pmsm_init(&sim, NULL);
+	/* 模拟电机已在 50 rad/s 高速自由滑行（PWM 关闭），此时下发使能指令 */
+	sim.mech_speed = 50.0;
+	foc_encoder_default_cfg(&ecfg);
+	ecfg.hal.ctx = &sim;
+	ecfg.hal.ops = &k_enc_ops;
+	ecfg.pole_pairs = sim.cfg.pole_pairs;
+	foc_encoder_init(&enc, &ecfg);
+
+	foc_controller_default_cfg(&cfg);
+	cfg.motor_param.pole_pairs = sim.cfg.pole_pairs;
+	cfg.motor_param.rs = FOC_FROM_FLOAT((float)sim.cfg.rs);
+	cfg.motor_param.ld = FOC_FROM_FLOAT((float)sim.cfg.ld);
+	cfg.motor_param.lq = FOC_FROM_FLOAT((float)sim.cfg.lq);
+	cfg.motor_param.flux_linkage = FOC_FROM_FLOAT((float)sim.cfg.flux_linkage);
+	cfg.motor_param.i_max = FOC_R(15.0);
+	cfg.hal_pwm.ctx = &sim;
+	cfg.hal_pwm.ops = &k_sim_pwm_ops;
+	cfg.hal_adc.ctx = &sim;
+	cfg.hal_adc.ops = &k_sim_adc_ops;
+	cfg.sensor = foc_encoder_as_sensor(&enc);
+	cfg.fsm_cfg.use_sensorless_startup = true;
+	cfg.fsm_cfg.enable_flying_start = true;
+	cfg.fsm_cfg.flying_start_time_s = FOC_R(0.02);
+	cfg.fsm_cfg.flying_start_min_elec_speed = FOC_R(40.0);
+
+	foc_controller_init(&motor, &cfg);
+	foc_ctrl_path_auto_tune_current(&motor.ctrl, &motor.param, FOC_R(400.0));
+	foc_set_mode(&motor, FOC_MODE_SPEED);
+	foc_set_target_speed(&motor, FOC_R(50.0));
+	foc_enable(&motor);
+
+	/* 推进 250 ms：应经历 20 ms FLYING_START 后跳过 ALIGN/OPENLOOP 直切 RUNNING，且无过流冲击
+	 */
+	for (ms = 0; ms < 250; ms++) {
+		foc_controller_medium_tick(&motor, FOC_FROM_FLOAT(1.0f / 1000.0f));
+		for (k = 0; k < 20; k++) {
+			foc_controller_fast_tick(&motor, FOC_FROM_FLOAT(1.0f / 20000.0f));
+			sim_pmsm_step(&sim, 1.0 / 20000.0);
+			if (fabsf((float)sim.iq) > peak_iq)
+				peak_iq = fabsf((float)sim.iq);
+		}
+	}
+
+	if (motor.fsm.state != FOC_STATE_RUNNING) {
+		fprintf(stderr, "FAIL: 飞车捕捉未能切入 RUNNING (state=%d)\n",
+			(int)motor.fsm.state);
+		g_failures++;
+	}
+	check_near((float)sim.mech_speed, 50.0f, 1.5f, "飞车启动稳态转速跟踪");
+	if (peak_iq > 8.0f) {
+		fprintf(stderr, "FAIL: 飞车切环冲击电流过大 (peak_iq=%.2f A)\n", (double)peak_iq);
+		g_failures++;
+	}
+#endif
+}
+
+/**
+ * main() - 无感切环、离线自校准、无电流环电压模型与飞车启动物理仿真测试入口
+ *
+ * Return: 全部通过返回 EXIT_SUCCESS，存在失败返回 EXIT_FAILURE
+ */
 int main(void)
 {
 	test_sensorless_startup(false);
@@ -575,6 +653,7 @@ int main(void)
 	test_calib_encoder_e2e();
 	test_calib_inertia_e2e();
 	test_voltage_model_closedloop();
+	test_flying_start_catch_spin();
 
 	if (g_failures == 0) {
 		printf("PASS: test_sensorless_calib [FOC_USE_FLOAT=%d, PATH=%d]\n", FOC_USE_FLOAT,

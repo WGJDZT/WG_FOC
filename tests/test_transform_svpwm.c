@@ -8,6 +8,7 @@
 #include <string.h>
 #include "comm/can_mit.h"
 #include "comm/scope.h"
+#include "control/harmonic_pr.h"
 #include "control/pid.h"
 #include "core/comp.h"
 #include "core/controller.h"
@@ -17,6 +18,7 @@
 #include "core/svpwm.h"
 #include "core/traj.h"
 #include "core/transform.h"
+#include "protection/blackbox.h"
 #include "protection/monitor.h"
 
 static int g_failures = 0;
@@ -601,7 +603,87 @@ static void test_can_mit_codec(void)
 }
 
 /**
- * main() - 数学库、变换、SVPWM、PID、补偿、轨迹、热/断相保护、单电阻、MIT 协议与电机模型单测入口
+ * test_harmonic_pr_resonance() - 验证 6 次谐波准谐振控制器（Quasi-PR）谐振增益与低速旁路特性
+ */
+static void test_harmonic_pr_resonance(void)
+{
+#if FOC_ENABLE_HARMONIC_PR
+	foc_harmonic_pr_t pr;
+	const float dt_f = 1.0f / 20000.0f;
+	const float we = 100.0f; /* 6*we = 600 rad/s */
+	float peak_out = 0.0f;
+	foc_real_t idle_out;
+	int i;
+
+	foc_harmonic_pr_init(&pr, 6U, FOC_R(2.0), FOC_R(30.0), FOC_R(3.0));
+	pr.enabled = true;
+
+	/* 1. 低速低于 min_we 自动旁路输出 0 */
+	idle_out = foc_harmonic_pr_step(&pr, FOC_R(0.5), FOC_R(1.0), FOC_FROM_FLOAT(dt_f));
+	check_near(FOC_TO_FLOAT(idle_out), 0.0f, 1e-4f, "Quasi-PR 低速自动旁路");
+
+	/* 2. 注入 6*we 正弦谐波误差（幅值 0.5 A），稳态谐振输出应逼近 Kr*amp = 1.0 V */
+	for (i = 0; i < 2000; i++) {
+		float e = 0.5f * sinf(6.0f * we * (float)i * dt_f);
+		float u = FOC_TO_FLOAT(foc_harmonic_pr_step(
+		    &pr, FOC_FROM_FLOAT(e), FOC_FROM_FLOAT(we), FOC_FROM_FLOAT(dt_f)));
+
+		if (i > 1200 && fabsf(u) > peak_out)
+			peak_out = fabsf(u);
+	}
+	check_near(peak_out, 1.0f, 0.15f, "Quasi-PR 6 次谐波峰增益响应");
+#endif
+}
+
+/**
+ * test_fault_blackbox_freeze() - 验证故障黑匣子循环录波、前 75%+后 25% 触发冻结与时间正序读取
+ */
+static void test_fault_blackbox_freeze(void)
+{
+#if FOC_ENABLE_BLACKBOX
+	foc_blackbox_t bb;
+	foc_telemetry_t tel;
+	foc_blackbox_frame_t f_first, f_last;
+	int i;
+
+	foc_blackbox_init(&bb, 1U, 16U);
+	memset(&tel, 0, sizeof(tel));
+	tel.v_bus = FOC_R(24.0);
+
+	/* 写入 100 帧正常波形 */
+	for (i = 0; i < 100; i++) {
+		tel.i_dq.q = FOC_FROM_INT(i);
+		foc_blackbox_record(&bb, &tel, FOC_FAULT_NONE, false);
+	}
+	/* 第 100 帧触发过流致命故障，随后继续写入 30 帧（应在第 16 帧后自动冻结） */
+	for (i = 100; i < 130; i++) {
+		tel.i_dq.q = FOC_FROM_INT(i);
+		foc_blackbox_record(&bb, &tel, FOC_FAULT_OVER_CURRENT, true);
+	}
+
+	if (bb.state != FOC_BB_FROZEN || bb.valid_count != (uint16_t)FOC_BLACKBOX_DEPTH ||
+	    bb.trigger_fault != FOC_FAULT_OVER_CURRENT) {
+		fprintf(stderr, "FAIL: 黑匣子故障冻结状态异常 (state=%d, cnt=%u)\n", (int)bb.state,
+			(unsigned)bb.valid_count);
+		g_failures++;
+		return;
+	}
+	if (!foc_blackbox_read(&bb, 0U, &f_first) ||
+	    !foc_blackbox_read(&bb, (uint16_t)(FOC_BLACKBOX_DEPTH - 1U), &f_last)) {
+		fprintf(stderr, "FAIL: 黑匣子按时间正序读取失败\n");
+		g_failures++;
+		return;
+	}
+	/* 最后一帧应为 100 + 16 - 1 = 115，最早一帧应为 115 - 63 = 52（严格保持时间正序与冻结保护）
+	 */
+	check_near(FOC_TO_FLOAT(f_last.iq), 115.0f, 1e-2f, "黑匣子冻结末帧序号");
+	check_near(FOC_TO_FLOAT(f_first.iq), (float)(116 - (int)FOC_BLACKBOX_DEPTH), 1e-2f,
+		   "黑匣子冻结首帧序号");
+#endif
+}
+
+/**
+ * main() - 全框架核心算法、保护、单电阻、MIT 协议、谐波抑制与黑匣子单元测试入口
  *
  * Return: 全部单元测试通过返回 EXIT_SUCCESS，存在失败返回 EXIT_FAILURE
  */
@@ -619,6 +701,8 @@ int main(void)
 	test_phase_loss_protection();
 	test_single_shunt_shift_and_reconstruct();
 	test_can_mit_codec();
+	test_harmonic_pr_resonance();
+	test_fault_blackbox_freeze();
 
 	if (g_failures == 0) {
 		printf("PASS: test_transform_svpwm [FOC_USE_FLOAT=%d]\n", FOC_USE_FLOAT);

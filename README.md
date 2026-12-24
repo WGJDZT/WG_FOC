@@ -261,6 +261,9 @@ stateDiagram-v2
 | `FOC_ENABLE_MOTOR_MODEL` | `1` | 电机稳态前馈模型与电压直驱/开环/预定位安全电压包络限幅 |
 | `FOC_ENABLE_SINGLE_SHUNT` | `1` | 单电阻母线非对称移相采样窗口计算与三相电流重构模块 |
 | `FOC_ENABLE_CAN_MIT` | `1` | 机器人关节 CAN 8 字节 MIT 运控协议编解码与阻抗模式一站式桥接 |
+| `FOC_ENABLE_FLYING_START` | `1` | 高速飞车无冲击启动（高阻态捕捉初速 + 反电动势积分预加载直切闭环） |
+| `FOC_ENABLE_HARMONIC_PR` | `1` | 自适应频率 6 次谐波准比例谐振（Quasi-PR / SOGI）电流脉动抑制器 |
+| `FOC_ENABLE_BLACKBOX` / `FOC_BLACKBOX_DEPTH` | `1` / `64U` | 故障黑匣子循环录波器（快环零浮点录制，致命故障前 75%+后 25% 冻结） |
 | `FOC_ENABLE_DECOUPLING` / `FOC_ENABLE_FIELD_WEAKENING` | `1` / `0` | 电流环交叉耦合+反电势前馈解耦 / 高速电压裕度弱磁拓速 |
 | `FOC_ENABLE_MTPA` / `FOC_ENABLE_NOTCH` | `1` / `1` | 内置式 IPMSM 最大转矩电流比分配 / 2 级机械谐振陷波滤波器 |
 | `FOC_ENABLE_REGEN_LIMIT` / `FOC_ENABLE_THERMAL_DERATING` | `1` / `1` | 再生制动母线防过压主动限流 / 功率管与绕组温升软降额 |
@@ -277,7 +280,8 @@ stateDiagram-v2
 ```text
 WG_FOC/
 ├── CMakeLists.txt                   # 顶层构建脚本（支持 -DFOC_USE_FLOAT 与 -DFOC_CTRL_PATH）
-├── foc_config.h                     # 全局编译期宏开关（精度、控制路径、电流环/电机模型、弱磁、陷波、MTPA、保护、测速分频、波形队列）
+├── Doxyfile                         # Doxygen 一键离线中文 HTML API 参考手册生成配置（doxygen Doxyfile）
+├── foc_config.h                     # 全局编译期宏开关（精度、控制路径、电流环/电机模型、弱磁、陷波、谐波 PR、黑匣子、飞车启动等）
 ├── .clang-format                    # Linux 内核 C 代码风格配置
 │
 ├── core/                            # 【核心基础设施层】纯 C99，硬件无关且与具体控制算法解耦
@@ -287,7 +291,7 @@ WG_FOC/
 │   ├── svpwm.h / .c                 # 7 段/5 段 SVPWM、六边形等相角过调制与死区补偿
 │   ├── comp.h / .c                  # 死区（实测/参考电流）、静/动摩擦、齿槽转矩查表插值补偿
 │   ├── traj.h / .c                  # 公共无溢出多圈 T 型（梯形）/ 精确 7 段式在线无超调 S 型轨迹规划器（含加速度前馈）
-│   ├── fsm.h / .c                   # 电机运行状态机（含四类自校准态、无感预定位/IF 拖转切环与故障停机）
+│   ├── fsm.h / .c                   # 电机运行状态机（含四类自校准态、高速飞车无冲击捕捉、无感预定位/IF 拖转切环与故障停机）
 │   ├── motor_model.h / .c           # PMSM 稳态电磁电压模型（无电流环前馈解算、阻抗/反电势安全电压包络限幅、稳态电流估算）
 │   ├── single_shunt.h / .c          # 单电阻非对称移相采样窗口计算（零基波畸变）与三相电流重构（零浮点）
 │   └── controller.h / .c            # 单轴 FOC 总控调度（临界区锁、无扰切模式、电流环/模型切换、2 级陷波、MTPA、再生限流、温升降额与 Rs 温补）
@@ -295,8 +299,9 @@ WG_FOC/
 ├── control/                         # 【独立控制器与编译期可选控制路径层】
 │   ├── ctrl_path.h                  # 控制路径统一契约（电流/速度/位置/阻抗，编译期择一绑定，零虚函数开销）
 │   ├── pid.h / .c                   # 独立积木：离散 PID（条件钳位/回算抗饱和、微分低通、前馈）
-│   ├── current_loop.h / .c          # 独立积木：d/q 电流环（极零点自整定、解耦、d 轴优先动态圆限幅、可选弱磁）
+│   ├── current_loop.h / .c          # 独立积木：d/q 电流环（极零点自整定、解耦、飞车反电势预加载、d 轴优先动态圆限幅、可选弱磁）
 │   ├── notch.h / .c                 # 独立积木：2 级级联机械谐振抑制二阶陷波滤波器（DF-II 转置零浮点）
+│   ├── harmonic_pr.h / .c           # 独立积木：自适应频率 6 次谐波准比例谐振（Quasi-PR / SOGI）电流脉动抑制器（零浮点）
 │   ├── lqr.h / .c                   # 独立积木：LQR/LQI 状态反馈控制器（含离线双精度 2x2/3x3 DARE 求解器）
 │   ├── adrc.h / .c                  # 独立积木：一阶线性自抗扰速度控制器（LADRC，二阶 LESO 主动抗扰）
 │   ├── path_cascade_pid.h / .c      # 【默认控制路径】纯 PID 串级：位置 PID -> 速度 PI -> 电流 d/q PI
@@ -321,7 +326,8 @@ WG_FOC/
 │
 ├── protection/                      # 【安全与故障保护层】
 │   ├── fault.h / .c                 # 32 位故障位图、锁存与清除管理（含三相断相/不平衡致命故障）
-│   └── monitor.h / .c               # 快/慢过流、超压瞬时抑止与定时过欠压、再生限流、温升软降额、三相不平衡/断相、过温、堵转与跟随超差
+│   ├── monitor.h / .c               # 快/慢过流、超压瞬时抑止与定时过欠压、再生限流、温升软降额、三相不平衡/断相、过温、堵转与跟随超差
+│   └── blackbox.h / .c              # 故障黑匣子循环录波器（快环零浮点录制，致命故障前 75%+后 25% 窗口冻结与时间正序读取）
 │
 ├── hal/                             # 【硬件抽象接口层】纯头文件契约
 │   └── hal_{pwm,adc,encoder,time}.h # PWM、ADC、编码器/霍尔（含硬件周期捕获）、微秒时间与临界区接口

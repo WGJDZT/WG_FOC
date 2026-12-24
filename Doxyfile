@@ -1,0 +1,33 @@
+# Doxyfile - WG_FOC 离线 API 参考手册自动生成配置（运行 `doxygen Doxyfile` 生成 docs/html）
+
+PROJECT_NAME           = "WG_FOC"
+PROJECT_BRIEF          = "纯 C99、浮点/IQ20 定点双精度 PMSM/BLDC 矢量控制框架"
+OUTPUT_DIRECTORY       = docs
+OUTPUT_LANGUAGE        = Chinese
+
+OPTIMIZE_OUTPUT_FOR_C  = YES
+JAVADOC_AUTOBRIEF      = YES
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = YES
+RECURSIVE              = YES
+
+INPUT                  = README.md \
+                         foc_config.h \
+                         core \
+                         control \
+                         observer \
+                         calibration \
+                         protection \
+                         hal \
+                         comm \
+                         app \
+                         bsp
+
+USE_MDFILE_AS_MAINPAGE = README.md
+FILE_PATTERNS          = *.h *.c *.md
+
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+GENERATE_LATEX         = NO
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO

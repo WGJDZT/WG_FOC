@@ -98,7 +98,19 @@ void sim_pmsm_step(sim_pmsm_t *sim, double dt)
 	if (sim == NULL || dt <= 0.0)
 		return;
 
-	if (sim->pwm_enabled) {
+	if (!sim->pwm_enabled) {
+		/* MOSFET 全关断高阻态（Hi-Z）：相电流归零，转子在阻尼与负载下自由滑行 */
+		double accel = (-sim->cfg.friction_b * sim->mech_speed - sim->load_torque) /
+			       sim->cfg.inertia_j;
+
+		sim->id = 0.0;
+		sim->iq = 0.0;
+		sim->mech_speed += accel * dt;
+		sim->mech_angle += sim->mech_speed * dt;
+		return;
+	}
+
+	{
 		double da = (double)FOC_TO_FLOAT(sim->duty.ta);
 		double db = (double)FOC_TO_FLOAT(sim->duty.tb);
 		double dc = (double)FOC_TO_FLOAT(sim->duty.tc);
