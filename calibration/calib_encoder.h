@@ -33,14 +33,21 @@ typedef struct {
 	foc_calib_encoder_stage_t stage;
 	foc_real_t timer_s;
 	foc_real_t cmd_elec_angle;
-	foc_real_t start_mech_angle;
-	foc_real_t fwd_mech_end;
-	float offset_sin_sum;
-	float offset_cos_sum;
-	uint32_t offset_samples;
+	foc_real_t prev_raw_mech;
+	float mech_accum_fwd; /* 正向扫描累计机械角位移 (rad)，用于方向与极对数校验 */
+	float fwd_sin_pos;
+	float fwd_cos_pos;
+	float fwd_sin_neg;
+	float fwd_cos_neg;
+	uint32_t fwd_samples;
+	float rev_sin_sum;
+	float rev_cos_sum;
+	uint32_t rev_samples;
 
 	/* 校准结果 */
 	int8_t detected_dir;
+	uint8_t detected_pole_pairs; /* 实测估算极对数（供诊断核对配置是否一致） */
+	bool pole_pairs_matched;     /* 实测极对数与 cfg.pole_pairs 是否一致 */
 	foc_real_t detected_elec_offset;
 } foc_calib_encoder_t;
 

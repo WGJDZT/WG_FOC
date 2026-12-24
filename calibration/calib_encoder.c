@@ -1,5 +1,5 @@
 /*
- * calib_encoder.c - 有感编码器方向检测与电角度零偏校准实现
+ * calib_encoder.c - 有感编码器/线性霍尔方向检测、极对数核对与双向消摩擦零偏校准实现
  */
 
 #include "calibration/calib_encoder.h"
@@ -31,8 +31,24 @@ void foc_calib_encoder_start(foc_calib_encoder_t *cal, const foc_calib_encoder_c
 	cal->detected_dir = 1;
 }
 
-/* 使用圆平均（sin/cos 累加）消除 0/2pi 跳变引起的零偏求均误差 */
-static void accumulate_offset_sample(foc_calib_encoder_t *cal, foc_real_t raw_mech_angle)
+/* 正向扫描阶段同步累加 dir=+1/-1 两组圆平均样本，待方向确定后直接选用 */
+static void accumulate_fwd_sample(foc_calib_encoder_t *cal, foc_real_t raw_mech_angle)
+{
+	float mech = FOC_TO_FLOAT(raw_mech_angle);
+	float elec_pos = mech * (float)cal->cfg.pole_pairs;
+	float cmd = FOC_TO_FLOAT(cal->cmd_elec_angle);
+	float d_pos = elec_pos - cmd;
+	float d_neg = -elec_pos - cmd;
+
+	cal->fwd_sin_pos += sinf(d_pos);
+	cal->fwd_cos_pos += cosf(d_pos);
+	cal->fwd_sin_neg += sinf(d_neg);
+	cal->fwd_cos_neg += cosf(d_neg);
+	cal->fwd_samples++;
+}
+
+/* 反向扫描阶段按已判定方向累加圆平均样本 */
+static void accumulate_rev_sample(foc_calib_encoder_t *cal, foc_real_t raw_mech_angle)
 {
 	float mech = FOC_TO_FLOAT(raw_mech_angle);
 	float elec_raw, cmd, diff;
@@ -42,9 +58,21 @@ static void accumulate_offset_sample(foc_calib_encoder_t *cal, foc_real_t raw_me
 	elec_raw = mech * (float)cal->cfg.pole_pairs;
 	cmd = FOC_TO_FLOAT(cal->cmd_elec_angle);
 	diff = elec_raw - cmd;
-	cal->offset_sin_sum += sinf(diff);
-	cal->offset_cos_sum += cosf(diff);
-	cal->offset_samples++;
+	cal->rev_sin_sum += sinf(diff);
+	cal->rev_cos_sum += cosf(diff);
+	cal->rev_samples++;
+}
+
+static float wrap_pi_f(float x)
+{
+	const float two_pi = 6.28318530717958647692f;
+	const float pi = 3.14159265358979323846f;
+
+	while (x > pi)
+		x -= two_pi;
+	while (x < -pi)
+		x += two_pi;
+	return x;
 }
 
 bool foc_calib_encoder_step(foc_calib_encoder_t *cal, foc_real_t raw_mech_angle, foc_ab_t *u_ab_out,
@@ -63,39 +91,59 @@ bool foc_calib_encoder_step(foc_calib_encoder_t *cal, foc_real_t raw_mech_angle,
 	case FOC_ECAL_ALIGN_HOLD:
 		cal->timer_s += dt;
 		if (cal->timer_s >= cal->cfg.align_time_s) {
-			cal->start_mech_angle = raw_mech_angle;
+			cal->prev_raw_mech = raw_mech_angle;
+			cal->mech_accum_fwd = 0.0f;
 			cal->cmd_elec_angle = FOC_ZERO;
 			cal->stage = FOC_ECAL_SWEEP_FWD;
 		}
 		return false;
 
-	case FOC_ECAL_SWEEP_FWD:
+	case FOC_ECAL_SWEEP_FWD: {
+		foc_real_t step_d = foc_wrap_pi(raw_mech_angle - cal->prev_raw_mech);
+
+		cal->prev_raw_mech = raw_mech_angle;
+		cal->mech_accum_fwd += FOC_TO_FLOAT(step_d);
+		accumulate_fwd_sample(cal, raw_mech_angle);
+
 		cal->cmd_elec_angle += foc_mul(cal->cfg.sweep_speed, dt);
 		if (cal->cmd_elec_angle >= cal->cfg.sweep_angle) {
-			foc_real_t delta;
+			float abs_mech = fabsf(cal->mech_accum_fwd);
 
 			cal->cmd_elec_angle = cal->cfg.sweep_angle;
-			cal->fwd_mech_end = raw_mech_angle;
-			delta = foc_wrap_pi(cal->fwd_mech_end - cal->start_mech_angle);
-			if (foc_abs(delta) < FOC_R(0.05)) {
+			if (abs_mech < 0.05f) {
 				cal->stage = FOC_ECAL_FAILED;
 				return true;
 			}
-			cal->detected_dir = (delta >= FOC_ZERO) ? 1 : -1;
-			cal->offset_sin_sum = 0.0f;
-			cal->offset_cos_sum = 0.0f;
-			cal->offset_samples = 0U;
+			cal->detected_dir = (cal->mech_accum_fwd >= 0.0f) ? 1 : -1;
+			{
+				float pp_est = FOC_TO_FLOAT(cal->cfg.sweep_angle) / abs_mech;
+				int pp_i = (int)lrintf(pp_est);
+
+				cal->detected_pole_pairs =
+				    (pp_i >= 1 && pp_i <= 64) ? (uint8_t)pp_i : 0U;
+				cal->pole_pairs_matched =
+				    (cal->detected_pole_pairs == cal->cfg.pole_pairs);
+			}
+			cal->rev_sin_sum = 0.0f;
+			cal->rev_cos_sum = 0.0f;
+			cal->rev_samples = 0U;
 			cal->stage = FOC_ECAL_SWEEP_REV;
 		}
 		return false;
+	}
 
 	case FOC_ECAL_SWEEP_REV:
-		accumulate_offset_sample(cal, raw_mech_angle);
+		accumulate_rev_sample(cal, raw_mech_angle);
 		cal->cmd_elec_angle -= foc_mul(cal->cfg.sweep_speed, dt);
 		if (cal->cmd_elec_angle <= FOC_ZERO) {
 			cal->cmd_elec_angle = FOC_ZERO;
-			if (cal->offset_samples > 0U) {
-				float mean_off = atan2f(cal->offset_sin_sum, cal->offset_cos_sum);
+			if (cal->rev_samples > 0U && cal->fwd_samples > 0U) {
+				/* 正反转双向圆平均取中点，抵消静摩擦与磁滞引起的 2~5 度系统偏差 */
+				float mean_fwd = (cal->detected_dir > 0)
+						     ? atan2f(cal->fwd_sin_pos, cal->fwd_cos_pos)
+						     : atan2f(cal->fwd_sin_neg, cal->fwd_cos_neg);
+				float mean_rev = atan2f(cal->rev_sin_sum, cal->rev_cos_sum);
+				float mean_off = mean_fwd + 0.5f * wrap_pi_f(mean_rev - mean_fwd);
 
 				cal->detected_elec_offset = foc_wrap_2pi(FOC_FROM_FLOAT(mean_off));
 				cal->stage = FOC_ECAL_DONE;

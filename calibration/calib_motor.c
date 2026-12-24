@@ -14,6 +14,7 @@ void foc_calib_motor_default_cfg(foc_calib_motor_cfg_t *cfg)
 	cfg->test_current = FOC_R(2.0);
 	cfg->max_voltage = FOC_R(6.0);
 	cfg->rs_duration_s = FOC_R(0.5);
+	cfg->discharge_s = FOC_R(0.05);
 	cfg->ls_test_v = FOC_R(2.0);
 	cfg->ls_pulses = 400U;
 }
@@ -73,12 +74,9 @@ bool foc_calib_motor_step(foc_calib_motor_t *cal, const foc_ab_t *i_ab, foc_ab_t
 
 				if (rs > 1e-4f && rs < 100.0f) {
 					cal->rs_est = FOC_FROM_FLOAT(rs);
-					cal->stage = FOC_MCAL_MEASURE_LS;
+					cal->stage = FOC_MCAL_DISCHARGE;
 					cal->timer_s = FOC_ZERO;
-					cal->prev_i_alpha = ia_f;
-					cal->sum_di_dt = 0.0f;
-					cal->ls_pulse_cnt = 0U;
-					cal->ls_sign = 1;
+					cal->v_alpha_cmd = FOC_ZERO;
 					return false;
 				}
 			}
@@ -88,15 +86,41 @@ bool foc_calib_motor_step(foc_calib_motor_t *cal, const foc_ab_t *i_ab, foc_ab_t
 		return false;
 	}
 
+	if (cal->stage == FOC_MCAL_DISCHARGE) {
+		/* 施加零电压泄放直流残余电流，避免 Ls 辨识初期出现直流偏置误差 */
+		foc_real_t dis_t =
+		    (cal->cfg.discharge_s > FOC_ZERO) ? cal->cfg.discharge_s : FOC_R(0.05);
+
+		cal->timer_s += dt;
+		if (cal->timer_s >= dis_t) {
+			cal->stage = FOC_MCAL_MEASURE_LS;
+			cal->timer_s = FOC_ZERO;
+			cal->prev_i_alpha = ia_f;
+			cal->sum_v_eff = 0.0f;
+			cal->sum_di_dt = 0.0f;
+			cal->ls_pulse_cnt = 0U;
+			cal->ls_sign = 1;
+		}
+		return false;
+	}
+
 	if (cal->stage == FOC_MCAL_MEASURE_LS) {
-		/* 高频正负方波电压激励，由 di/dt = V / L 反推相电感 */
-		float v_inj = (float)cal->ls_sign * FOC_TO_FLOAT(cal->cfg.ls_test_v);
+		/* 高频正负方波电压激励，扣除电阻压降 Rs * i_avg 后按 L = V_eff / (di/dt) 反推电感
+		 */
+		float v_test = FOC_TO_FLOAT(cal->cfg.ls_test_v);
+		float v_inj = (float)cal->ls_sign * v_test;
 
 		if (cal->ls_pulse_cnt > 0U) {
 			float di = ia_f - cal->prev_i_alpha;
+			float i_avg = 0.5f * (ia_f + cal->prev_i_alpha);
 			float prev_sign = (float)(-cal->ls_sign);
+			float v_prev = prev_sign * v_test;
+			float v_eff = prev_sign * (v_prev - FOC_TO_FLOAT(cal->rs_est) * i_avg);
 
-			cal->sum_di_dt += (prev_sign * di) / dt_f;
+			if (v_eff > 0.0f) {
+				cal->sum_v_eff += v_eff;
+				cal->sum_di_dt += (prev_sign * di) / dt_f;
+			}
 		}
 		cal->prev_i_alpha = ia_f;
 		u_ab_out->alpha = FOC_FROM_FLOAT(v_inj);
@@ -104,10 +128,8 @@ bool foc_calib_motor_step(foc_calib_motor_t *cal, const foc_ab_t *i_ab, foc_ab_t
 		cal->ls_pulse_cnt++;
 
 		if (cal->ls_pulse_cnt >= cal->cfg.ls_pulses) {
-			float avg_di_dt = cal->sum_di_dt / (float)(cal->ls_pulse_cnt - 1U);
-
-			if (avg_di_dt > 1e-2f) {
-				float ls = FOC_TO_FLOAT(cal->cfg.ls_test_v) / avg_di_dt;
+			if (cal->sum_di_dt > 1e-2f && cal->sum_v_eff > 0.0f) {
+				float ls = cal->sum_v_eff / cal->sum_di_dt;
 
 				if (ls > 1e-6f && ls < 0.5f) {
 					cal->ls_est = FOC_FROM_FLOAT(ls);

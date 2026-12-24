@@ -54,6 +54,7 @@ set(WG_FOC_SOURCES
     calibration/calib_motor.c
     calibration/calib_encoder.c
     calibration/calib_anticog.c
+    calibration/calib_inertia.c
     protection/fault.c
     protection/monitor.c
     comm/kpcd_regmap.c
