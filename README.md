@@ -1,22 +1,296 @@
+<div align="center">
+
 # WG_FOC
 
-纯 C99 编写的模块化永磁同步电机（PMSM / BLDC）矢量控制（FOC）框架：
+**纯 C99、硬件解耦、支持浮点 / IQ 定点双精度的永磁同步电机（PMSM / BLDC）矢量控制框架**
 
-- **浮点 / 定点编译期切换**：通过 `FOC_USE_FLOAT` 在 `float`（带 FPU 主控）与 `int32_t` IQ 定点（无 FPU 主控，默认 IQ20）之间一键切换。
-- **有感优先、无感预留**：默认启用磁编/正交编与霍尔驱动及自校准；预留 SMO、非线性磁链观测器与 HFI 接口，按宏按需裁剪。
-- **KPCD Rev4.4 串口协议**：内置 Modbus CRC-16 帧解析、端口 `#01/#05/#06/#08/#09/#0a` 与 FOC Servo 寄存器表，支持梯形规划、单/多轴快速读写、阻抗（混合）控制及 IAP 钩子。
-- **硬件解耦与 PC 闭环仿真**：支持在 PC 端通过 RK4 PMSM 物理模型验证三环闭环及协议报文，再通过 `bsp/` 移植到目标 MCU。
+![Language](https://img.shields.io/badge/Language-C99-00599C?style=flat-square&logo=c)
+![Style](https://img.shields.io/badge/Style-Linux%20Kernel-FCC624?style=flat-square&logo=linux&logoColor=black)
+![Precision](https://img.shields.io/badge/Math-Float%20%7C%20IQ20%20Fixed--Point-2EA043?style=flat-square)
+![Protocol](https://img.shields.io/badge/Protocol-KPCD%20Rev4.4-FF6F00?style=flat-square)
+![Build](https://img.shields.io/badge/Build-CMake%20%2B%20CTest-064F8C?style=flat-square&logo=cmake)
 
-## PC 端编译与测试
+</div>
+
+---
+
+## 目录
+
+- [核心特性](#核心特性)
+- [总体分层架构](#总体分层架构)
+- [FOC 控制与非线性补偿流程图](#foc-控制与非线性补偿流程图)
+- [电机运行状态机](#电机运行状态机)
+- [实时调度模型](#实时调度模型)
+- [非线性补偿算法](#非线性补偿算法)
+- [目录结构与模块索引](#目录结构与模块索引)
+- [KPCD Rev4.4 串口协议速查](#kpcd-rev44-串口协议速查)
+- [PC 端编译与仿真测试](#pc-端编译与仿真测试)
+- [MCU 移植指南](#mcu-移植指南)
+
+---
+
+## 核心特性
+
+- **纯 C99 与多实例设计**：全部算法模块以 `foc_motor_t *` 句柄传参，零动态内存分配（无 `malloc`），天然支持单芯片驱动单轴或多轴电机。
+- **浮点 / 定点编译期无缝切换**：通过 `FOC_USE_FLOAT` 一键在 `float`（带 FPU 主控）与 `int32_t` IQ 定点（无 FPU 主控，默认 IQ20，可配置 `FOC_FIXED_Q`）之间切换，快环 ISR 在定点模式下**零浮点指令**。
+- **双电角度源兼容 + 无感预留**：
+  - 有感方案同时兼容 **磁编码器 / 正交编码器**（SPI/I2C/ABZ）与 **线性霍尔**（三路 120° / 两路 90°，含在线量程标定与断线检测），以及开关霍尔 6 扇区插值；
+  - 预留 **SMO 滑模观测器**、**非线性磁链观测器** 与 **HFI 高频注入** 模块，默认宏裁剪关闭，按需开启。
+- **全链路非线性补偿**：内置 **死区补偿**、**静摩擦 / 库仑 + 粘滞摩擦前馈补偿** 与 **齿槽转矩查表线性插值补偿（Anti-Cogging）**。
+- **完整控制模式与 KPCD Rev4.4 协议**：支持开环电压、电流力矩环、速度环、直接位置环、梯形规划位置模式与 **阻抗（混合）控制模式**；原生实现 KPCD Rev4.4 协议（端口 `#01/#05/#06/#08/#09/#0a` 及 FOC Servo 寄存器表）。
+- **先仿真后上板**：内置 4 阶龙格-库塔（RK4）PMSM 物理仿真器，可在 PC 端完成三环、补偿与协议逐字节验证后再移植 MCU。
+
+---
+
+## 总体分层架构
+
+```mermaid
+flowchart TD
+    subgraph APP_LAYER["应用与通信层"]
+        APP["app/foc_app<br/>多模块装配 / 校准钩子 / 掉电参数表"]
+        COMM["comm/foc_protocol & foc_scope<br/>KPCD Rev4.4 协议 / VOFA+ 波形上报"]
+    end
+
+    subgraph CTRL_LAYER["核心算法与安全层（纯 C99，硬件无关）"]
+        CORE["core/<br/>三环控制 / 阻抗模式 / 梯形规划 / 状态机<br/>Clarke-Park / SVPWM / PID / 数学库"]
+        COMP["core/foc_comp<br/>死区补偿 / 静摩擦补偿 / 齿槽转矩补偿"]
+        CALIB["calibration/<br/>ADC 零偏 / Rs-Ls 辨识 / 编码器对齐"]
+        PROT["protection/<br/>故障位图管理 / 过流-过压-过温-堵转监测"]
+    end
+
+    subgraph OBS_LAYER["传感器与观测器层（统一 foc_sensor_if 接口）"]
+        ENC["foc_encoder<br/>磁编 / 正交编 + PLL"]
+        LHALL["foc_linear_hall<br/>三路120° / 两路90° 线性霍尔"]
+        HALL["foc_hall<br/>开关霍尔 6 扇区插值"]
+        SLESS["foc_obs_smo / flux / hfi<br/>无感观测器（宏预留）"]
+    end
+
+    subgraph HW_LAYER["硬件抽象与平台移植层"]
+        HAL["hal/<br/>PWM / ADC / Encoder / Time 纯接口契约"]
+        BSP["bsp/template & bsp/&lt;mcu&gt;<br/>具体 MCU 外设驱动实现"]
+        SIM["tests/sim_pmsm<br/>PC 端 RK4 PMSM 物理仿真器"]
+    end
+
+    APP --> CORE
+    APP --> COMM
+    APP --> CALIB
+    COMM --> CORE
+    CORE --> COMP
+    CORE --> PROT
+    CORE --> OBS_LAYER
+    CALIB --> CORE
+    CORE --> HAL
+    OBS_LAYER --> HAL
+    HAL -. 实机移植 .-> BSP
+    HAL -. PC 仿真 .-> SIM
+```
+
+---
+
+## FOC 控制与非线性补偿流程图
+
+```mermaid
+flowchart LR
+    REF["目标指令<br/>位置 / 速度 / 力矩 / 阻抗"] --> TRAJ["梯形速度规划<br/>foc_traj_t"]
+    TRAJ --> OUTER["外环控制器<br/>位置 P / 速度 PI / 阻抗 PD"]
+    OUTER --> SUM_IQ(("＋"))
+
+    FRIC["静摩擦 + 库仑 + 粘滞<br/>摩擦前馈 foc_comp"] --> SUM_IQ
+    COG["齿槽转矩查表插值<br/>Anti-Cogging LUT"] --> SUM_IQ
+
+    SUM_IQ -->|"Iq_ref（限幅）"| CURR["d/q 电流环 PI<br/>+ 交叉耦合/反电势解耦<br/>+ 圆形电压限幅"]
+    CURR -->|"Ud, Uq"| IPARK["反 Park 变换"]
+    IPARK -->|"Uα, Uβ"| SVPWM["SVPWM 调制<br/>7 段 / 5 段"]
+    SVPWM --> DT["死区补偿<br/>相电流平滑过零"]
+    DT -->|"Ta, Tb, Tc"| INV["逆变器 & PMSM"]
+
+    INV -->|"Ia, Ib, Ic"| ADC["ADC 采样与三电阻重构"]
+    ADC --> CLARKE["Clarke 变换"]
+    CLARKE -->|"Iα, Iβ"| PARK["Park 变换"]
+    PARK -->|"Id, Iq"| CURR
+
+    INV -->|"转子位置"| SENS{"电角度源选择<br/>磁编 / 线性霍尔 / 预留无感"}
+    SENS -->|"θe, ωe"| PARK
+    SENS -->|"θe"| IPARK
+    SENS -->|"θm, ωm"| OUTER
+    SENS -->|"θm"| COG
+    SENS -->|"ωm"| FRIC
+```
+
+---
+
+## 电机运行状态机
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> CALIB_OFFSET: 请求 ADC 零偏校准
+    IDLE --> CALIB_MOTOR: 请求 Rs / Ls 辨识
+    IDLE --> CALIB_ENCODER: 请求编码器/霍尔对齐
+    IDLE --> ALIGN: 请求预定位 / 无感启动
+    IDLE --> RUNNING: 有感使能 (foc_enable)
+
+    CALIB_OFFSET --> IDLE: 校准完成
+    CALIB_MOTOR --> IDLE: 辨识完成并自整定电流环
+    CALIB_ENCODER --> IDLE: 写入方向与零偏
+
+    ALIGN --> OPENLOOP_START: 无感模式吸合完成
+    ALIGN --> RUNNING: 有感预定位完成
+    OPENLOOP_START --> RUNNING: 达到切环转速且观测器锁定
+
+    RUNNING --> IDLE: 停机指令 (foc_disable)
+
+    CALIB_OFFSET --> FAULT: 校准异常
+    CALIB_MOTOR --> FAULT: 辨识失败
+    CALIB_ENCODER --> FAULT: 对齐失败
+    ALIGN --> FAULT: 致命故障
+    OPENLOOP_START --> FAULT: 致命故障
+    RUNNING --> FAULT: 过流 / 过压 / 过温 / 堵转 / 传感器失效
+
+    FAULT --> IDLE: 故障解除并调用 foc_clear_fault
+```
+
+---
+
+## 实时调度模型
+
+| 调度层级 | 典型频率 | 触发源 | 核心执行内容 |
+| :--- | :---: | :--- | :--- |
+| **Fast Loop（快环）** | 16 ~ 40 kHz | PWM 谷底触发 ADC 注入中断 | 相电流采样重构 → 瞬时过流保护 → Clarke → 磁编/线性霍尔电角度更新 → 摩擦+齿槽前馈 → d/q 电流环 → 反 Park → SVPWM + 死区补偿 → 写 CCR |
+| **Medium Loop（中环）** | 1 ~ 4 kHz | 定时器中断或快环分频 | 温度采样 → 过压/欠压/过温/堵转监测 → 状态机流转 → 梯形规划 / 位置环 / 速度环 / 阻抗模式 → KPCD `comm_tmo` 通讯超时计时 |
+| **Slow Loop（慢环）** | 10 ~ 200 Hz | `main()` 主循环 / RTOS 任务 | KPCD 串口帧解析与回包、VOFA+ / KPCD 波形异步发送、参数表写入 Flash |
+
+---
+
+## 非线性补偿算法
+
+所有补偿逻辑集中实现于 [core/foc_comp.h](core/foc_comp.h) / [core/foc_comp.c](core/foc_comp.c)，默认关闭，标定后可独立开启：
+
+| 补偿算法 | 原理与工程处理 | 关键接口 / 寄存器 |
+| :--- | :--- | :--- |
+| **死区补偿** | 根据死区时间与载波频率计算 $\Delta D = t_{\text{dead}} \cdot f_{\text{pwm}}$，在三相占空比上叠加 $\Delta D \cdot \text{sat}(i_{\text{phase}} / I_{\text{th}})$，过零区线性平滑过渡避免电流畸变与啸叫。 | `foc_comp_set_deadtime()`<br>`foc_svpwm_deadtime_comp()` |
+| **静摩擦 / 动摩擦补偿** | 静止且存在意图运动力矩时施加静摩擦突破前馈 $I_{\text{static}}$；低速区 `[0, speed_th]` 按 Stribeck 曲线平滑过渡至库仑动摩擦 $I_{\text{coulomb}}$，高速叠加粘滞摩擦 $K_v \cdot \omega_m$。 | `foc_comp_set_friction()`<br>`foc_comp_calc_friction_iq()` |
+| **齿槽转矩补偿** | 将机械单圈 `[0, 2π)` 划分为 `FOC_ANTICOG_LUT_SIZE`（默认 256 点）归一化 `int8_t` 查表，快环按实时机械角线性插值输出前馈电流 $I_{q,\text{cog}}$，带 CRC16 校验。 | `foc_comp_anticog_set_table()`<br>KPCD `0x00E0..0x00E6` (`anticog_*`) |
+
+---
+
+## 目录结构与模块索引
+
+```text
+WG_FOC/
+├── CMakeLists.txt                   # 顶层构建脚本（支持 -DFOC_USE_FLOAT=ON/OFF）
+├── foc_config.h                     # 全局编译期宏开关（浮点/定点、功能裁剪、缓冲区大小）
+├── .clang-format                    # Linux 内核 C 代码风格配置
+│
+├── core/                            # 【核心控制层】纯 C99，硬件无关
+│   ├── foc_types.h                  # 基础类型、浮点/IQ 定点原语、坐标系与枚举
+│   ├── foc_math.h / .c              # 四分之一波查表三角函数、三阶定点 atan2、sqrt、LPF、斜坡、PLL
+│   ├── foc_transform.h / .c         # 等幅值 Clarke / Park / 反变换
+│   ├── foc_svpwm.h / .c             # 7 段/5 段 SVPWM 与死区补偿
+│   ├── foc_pid.h / .c               # 离散 PID（条件钳位/回算抗饱和、微分低通、前馈）
+│   ├── foc_comp.h / .c              # 死区、静/动摩擦、齿槽转矩查表插值补偿
+│   ├── foc_current_loop.h / .c      # d/q 电流环（极零点自整定、解耦前馈、圆形电压限幅）
+│   ├── foc_speed_pos_loop.h / .c    # 速度环、多圈位置环与梯形速度轨迹规划器
+│   ├── foc_fsm.h / .c               # 电机运行状态机
+│   └── foc_controller.h / .c        # 单轴 FOC 总控（快/中环调度与用户 API）
+│
+├── observer/                        # 【传感器与观测器层】
+│   ├── foc_sensor_if.h              # 统一传感器/观测器虚函数表接口
+│   ├── foc_encoder.h / .c           # 磁编码器 / 正交编码器解算、多圈计数与 PLL 测速
+│   ├── foc_linear_hall.h / .c       # 线性霍尔（3 路 120° / 2 路 90°）电角度解算与量程标定
+│   ├── foc_hall.h / .c              # 开关霍尔 6 扇区解码与线性插值
+│   └── foc_obs_smo/flux/hfi.h / .c  # 预留无感观测器（滑模 / 非线性磁链 / 高频注入）
+│
+├── calibration/                     # 【参数辨识与自校准层】
+│   ├── foc_calib_offset.h / .c      # ADC 电流零偏自动校准
+│   ├── foc_calib_motor.h / .c       # 相电阻 Rs 与相电感 Ls 离线辨识
+│   └── foc_calib_encoder.h / .c     # 编码器/线性霍尔方向检测与电角度零偏对齐
+│
+├── protection/                      # 【安全与故障保护层】
+│   ├── foc_fault.h / .c             # 32 位故障位图、锁存与清除管理
+│   └── foc_monitor.h / .c           # 过流、过压/欠压、过温、堵转与传感器监测
+│
+├── hal/                             # 【硬件抽象接口层】纯头文件契约
+│   └── foc_hal_{pwm,adc,encoder,time}.h
+│
+├── bsp/template/                    # 【板级移植模板】
+│   └── bsp_board_cfg.h, bsp_{pwm,adc,encoder,time}.c
+│
+├── comm/                            # 【通信与调试层】
+│   ├── foc_comm_if.h                # UART/RS-485/USB/CAN 传输抽象接口
+│   ├── foc_protocol.h / .c          # KPCD Rev4.4 完整协议栈与 FOC Servo 寄存器表
+│   └── foc_scope.h / .c             # VOFA+ JustFloat 高速波形上报
+│
+├── app/                             # 【应用集成层】
+│   ├── foc_param_store.h / .c       # 带 CRC32 的掉电参数表抽象
+│   └── foc_app.h / .c               # 顶层装配入口（切换磁编/线性霍尔、挂接中断与主循环）
+│
+└── tests/                           # 【PC 仿真与单元测试】
+    ├── sim_pmsm.h / .c              # RK4 PMSM 连续物理模型（含编码器与线性霍尔模拟）
+    ├── test_transform_svpwm.c       # 数学库、变换、SVPWM、PID 与补偿算法单测
+    ├── test_foc_closedloop.c        # 磁编 + 3路/2路线性霍尔完整闭环仿真测试
+    └── test_kpcd_protocol.c         # KPCD Rev4.4 官方文档十六进制报文逐字节测试
+```
+
+---
+
+## KPCD Rev4.4 串口协议速查
+
+帧格式（小端模式，Modbus CRC-16 覆盖包头到负载）：
+
+```text
++---------+---------+-----+----------+----------+-----------------+-------+-------+
+| SRC_MAC | DST_MAC | LEN | SRC_PORT | DST_PORT | PAYLOAD (0~251) | CRC_L | CRC_H |
++---------+---------+-----+----------+----------+-----------------+-------+-------+
+```
+
+| 端口 | 名称 | 核心功能 |
+| :---: | :--- | :--- |
+| `0x01` | 信息查询与查找 | 空包查询设备型号/序列号/版本；子命令 `0x10` 支持按地址段与字符串查找并静音非目标设备端口 `0x05` |
+| `0x05` | 寄存器读写 | 支持 `read (0x00)`、`read_dft (0x01)`、`write (0x20)`、`write_nr (0xA0)`，按真实字节偏移存取 |
+| `0x06` | 寄存器快速读写 | 单轴 `write` 与多轴组播 `write_multi`（`src_port bit4`），支持部分写入与无回复位（`bit3`） |
+| `0x08` | IAP 固件升级 | 支持 `erase (0x2F)`、`write (0x20)`、`write_nr (0xA0)`、`read (0x00)`、`cal_crc (0x10)` |
+| `0x09` | 调试打印上报 | `dbg_en != 0` 时主动向主机上报文本日志 |
+| `0x0A` | 波形调试上报 | `dbg_raw_en != 0` 时按波形号 `index` 主动上报 Type 0 / Type 1 波形数据 |
+
+> 常用控制寄存器：`0x0400 state`（0 悬空 / 1 电压开环 / 2 电流环 / 3 速度环 / 4 位置环 / 5 梯形规划 / 6 阻抗模式）、`0x0150 tp_pos`、`0x0440 tgt_pos`、`0x0444 tgt_speed`、`0x0448 tgt_iq`、`0x00B0..0x00BD` 线性霍尔标定、`0x00E0..0x00E6` 消齿槽转矩、`0x0480..0x04A4` 实时遥测。
+
+---
+
+## PC 端编译与仿真测试
 
 ```bash
-# 浮点模式构建与测试
+# 1. 单精度浮点模式构建与全套单测
 cmake -S . -B build_float -DFOC_USE_FLOAT=ON
 cmake --build build_float
 ctest --test-dir build_float --output-on-failure
 
-# 定点（IQ20）模式构建与测试
+# 2. IQ20 定点模式构建与全套单测（模拟无 FPU MCU）
 cmake -S . -B build_fixed -DFOC_USE_FLOAT=OFF
 cmake --build build_fixed
 ctest --test-dir build_fixed --output-on-failure
+
+# 3. 验证预留无感观测器同时编译
+cmake -S . -B build_sless -DFOC_USE_FLOAT=OFF \
+      -DCMAKE_C_FLAGS="-DFOC_ENABLE_SMO=1 -DFOC_ENABLE_FLUX_OBS=1 -DFOC_ENABLE_HFI=1"
+cmake --build build_sless
+ctest --test-dir build_sless --output-on-failure
 ```
+
+---
+
+## MCU 移植指南
+
+1. **复制模板**：拷贝 `bsp/template/` 为 `bsp/<your_mcu>/`，在 `bsp_board_cfg.h` 中填入采样电阻、运放增益、母线分压与 PWM 频率。
+2. **实现 4 个外设驱动**：
+   - `bsp_pwm.c`：三相互补中心对齐 PWM 占空比更新与 MOE 使能/封锁；
+   - `bsp_adc.c`：PWM 谷底触发 ADC 注入采样与三电阻/双电阻电流重构；
+   - `bsp_encoder.c`：SPI/I2C/ABZ 磁编读取，或线性霍尔 ADC 通道读取；
+   - `bsp_time.c`：微秒计数与临界区中断开关。
+3. **选择精度与电角度源**：
+   - 无 FPU 芯片在编译选项或 `foc_config.h` 中设 `FOC_USE_FLOAT=0`；
+   - 初始化 `foc_app_hw_t` 时指定 `elec_sensor_type = FOC_ELEC_SENSOR_ENCODER` 或 `FOC_ELEC_SENSOR_LINEAR_HALL`。
+4. **挂载入口函数**：
+   - ADC 注入中断调用 `foc_app_fast_isr(&g_app)`；
+   - 1 kHz 定时器中断调用 `foc_app_medium_isr(&g_app)`；
+   - `main()` 主循环调用 `foc_app_slow_loop(&g_app)`。
