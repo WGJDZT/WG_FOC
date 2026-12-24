@@ -1,13 +1,14 @@
 /*
- * encoder.h - 磁编码器 (SPI/I2C) 与正交编码器 (ABZ) 角度/转速解算模块
+ * encoder.h - 磁编码器 (SPI/I2C) 与正交编码器 (ABZ) 角度与全速域转速解算模块
  */
 
 #ifndef WG_FOC_ENCODER_H
 #define WG_FOC_ENCODER_H
 
-#include "hal/hal_encoder.h"
 #include "core/math_util.h"
+#include "hal/hal_encoder.h"
 #include "observer/sensor_if.h"
+#include "observer/speed_est.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,19 +19,21 @@ typedef struct {
 	uint8_t pole_pairs;	   /* 电机极对数 */
 	int8_t direction;	   /* 编码器安装方向：+1 或 -1 */
 	foc_real_t elec_offset;	   /* 电角度零点偏移 (rad) */
-	foc_real_t pll_bw_hz;	   /* 测速 PLL 带宽 (Hz)，典型值 80 Hz */
-	foc_real_t max_elec_speed; /* PLL 电角速度限幅 (rad/s) */
+	foc_real_t max_elec_speed; /* 电角速度限幅 (rad/s) */
+	foc_real_t phase_lead_s; /* 可选高速采样/PWM 延迟超前补偿时间 (s)，默认 0 */
+	foc_speed_est_cfg_t
+	    speed_cfg; /* 全速域自适应速度解算器配置（mt_min_angle=0 时按 CPR 自动推导） */
 } foc_encoder_cfg_t;
 
 typedef struct {
 	foc_encoder_cfg_t cfg;
-	uint32_t cpr;	       /* 单圈分辨率 */
-	uint32_t last_raw;     /* 上次原始计数值 */
-	foc_real_t mech_angle; /* 单圈机械角 [0, 2*pi) (rad) */
-	foc_real_t elec_angle; /* 电角度 [0, 2*pi) (rad) */
-	foc_real_t elec_speed; /* 电角速度 (rad/s) */
-	int32_t turns;	       /* 多圈累计机械圈数 */
-	foc_pll_t speed_pll;   /* 跟踪机械角的低噪声测速 PLL */
+	uint32_t cpr;		   /* 单圈分辨率 */
+	uint32_t last_raw;	   /* 上次原始计数值 */
+	foc_real_t mech_angle;	   /* 单圈机械角 [0, 2*pi) (rad) */
+	foc_real_t elec_angle;	   /* 电角度 [0, 2*pi) (rad) */
+	foc_real_t elec_speed;	   /* 全速域估算电角速度 (rad/s) */
+	int32_t turns;		   /* 多圈累计机械圈数 */
+	foc_speed_est_t speed_est; /* 低/中/高速自适应速度解算器（跟踪机械角） */
 	bool initialized;
 	bool valid;
 } foc_encoder_t;

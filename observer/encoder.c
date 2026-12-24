@@ -1,11 +1,31 @@
 /*
- * encoder.c - 编码器角度解算、多圈计数与 PLL 测速实现（快环零浮点）
+ * encoder.c - 编码器角度解算、多圈计数与全速域自适应测速实现（快环零浮点）
  */
 
 #include "observer/encoder.h"
 #include <string.h>
 
 #if FOC_ENABLE_ENCODER
+
+static void configure_encoder_speed_est(foc_encoder_t *enc)
+{
+	foc_speed_est_cfg_t scfg = enc->cfg.speed_cfg;
+	foc_real_t pp = (enc->cfg.pole_pairs > 0U) ? FOC_FROM_INT(enc->cfg.pole_pairs) : FOC_ONE;
+	foc_real_t max_mech_spd = foc_div(enc->cfg.max_elec_speed, pp);
+
+	if (max_mech_spd > FOC_ZERO)
+		scfg.max_speed = max_mech_spd;
+
+	/* 未手工指定 M/T 最小角位移时，自动按编码器 CPR 推导 2 LSB 死区（下限 0.0015 rad） */
+	if (scfg.mt_min_angle <= FOC_ZERO && enc->cpr > 0U) {
+		float two_lsb = 2.0f * (6.2831853f / (float)enc->cpr);
+
+		if (two_lsb < 0.0015f)
+			two_lsb = 0.0015f;
+		scfg.mt_min_angle = FOC_FROM_FLOAT(two_lsb);
+	}
+	foc_speed_est_init(&enc->speed_est, &scfg);
+}
 
 static foc_err_t enc_ops_init(void *ctx)
 {
@@ -23,6 +43,8 @@ static foc_err_t enc_ops_init(void *ctx)
 		enc->cpr = enc->cfg.hal.ops->get_cpr(enc->cfg.hal.ctx);
 	if (enc->cpr == 0U)
 		enc->cpr = 16384U;
+
+	configure_encoder_speed_est(enc);
 	enc->initialized = false;
 	enc->valid = true;
 	return FOC_OK;
@@ -36,7 +58,7 @@ static void enc_ops_reset(void *ctx, foc_real_t init_elec_angle)
 	if (enc == NULL)
 		return;
 	enc->turns = 0;
-	foc_pll_reset(&enc->speed_pll, enc->mech_angle, FOC_ZERO);
+	foc_speed_est_reset(&enc->speed_est, enc->mech_angle, FOC_ZERO);
 	enc->elec_speed = FOC_ZERO;
 }
 
@@ -45,7 +67,7 @@ static void enc_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 	foc_encoder_t *enc = (foc_encoder_t *)ctx;
 	uint32_t raw = 0U;
 	bool ok = false;
-	foc_real_t raw_ratio, mech, pp;
+	foc_real_t raw_ratio, mech, mech_spd, pp, lead;
 
 	(void)in;
 	if (enc == NULL || dt <= FOC_ZERO)
@@ -77,7 +99,8 @@ static void enc_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 		enc->last_raw = raw;
 		enc->mech_angle = mech;
 		enc->turns = 0;
-		foc_pll_reset(&enc->speed_pll, mech, FOC_ZERO);
+		foc_speed_est_reset(&enc->speed_est, mech, FOC_ZERO);
+		mech_spd = FOC_ZERO;
 		enc->initialized = true;
 	} else {
 		/* 跨 0/2pi 边界检测，更新多圈机械圈数 */
@@ -89,12 +112,14 @@ static void enc_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t
 			enc->turns++;
 		enc->last_raw = raw;
 		enc->mech_angle = mech;
-		foc_pll_step_angle(&enc->speed_pll, mech, dt);
+		mech_spd = foc_speed_est_step(&enc->speed_est, mech, dt);
 	}
 
 	pp = (enc->cfg.pole_pairs > 0U) ? FOC_FROM_INT(enc->cfg.pole_pairs) : FOC_ONE;
-	enc->elec_angle = foc_wrap_2pi(foc_mul(enc->mech_angle, pp) - enc->cfg.elec_offset);
-	enc->elec_speed = foc_mul(enc->speed_pll.speed, pp);
+	enc->elec_speed = foc_mul(mech_spd, pp);
+	lead = (enc->cfg.phase_lead_s > FOC_ZERO) ? foc_mul(enc->elec_speed, enc->cfg.phase_lead_s)
+						  : FOC_ZERO;
+	enc->elec_angle = foc_wrap_2pi(foc_mul(enc->mech_angle, pp) - enc->cfg.elec_offset + lead);
 }
 
 static foc_real_t enc_ops_get_elec_angle(const void *ctx)
@@ -150,23 +175,20 @@ void foc_encoder_default_cfg(foc_encoder_cfg_t *cfg)
 	cfg->pole_pairs = 7U;
 	cfg->direction = 1;
 	cfg->elec_offset = FOC_ZERO;
-	cfg->pll_bw_hz = FOC_R(80.0);
 	cfg->max_elec_speed = FOC_R(1500.0);
+	cfg->phase_lead_s = FOC_ZERO;
+	foc_speed_est_default_cfg(&cfg->speed_cfg);
+	cfg->speed_cfg.mt_min_angle = FOC_ZERO; /* 0 表示初始化时按编码器 CPR 自动适配 */
 }
 
 foc_err_t foc_encoder_init(foc_encoder_t *enc, const foc_encoder_cfg_t *cfg)
 {
-	foc_real_t pp, max_mech_spd;
-
 	if (enc == NULL || cfg == NULL)
 		return FOC_ERR_INVALID_ARG;
 	memset(enc, 0, sizeof(*enc));
 	enc->cfg = *cfg;
 	if (enc->cfg.direction == 0)
 		enc->cfg.direction = 1;
-	pp = (enc->cfg.pole_pairs > 0U) ? FOC_FROM_INT(enc->cfg.pole_pairs) : FOC_ONE;
-	max_mech_spd = foc_div(enc->cfg.max_elec_speed, pp);
-	foc_pll_init(&enc->speed_pll, enc->cfg.pll_bw_hz, FOC_R(0.7071), max_mech_spd);
 	return enc_ops_init(enc);
 }
 

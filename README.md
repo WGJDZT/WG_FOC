@@ -21,6 +21,7 @@
 - [FOC 控制与非线性补偿流程图](#foc-控制与非线性补偿流程图)
 - [电机运行状态机](#电机运行状态机)
 - [实时调度模型](#实时调度模型)
+- [全速域传感器速度解算](#全速域传感器速度解算)
 - [非线性补偿算法](#非线性补偿算法)
 - [目录结构与模块索引](#目录结构与模块索引)
 - [KPCD Rev4.4 串口协议速查](#kpcd-rev44-串口协议速查)
@@ -31,10 +32,11 @@
 
 ## 核心特性
 
-- **纯 C99 与多实例、线程/中断安全设计**：全部算法模块以 `foc_motor_t *` 句柄传参，零动态内存分配（无 `malloc`）；遥测快照与目标指令写入经 `foc_hal_time_t` 临界区原子保护，避免跨中断撕裂。
-- **浮点 / 定点编译期无缝切换**：通过 `FOC_USE_FLOAT` 一键在 `float`（带 FPU 主控）与 `int32_t` IQ 定点（无 FPU 主控，默认 IQ20，可配置 `FOC_FIXED_Q`）之间切换；快环与中环 ISR（含波形快照捕获与 BSP 电流重构模板）在定点模式下**零浮点指令**，无双精度软浮点库依赖，并通过 `foc_pos_t` 多圈结构体与 64 位 `foc_hypot`/`foc_sqrt_mul` 彻底消除大圈数/高功率溢出。
-- **双电角度源兼容 + 无感预留**：
-  - 有感方案同时兼容 **磁编码器 / 正交编码器**（SPI/I2C/ABZ）与 **线性霍尔**（三路 120° / 两路 90°，含在线量程标定与断线检测），以及开关霍尔 6 扇区插值；
+- **纯 C99 与多实例、线程/中断安全设计**：全部算法模块以 `foc_motor_t *` 句柄传参，零动态内存分配（无 `malloc`）；遥测快照与目标指令写入经 `foc_hal_time_t` 临界区原子保护，避免跨中断撕裂；采用 Linux 风格按层组织的精简文件命名与根相对 `#include`。
+- **浮点 / 定点编译期无缝切换**：通过 `FOC_USE_FLOAT` 一键在 `float`（带 FPU 主控）与 `int32_t` IQ 定点（无 FPU 主控，默认 IQ20，可配置 `FOC_FIXED_Q`）之间切换；快环与中环 ISR（含速度解算、波形捕获与 BSP 电流重构模板）在定点模式下**零浮点指令**，无双精度软浮点库依赖，并通过 `foc_pos_t` 多圈结构体、饱和 `foc_div` 与 64 位 `foc_hypot`/`foc_sqrt_mul` 彻底消除溢出。
+- **双电角度源兼容 + 低/中/高速全覆盖速度解算 + 无感预留**：
+  - 有感方案同时兼容 **磁编码器 / 正交编码器**（SPI/I2C/ABZ）、**线性霍尔**（三路 120° / 两路 90°，含在线量程标定与断线检测）与 **开关霍尔**（6 扇区插值）；
+  - 内置统一全速域自适应速度解算器 [`observer/speed_est`](observer/speed_est.h)：低速段采用有符号 M/T 事件测速与连续减速包络衰减抑制量化抖动，加减速/中高速段由转速与相位误差双触发快起缓降带宽并启用防溢出三阶加速度 ESO 消除稳态滞后，高速段支持飞车重同步与相位超前补偿；开关霍尔支持 6 扇区整周期均值融合与连续减速包络。
   - 预留 **SMO 滑模观测器**、**非线性磁链观测器** 与 **HFI 高频注入** 模块，默认宏裁剪关闭，按需开启。
 - **全链路非线性补偿与自动标定**：内置 **死区补偿**（支持实测相电流或参考电流方向过零防抖）、**静摩擦 / 库仑 + 粘滞摩擦前馈补偿** 与 **齿槽转矩查表线性插值补偿（Anti-Cogging）**，并提供正反转均值消摩擦的齿槽自动标定状态机（`FOC_STATE_CALIB_ANTICOG`）。
 - **完整控制模式、纵深安全保护与 KPCD Rev4.4 协议**：支持开环电压、电流力矩环、速度环、直接位置环、梯形规划位置模式与 **阻抗（混合）控制模式**；内置快/慢速过流、母线瞬时超压临时抑止与定时过欠压、过温、堵转、位置跟随超差保护；原生实现 KPCD Rev4.4 协议（端口 `#01/#05/#06/#08/#09/#0a`、`kpcd_regmap` 独立解耦与 Flash 稀疏默认表省 1.2 KB RAM）。
@@ -47,26 +49,27 @@
 ```mermaid
 flowchart TD
     subgraph APP_LAYER["应用与通信层"]
-        APP["app/foc_app & foc_param_store<br/>多模块装配 / 四类自校准钩子 / CRC32 掉电参数"]
-        COMM["comm/foc_protocol + kpcd_regmap + foc_scope<br/>KPCD Rev4.4 帧路由 / 稀疏默认寄存器表 / 零浮点波形捕获"]
+        APP["app/motor_app & param_store<br/>多模块装配 / 四类自校准钩子 / CRC32 掉电参数"]
+        COMM["comm/kpcd_protocol + kpcd_regmap + scope<br/>KPCD Rev4.4 帧路由 / 稀疏默认寄存器表 / 零浮点波形捕获"]
     end
 
     subgraph CTRL_LAYER["核心算法与安全层（纯 C99，硬件无关）"]
         CORE["core/<br/>三环控制 / 阻抗模式 / 多圈梯形规划 / 状态机<br/>Clarke-Park / SVPWM / PID / 防溢出数学库"]
-        COMP["core/foc_comp<br/>死区补偿(实测/参考电流) / 静动摩擦 / 齿槽查表"]
+        COMP["core/comp<br/>死区补偿(实测/参考电流) / 静动摩擦 / 齿槽查表"]
         CALIB["calibration/<br/>ADC 零偏 / Rs-Ls 辨识 / 编码器对齐 / 齿槽双向自标定"]
         PROT["protection/<br/>32 位故障位图 / 快慢过流-超压抑止-过温-堵转-跟随超差"]
     end
 
-    subgraph OBS_LAYER["传感器与观测器层（统一 foc_sensor_if 接口）"]
-        ENC["foc_encoder<br/>磁编 / 正交编 + PLL"]
-        LHALL["foc_linear_hall<br/>三路120° / 两路90° 线性霍尔"]
-        HALL["foc_hall<br/>开关霍尔 6 扇区插值"]
-        SLESS["foc_obs_smo / flux / hfi<br/>无感观测器（宏预留）"]
+    subgraph OBS_LAYER["传感器与观测器层（统一 sensor_if 接口）"]
+        SPD["speed_est<br/>低/中/高速 M/T + 自适应三阶 ESO 速度解算"]
+        ENC["encoder<br/>磁编 / 正交编（CPR 自适配）"]
+        LHALL["linear_hall<br/>三路120° / 两路90° 线性霍尔"]
+        HALL["hall<br/>开关霍尔（6 扇区整周期均值 + 减速包络）"]
+        SLESS["obs_smo / flux / hfi<br/>无感观测器（宏预留）"]
     end
 
     subgraph HW_LAYER["硬件抽象与平台移植层"]
-        HAL["hal/<br/>PWM / ADC / Encoder / Time(临界区) 纯接口契约"]
+        HAL["hal/<br/>hal_pwm / hal_adc / hal_encoder / hal_time 纯接口契约"]
         BSP["bsp/template & bsp/&lt;mcu&gt;<br/>具体 MCU 外设驱动实现（含定点零浮点 ADC 模板）"]
         SIM["tests/sim_pmsm<br/>PC 端 RK4 PMSM 物理仿真器"]
     end
@@ -78,6 +81,8 @@ flowchart TD
     CORE --> COMP
     CORE --> PROT
     CORE --> OBS_LAYER
+    ENC --> SPD
+    LHALL --> SPD
     CALIB --> CORE
     CORE --> HAL
     OBS_LAYER --> HAL
@@ -95,13 +100,13 @@ flowchart LR
     TRAJ --> OUTER["外环控制器<br/>位置 P / 速度 PI / 阻抗 PD"]
     OUTER --> SUM_IQ(("＋"))
 
-    FRIC["静摩擦 + 库仑 + 粘滞<br/>摩擦前馈 foc_comp"] --> SUM_IQ
+    FRIC["静摩擦 + 库仑 + 粘滞<br/>摩擦前馈 core/comp"] --> SUM_IQ
     COG["齿槽转矩查表插值<br/>Anti-Cogging LUT"] --> SUM_IQ
 
     SUM_IQ -->|"Iq_ref（限幅）"| CURR["d/q 电流环 PI<br/>+ 交叉耦合/反电势解耦<br/>+ 圆形电压限幅"]
     CURR -->|"Ud, Uq"| IPARK["反 Park 变换"]
     IPARK -->|"Uα, Uβ"| SVPWM["SVPWM 调制<br/>7 段 / 5 段"]
-    SVPWM --> DT["死区补偿<br/>相电流平滑过零"]
+    SVPWM --> DT["死区补偿<br/>实测/参考电流平滑过零"]
     DT -->|"Ta, Tb, Tc"| INV["逆变器 & PMSM"]
 
     INV -->|"Ia, Ib, Ic"| ADC["ADC 采样与三电阻重构"]
@@ -109,7 +114,7 @@ flowchart LR
     CLARKE -->|"Iα, Iβ"| PARK["Park 变换"]
     PARK -->|"Id, Iq"| CURR
 
-    INV -->|"转子位置"| SENS{"电角度源选择<br/>磁编 / 线性霍尔 / 预留无感"}
+    INV -->|"转子位置"| SENS{"电角度源与全速域测速<br/>磁编 / 线性霍尔 / 开关霍尔"}
     SENS -->|"θe, ωe"| PARK
     SENS -->|"θe"| IPARK
     SENS -->|"θm, ωm"| OUTER
@@ -159,15 +164,27 @@ stateDiagram-v2
 
 | 调度层级 | 典型频率 | 触发源 | 核心执行内容 |
 | :--- | :---: | :--- | :--- |
-| **Fast Loop（快环）** | 16 ~ 40 kHz | PWM 谷底触发 ADC 注入中断 | 相电流采样重构（定点零浮点）→ 快速过流保护 → Clarke → 磁编/线性霍尔电角度更新 → 母线瞬时超压临时抑止 → 摩擦+齿槽前馈 → d/q 电流环 → 反 Park → SVPWM + 死区补偿 → 写 CCR → 原始波形零浮点捕获 |
+| **Fast Loop（快环）** | 16 ~ 40 kHz | PWM 谷底触发 ADC 注入中断 | 相电流采样重构（定点零浮点）→ 快速过流保护 → Clarke → 磁编/线性霍尔电角度与全速域速度解算 → 母线瞬时超压临时抑止 → 摩擦+齿槽前馈 → d/q 电流环 → 反 Park → SVPWM + 死区补偿 → 写 CCR → 原始波形零浮点捕获 |
 | **Medium Loop（中环）** | 1 ~ 4 kHz | 定时器中断或快环分频 | 温度采样与功率守恒母线电流估算 → 过欠压/慢速过流/过温/堵转/跟随超差监测 → 状态机流转 → 多圈梯形规划 / 位置环 / 速度环 / 阻抗模式 / 齿槽标定扫描 → 纯整数微秒推进 KPCD 延时回复与通讯超时计时 |
 | **Slow Loop（慢环）** | 10 ~ 200 Hz | `main()` 主循环 / RTOS 任务 | 临界区原子抓取遥测 → KPCD 串口帧解析、条件查找错峰回包 → VOFA+ 波形浮点转换与发送 → CRC32 参数表写入 Flash |
 
 ---
 
+## 全速域传感器速度解算
+
+针对磁编码器/ABZ 编码器与线性霍尔，速度解算统一收敛于 [observer/speed_est.h](observer/speed_est.h) / [observer/speed_est.c](observer/speed_est.c)；开关霍尔同步内置 6 扇区整周期测速与减速包络（[observer/hall.c](observer/hall.c)）：
+
+| 速段 | 痛点与挑战 | WG_FOC 工程方案 |
+| :--- | :--- | :--- |
+| **零速 / 极低速段** | 编码器 1-LSB 量化脉冲、线性霍尔 ADC 噪声导致高带宽 PLL 剧烈毛刺；传统固定超时导致停机拖尾 | 带角位移死区（磁编按 CPR 自动推导 `2 LSB`）的有符号 **M/T 事件测速** + 无位移期间按 $\theta_{\min}/t$ 连续收窄速度上界，静止零漂、停机快速归零 |
+| **低→中速突发加减速** | 仅靠转速切带宽会在零速起步瞬间显得迟钝；二阶 PLL 在匀加速段存在稳态相位滞后 | **转速 + 相位误差双触发**动态带宽（快起缓降）+ **三阶临界阻尼 ESO 加速度状态**（按 $10^{-3}$ 缩放到 `rad/s per ms` 防 IQ20 溢出），毫秒级提速且消除匀加速滞后 |
+| **中 / 高速段** | 高频相位滞后、采样/PWM 延迟引起 $d/q$ 交叉耦合、飞车失锁、开关霍尔 60° 安装不对称抖动 | 高带宽三阶 ESO + 离散稳定钳位（$\omega_n\Delta t \le 0.15$）+ 飞车重同步（$|e|>\pi/2$）+ 可选 `phase_lead_s` 超前补偿；开关霍尔平滑切入 **6 扇区 360° 整周期滑动均值** |
+
+---
+
 ## 非线性补偿算法
 
-所有补偿逻辑集中实现于 [core/foc_comp.h](core/foc_comp.h) / [core/foc_comp.c](core/foc_comp.c)，默认关闭，标定后可独立开启：
+所有补偿逻辑集中实现于 [core/comp.h](core/comp.h) / [core/comp.c](core/comp.c)，默认关闭，标定后可独立开启：
 
 | 补偿算法 | 原理与工程处理 | 关键接口 / 寄存器 |
 | :--- | :--- | :--- |
@@ -186,54 +203,55 @@ WG_FOC/
 ├── .clang-format                    # Linux 内核 C 代码风格配置
 │
 ├── core/                            # 【核心控制层】纯 C99，硬件无关
-│   ├── foc_types.h                  # 基础类型、零双精度 IQ 定点原语、多圈 foc_pos_t 与枚举
-│   ├── foc_math.h / .c              # 查表三角、三阶定点 atan2、防溢出 hypot/sqrt_mul、多圈位置、CRC16、PLL
-│   ├── foc_transform.h / .c         # 等幅值 Clarke / Park / 反变换
-│   ├── foc_svpwm.h / .c             # 7 段/5 段 SVPWM 与死区补偿
-│   ├── foc_pid.h / .c               # 离散 PID（条件钳位/回算抗饱和、微分低通、前馈）
-│   ├── foc_comp.h / .c              # 死区（实测/参考电流）、静/动摩擦、齿槽转矩查表插值补偿
-│   ├── foc_current_loop.h / .c      # d/q 电流环（极零点自整定、解耦前馈、圆形电压限幅）
-│   ├── foc_speed_pos_loop.h / .c    # 速度环、无溢出多圈位置环与梯形速度轨迹规划器
-│   ├── foc_fsm.h / .c               # 电机运行状态机（含四类自校准态）
-│   └── foc_controller.h / .c        # 单轴 FOC 总控（分阶段快/中环调度与临界区原子接口）
+│   ├── types.h                      # 基础类型、零双精度 IQ 定点原语（饱和除法）、多圈 foc_pos_t 与枚举
+│   ├── math_util.h / .c             # 查表三角、三阶定点 atan2、防溢出 hypot/sqrt_mul、多圈位置、CRC16、PLL
+│   ├── transform.h / .c             # 等幅值 Clarke / Park / 反变换
+│   ├── svpwm.h / .c                 # 7 段/5 段 SVPWM 与死区补偿
+│   ├── pid.h / .c                   # 离散 PID（条件钳位/回算抗饱和、微分低通、前馈）
+│   ├── comp.h / .c                  # 死区（实测/参考电流）、静/动摩擦、齿槽转矩查表插值补偿
+│   ├── current_loop.h / .c          # d/q 电流环（极零点自整定、解耦前馈、圆形电压限幅）
+│   ├── speed_pos_loop.h / .c        # 速度环、无溢出多圈位置环与梯形速度轨迹规划器
+│   ├── fsm.h / .c                   # 电机运行状态机（含四类自校准态）
+│   └── controller.h / .c            # 单轴 FOC 总控（分阶段快/中环调度与临界区原子接口）
 │
 ├── observer/                        # 【传感器与观测器层】
-│   ├── foc_sensor_if.h              # 统一传感器/观测器虚函数表接口
-│   ├── foc_encoder.h / .c           # 磁编码器 / 正交编码器解算、多圈计数与 PLL 测速
-│   ├── foc_linear_hall.h / .c       # 线性霍尔（3 路 120° / 2 路 90°）电角度解算与量程标定
-│   ├── foc_hall.h / .c              # 开关霍尔 6 扇区解码与线性插值
-│   └── foc_obs_smo/flux/hfi.h / .c  # 预留无感观测器（滑模 / 非线性磁链 / 高频注入）
+│   ├── sensor_if.h                  # 统一传感器/观测器虚函数表接口
+│   ├── speed_est.h / .c             # 低/中/高速全覆盖自适应速度解算器（M/T + 自适应三阶 ESO）
+│   ├── encoder.h / .c               # 磁编码器 / 正交编码器解算、多圈计数与 CPR 自适配测速
+│   ├── linear_hall.h / .c           # 线性霍尔（3 路 120° / 2 路 90°）电角度解算、量程标定与全速域测速
+│   ├── hall.h / .c                  # 开关霍尔 6 扇区解码、整周期均值测速与减速包络插值
+│   └── obs_{smo,flux,hfi}.h / .c    # 预留无感观测器（滑模 / 非线性磁链 / 高频注入）
 │
 ├── calibration/                     # 【参数辨识与自校准层】
-│   ├── foc_calib_offset.h / .c      # ADC 电流零偏自动校准（float 计数防 IQ20 溢出）
-│   ├── foc_calib_motor.h / .c       # 相电阻 Rs 与相电感 Ls 离线辨识
-│   ├── foc_calib_encoder.h / .c     # 编码器/线性霍尔方向检测与电角度零偏对齐
-│   └── foc_calib_anticog.h / .c     # 正反转均值消摩擦的 256 点齿槽转矩自动标定
+│   ├── calib_offset.h / .c          # ADC 电流零偏自动校准（float 计数防 IQ20 溢出）
+│   ├── calib_motor.h / .c           # 相电阻 Rs 与相电感 Ls 离线辨识
+│   ├── calib_encoder.h / .c         # 编码器/线性霍尔方向检测与电角度零偏对齐
+│   └── calib_anticog.h / .c         # 正反转均值消摩擦的 256 点齿槽转矩自动标定
 │
 ├── protection/                      # 【安全与故障保护层】
-│   ├── foc_fault.h / .c             # 32 位故障位图、锁存与清除管理
-│   └── foc_monitor.h / .c           # 快/慢过流、超压瞬时抑止与定时过欠压、过温、堵转与跟随超差
+│   ├── fault.h / .c                 # 32 位故障位图、锁存与清除管理
+│   └── monitor.h / .c               # 快/慢过流、超压瞬时抑止与定时过欠压、过温、堵转与跟随超差
 │
 ├── hal/                             # 【硬件抽象接口层】纯头文件契约
-│   └── foc_hal_{pwm,adc,encoder,time}.h
+│   └── hal_{pwm,adc,encoder,time}.h
 │
 ├── bsp/template/                    # 【板级移植模板】
 │   └── bsp_board_cfg.h, bsp_{pwm,adc,encoder,time}.c
 │
 ├── comm/                            # 【通信与调试层】
-│   ├── foc_comm_if.h                # UART/RS-485/USB/CAN 传输抽象接口
+│   ├── comm_if.h                    # UART/RS-485/USB/CAN 传输抽象接口
 │   ├── kpcd_regmap.h / .c           # KPCD Rev4.4 寄存器表、Flash 稀疏默认表（省 1.2 KB RAM）与双向同步
-│   ├── foc_protocol.h / .c          # KPCD 帧重组、端口路由、错峰条件查找与超时看门狗
-│   └── foc_scope.h / .c             # VOFA+ JustFloat 波形上报（快环零浮点快照、慢环转换发送）
+│   ├── kpcd_protocol.h / .c         # KPCD 帧重组、端口路由、错峰条件查找与超时看门狗
+│   └── scope.h / .c                 # VOFA+ JustFloat 波形上报（快环零浮点快照、慢环转换发送）
 │
 ├── app/                             # 【应用集成层】
-│   ├── foc_param_store.h / .c       # 带 CRC32 的掉电参数表抽象
-│   └── foc_app.h / .c               # 顶层装配入口（电角度源切换、掉电参数还原、四类校准与调度）
+│   ├── param_store.h / .c           # 带 CRC32 的掉电参数表抽象
+│   └── motor_app.h / .c             # 顶层装配入口（电角度源切换、掉电参数还原、四类校准与调度）
 │
 └── tests/                           # 【PC 仿真与单元测试】
     ├── sim_pmsm.h / .c              # RK4 PMSM 连续物理模型（含编码器与线性霍尔模拟）
     ├── test_transform_svpwm.c       # 数学库、变换、SVPWM、PID 与补偿算法单测
-    ├── test_foc_closedloop.c        # 磁编 + 3路/2路线性霍尔完整闭环仿真测试
+    ├── test_closedloop.c            # 磁编 + 3路/2路线性霍尔完整闭环仿真测试
     └── test_kpcd_protocol.c         # KPCD Rev4.4 官方文档十六进制报文逐字节测试
 ```
 

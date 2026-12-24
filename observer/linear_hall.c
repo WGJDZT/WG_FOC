@@ -1,6 +1,6 @@
 /*
- * linear_hall.c - 线性霍尔电角度解算、量程自动标定与 PLL 测速实现
- *                     兼容单精度浮点 (FOC_USE_FLOAT=1) 与 IQ 定点 (FOC_USE_FLOAT=0)
+ * linear_hall.c - 线性霍尔电角度解算、量程自动标定与全速域自适应测速实现
+ *                 兼容单精度浮点 (FOC_USE_FLOAT=1) 与 IQ 定点 (FOC_USE_FLOAT=0)
  */
 
 #include "observer/linear_hall.h"
@@ -47,21 +47,24 @@ static foc_err_t lhall_ops_init(void *ctx)
 static void lhall_ops_reset(void *ctx, foc_real_t init_elec_angle)
 {
 	foc_linear_hall_t *lh = (foc_linear_hall_t *)ctx;
+	foc_real_t ang;
 
 	if (lh == NULL)
 		return;
-	lh->elec_angle = foc_wrap_2pi(init_elec_angle);
+	ang = foc_wrap_2pi(init_elec_angle);
+	lh->raw_elec_angle = ang;
+	lh->elec_angle = ang;
 	lh->elec_speed = FOC_ZERO;
 	lh->elec_turns = 0;
 	lh->mech_turns = 0;
-	foc_pll_reset(&lh->pll, lh->elec_angle, FOC_ZERO);
+	foc_speed_est_reset(&lh->speed_est, ang, FOC_ZERO);
 }
 
 static void lhall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t dt)
 {
 	foc_linear_hall_t *lh = (foc_linear_hall_t *)ctx;
 	uint16_t ha = 2048U, hb = 2048U, hc = 2048U;
-	foc_real_t na, nb, nc, alpha, beta, mag, raw_ang, elec_ang;
+	foc_real_t na, nb, nc, alpha, beta, mag, raw_ang, elec_ang, lead;
 
 	(void)in;
 	if (lh == NULL || dt <= FOC_ZERO)
@@ -129,23 +132,26 @@ static void lhall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real
 		elec_ang = foc_wrap_2pi(raw_ang - lh->cfg.elec_offset);
 
 	if (!lh->initialized) {
-		lh->elec_angle = elec_ang;
+		lh->raw_elec_angle = elec_ang;
 		lh->elec_turns = (elec_ang > FOC_PI) ? -1 : 0;
 		lh->mech_turns = 0;
-		foc_pll_reset(&lh->pll, elec_ang, FOC_ZERO);
+		foc_speed_est_reset(&lh->speed_est, elec_ang, FOC_ZERO);
+		lh->elec_speed = FOC_ZERO;
 		lh->initialized = true;
 	} else {
-		foc_real_t diff = elec_ang - lh->elec_angle;
+		foc_real_t diff = elec_ang - lh->raw_elec_angle;
 
 		if (diff > FOC_PI)
 			lh->elec_turns--;
 		else if (diff < -FOC_PI)
 			lh->elec_turns++;
-		lh->elec_angle = elec_ang;
-		foc_pll_step_angle(&lh->pll, elec_ang, dt);
+		lh->raw_elec_angle = elec_ang;
+		lh->elec_speed = foc_speed_est_step(&lh->speed_est, elec_ang, dt);
 	}
 
-	lh->elec_speed = lh->pll.speed;
+	lead = (lh->cfg.phase_lead_s > FOC_ZERO) ? foc_mul(lh->elec_speed, lh->cfg.phase_lead_s)
+						 : FOC_ZERO;
+	lh->elec_angle = foc_wrap_2pi(lh->raw_elec_angle + lead);
 
 	/* 由累计电周期数推算机械圈数与机械角度（单线性霍尔无外置编码器时使用） */
 	if (lh->cfg.pole_pairs > 0U) {
@@ -158,8 +164,8 @@ static void lhall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real
 			q--;
 		}
 		lh->mech_turns = q;
-		lh->mech_angle = foc_div(foc_mul(FOC_FROM_INT(rem), FOC_TWO_PI) + lh->elec_angle,
-					 FOC_FROM_INT(pp));
+		lh->mech_angle = foc_div(
+		    foc_mul(FOC_FROM_INT(rem), FOC_TWO_PI) + lh->raw_elec_angle, FOC_FROM_INT(pp));
 	}
 }
 
@@ -217,8 +223,20 @@ void foc_linear_hall_default_cfg(foc_linear_hall_cfg_t *cfg)
 	cfg->pole_pairs = 7U;
 	cfg->direction = 1;
 	cfg->elec_offset = FOC_ZERO;
-	cfg->pll_bw_hz = FOC_R(80.0);
 	cfg->max_elec_speed = FOC_R(1500.0);
+	cfg->phase_lead_s = FOC_ZERO;
+
+	/* 面向线性霍尔电角度（含 ADC 噪声与空间谐波）的默认全速域测速参数 */
+	foc_speed_est_default_cfg(&cfg->speed_cfg);
+	cfg->speed_cfg.bw_low_hz = FOC_R(12.0);
+	cfg->speed_cfg.bw_high_hz = FOC_R(100.0);
+	cfg->speed_cfg.speed_low_th = FOC_R(25.0);
+	cfg->speed_cfg.speed_high_th = FOC_R(250.0);
+	cfg->speed_cfg.err_boost_th = FOC_R(0.03);
+	cfg->speed_cfg.err_boost_span = FOC_R(0.25);
+	cfg->speed_cfg.mt_min_angle = FOC_R(0.015);
+	cfg->speed_cfg.max_speed = cfg->max_elec_speed;
+
 	cfg->range_a[0] = 1024U;
 	cfg->range_a[1] = 3072U;
 	cfg->range_b[0] = 1024U;
@@ -231,13 +249,18 @@ void foc_linear_hall_default_cfg(foc_linear_hall_cfg_t *cfg)
 
 foc_err_t foc_linear_hall_init(foc_linear_hall_t *lh, const foc_linear_hall_cfg_t *cfg)
 {
+	foc_speed_est_cfg_t scfg;
+
 	if (lh == NULL || cfg == NULL)
 		return FOC_ERR_INVALID_ARG;
 	memset(lh, 0, sizeof(*lh));
 	lh->cfg = *cfg;
 	if (lh->cfg.direction == 0)
 		lh->cfg.direction = 1;
-	foc_pll_init(&lh->pll, lh->cfg.pll_bw_hz, FOC_R(0.7071), lh->cfg.max_elec_speed);
+	scfg = lh->cfg.speed_cfg;
+	if (lh->cfg.max_elec_speed > FOC_ZERO)
+		scfg.max_speed = lh->cfg.max_elec_speed;
+	foc_speed_est_init(&lh->speed_est, &scfg);
 	return lhall_ops_init(lh);
 }
 

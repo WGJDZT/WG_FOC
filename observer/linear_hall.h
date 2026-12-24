@@ -1,13 +1,14 @@
 /*
- * linear_hall.h - 线性霍尔电角度解算模块（支持三路 120 度与两路 90 度方案）
+ * linear_hall.h - 线性霍尔电角度与全速域转速解算模块（支持三路 120 度与两路 90 度方案）
  */
 
 #ifndef WG_FOC_LINEAR_HALL_H
 #define WG_FOC_LINEAR_HALL_H
 
-#include "hal/hal_encoder.h"
 #include "core/math_util.h"
+#include "hal/hal_encoder.h"
 #include "observer/sensor_if.h"
+#include "observer/speed_est.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,13 +26,14 @@ typedef struct {
 	uint8_t pole_pairs;	   /* 电机极对数 */
 	int8_t direction;	   /* 方向：+1 或 -1 */
 	foc_real_t elec_offset;	   /* 电角度零偏 (rad) */
-	foc_real_t pll_bw_hz;	   /* 角度/速度跟踪 PLL 带宽 (Hz) */
-	foc_real_t max_elec_speed; /* PLL 电角速度限幅 (rad/s) */
-	uint16_t range_a[2];	   /* Hall A 标定范围 [min, max] */
-	uint16_t range_b[2];	   /* Hall B 标定范围 [min, max] */
-	uint16_t range_c[2];	   /* Hall C 标定范围 [min, max] */
-	foc_real_t mag_min;	   /* 合成矢量幅值下限（断线/丢磁检测） */
-	foc_real_t mag_max;	   /* 合成矢量幅值上限 */
+	foc_real_t max_elec_speed; /* 电角速度限幅 (rad/s) */
+	foc_real_t phase_lead_s; /* 可选高速 ADC/PWM 延迟超前补偿时间 (s)，默认 0 */
+	foc_speed_est_cfg_t speed_cfg; /* 全速域自适应速度解算器配置（电角度尺度） */
+	uint16_t range_a[2];	       /* Hall A 标定范围 [min, max] */
+	uint16_t range_b[2];	       /* Hall B 标定范围 [min, max] */
+	uint16_t range_c[2];	       /* Hall C 标定范围 [min, max] */
+	foc_real_t mag_min;	       /* 合成矢量幅值下限（断线/丢磁检测） */
+	foc_real_t mag_max;	       /* 合成矢量幅值上限 */
 } foc_linear_hall_cfg_t;
 
 typedef struct {
@@ -41,13 +43,14 @@ typedef struct {
 	uint16_t raw_a;
 	uint16_t raw_b;
 	uint16_t raw_c;
-	foc_real_t hall_angle; /* 未加零偏的原始磁角度 [0, 2*pi) (rad) */
-	foc_real_t elec_angle; /* 补偿方向与零偏后的电角度 [0, 2*pi) (rad) */
-	foc_real_t elec_speed; /* PLL 估算电角速度 (rad/s) */
-	foc_real_t mech_angle; /* 累计换算的机械单圈角 [0, 2*pi) (rad) */
-	int32_t mech_turns;    /* 累计机械圈数 */
-	int32_t elec_turns;    /* 累计电周期数 */
-	foc_pll_t pll;
+	foc_real_t hall_angle;	   /* 未加零偏的原始磁角度 [0, 2*pi) (rad) */
+	foc_real_t raw_elec_angle; /* 未加超前补偿的电角度（用于无抖动跨圈计数） */
+	foc_real_t elec_angle; /* 补偿方向、零偏与超前后的最终电角度 [0, 2*pi) (rad) */
+	foc_real_t elec_speed;	   /* 全速域估算电角速度 (rad/s) */
+	foc_real_t mech_angle;	   /* 累计换算的机械单圈角 [0, 2*pi) (rad) */
+	int32_t mech_turns;	   /* 累计机械圈数 */
+	int32_t elec_turns;	   /* 累计电周期数 */
+	foc_speed_est_t speed_est; /* 低/中/高速自适应速度解算器（跟踪电角度） */
 
 	/* 在线量程自动标定状态（对应 KPCD hall_cali） */
 	bool cali_active;

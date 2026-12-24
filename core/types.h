@@ -61,12 +61,16 @@ static inline foc_real_t foc_mul(foc_real_t a, foc_real_t b)
 
 static inline foc_real_t foc_div(foc_real_t a, foc_real_t b)
 {
-	int64_t num;
+	int64_t q;
 
 	if (b == 0)
 		return (a >= 0) ? INT32_MAX : INT32_MIN;
-	num = ((int64_t)a) << FOC_FIXED_Q;
-	return (foc_real_t)(num / (int64_t)b);
+	q = (((int64_t)a) << FOC_FIXED_Q) / (int64_t)b;
+	if (q > INT32_MAX)
+		return INT32_MAX;
+	if (q < INT32_MIN)
+		return INT32_MIN;
+	return (foc_real_t)q;
 }
 #endif /* FOC_USE_FLOAT */
 

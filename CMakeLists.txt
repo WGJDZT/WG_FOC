@@ -19,6 +19,7 @@ set(WG_FOC_SOURCES
     core/speed_pos_loop.c
     core/fsm.c
     core/controller.c
+    observer/speed_est.c
     observer/encoder.c
     observer/hall.c
     observer/linear_hall.c
