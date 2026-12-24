@@ -40,6 +40,30 @@ void foc_traj_set_jerk(foc_traj_t *traj, float max_jerk_rad_s3)
 		traj->max_jerk_ms = FOC_ZERO;
 }
 
+/*
+ * 计算从 (v1 >= 0, a = 0) 按最大减速度 a_d 与最大加加速度 J (= 1000 * j_ms)
+ * 无超调刹停至 (v = 0, a = 0) 所需的精确制动距离（兼容三角形与梯形减速度段，零浮点）。
+ */
+static foc_real_t scurve_stop_dist(foc_real_t v1, foc_real_t a_d, foc_real_t j_ms)
+{
+	foc_real_t t_j_ms, t_j_s, v_tri;
+
+	if (v1 <= FOC_ZERO || a_d <= FOC_ZERO || j_ms <= FOC_ZERO)
+		return FOC_ZERO;
+
+	t_j_ms = foc_clamp(foc_div(a_d, j_ms), FOC_ZERO, FOC_R(1000.0));
+	t_j_s = foc_mul(t_j_ms, FOC_R(0.001));
+	v_tri = foc_mul(a_d, t_j_s); /* 刚好触及最大减速度的临界速度 a_d^2 / J */
+
+	if (v1 >= v_tri) {
+		/* 梯形减速度段：d = 0.5 * v1 * (v1 / a_d + a_d / J) */
+		foc_real_t t_dec = foc_div(v1, a_d);
+		return foc_mul(FOC_HALF, foc_mul(v1, t_dec + t_j_s));
+	}
+	/* 短行程三角形减速度段：d = v1 * sqrt(v1 / J) */
+	return foc_mul(v1, foc_sqrt(foc_mul(foc_div(v1, j_ms), FOC_R(0.001))));
+}
+
 void foc_traj_step(foc_traj_t *traj, const foc_pos_t *target_pos, foc_real_t dt)
 {
 	foc_real_t err, dist, dir, v_stop, v_des, dv, accel, max_dv, applied_dv;
@@ -58,27 +82,87 @@ void foc_traj_step(foc_traj_t *traj, const foc_pos_t *target_pos, foc_real_t dt)
 	dist = foc_abs(err);
 	dir = foc_sign(err);
 
-	/* 按剩余制动距离计算期望速度：v_stop = sqrt(2) * sqrt(a_decel * dist)，防定点乘积溢出 */
-	v_stop = foc_sqrt_mul(traj->max_decel, dist);
-	if (v_stop >= traj->max_vel)
-		v_des = foc_mul(dir, traj->max_vel);
-	else
-		v_des =
-		    foc_mul(dir, foc_clamp(foc_mul(FOC_SQRT2, v_stop), FOC_ZERO, traj->max_vel));
-
-	dv = v_des - traj->vel;
-	accel = (foc_abs(v_des) > foc_abs(traj->vel)) ? traj->max_accel : traj->max_decel;
-
 	if (traj->max_jerk_ms > FOC_ZERO) {
-		/* S 型加加速度受限规划：平滑斜坡过渡加速度，消除起停冲击（零浮点） */
-		foc_real_t a_des = foc_clamp(foc_div(dv, dt), -accel, accel);
+		/*
+		 * 精确 S 型加加速度受限规划（7 段式在线无超调，零浮点）：
+		 * 1. 计算从当前 (v_toward, a_toward) 立刻刹停所需的精确距离 d_stop；
+		 * 2. 若 d_stop >= dist 则进入制动相 (v_des = 0)，否则向巡航速度推进；
+		 * 3. 通过 v_pred = v + 0.5*a*(|a|/J) 提前退坡加速度至 0，消除速度与位置超调。
+		 */
+		foc_real_t v_toward = foc_mul(traj->vel, dir);
+		foc_real_t a_toward = foc_mul(traj->accel, dir);
 		foc_real_t max_da = foc_mul(traj->max_jerk_ms, foc_mul(FOC_R(1000.0), dt));
+		foc_real_t t_a_ms, dv_ramp, v_pred, v_err, a_step;
+		bool must_brake = false;
 
-		traj->accel += foc_clamp(a_des - traj->accel, -max_da, max_da);
+		if (v_toward > FOC_ZERO) {
+			if (a_toward >= FOC_ZERO) {
+				foc_real_t t0_s =
+				    foc_mul(foc_clamp(foc_div(a_toward, traj->max_jerk_ms),
+						      FOC_ZERO, FOC_R(1000.0)),
+					    FOC_R(0.001));
+				foc_real_t v1 =
+				    v_toward + foc_mul(FOC_HALF, foc_mul(a_toward, t0_s));
+				foc_real_t d0 =
+				    foc_mul(t0_s, v_toward + foc_mul(FOC_R(0.3333333),
+								     foc_mul(a_toward, t0_s)));
+				foc_real_t d_stop =
+				    d0 + scurve_stop_dist(v1, traj->max_decel, traj->max_jerk_ms);
+				must_brake = (d_stop >= dist);
+			} else {
+				foc_real_t a_abs = -a_toward;
+				foc_real_t tr_s =
+				    foc_mul(foc_clamp(foc_div(a_abs, traj->max_jerk_ms), FOC_ZERO,
+						      FOC_R(1000.0)),
+					    FOC_R(0.001));
+				foc_real_t vr = v_toward - foc_mul(FOC_HALF, foc_mul(a_abs, tr_s));
+
+				if (vr <= FOC_ZERO) {
+					must_brake = true;
+				} else {
+					foc_real_t dr =
+					    foc_mul(tr_s, v_toward - foc_mul(FOC_R(0.3333333),
+									     foc_mul(a_abs, tr_s)));
+					foc_real_t d_stop =
+					    dr + scurve_stop_dist(vr, traj->max_decel,
+								  traj->max_jerk_ms);
+					must_brake = (d_stop >= dist);
+				}
+			}
+		}
+
+		v_des = must_brake ? FOC_ZERO : foc_mul(dir, traj->max_vel);
+		dv = v_des - traj->vel;
+		accel = (foc_abs(v_des) > foc_abs(traj->vel)) ? traj->max_accel : traj->max_decel;
+
+		t_a_ms = foc_clamp(foc_div(foc_abs(traj->accel), traj->max_jerk_ms), FOC_ZERO,
+				   FOC_R(1000.0));
+		dv_ramp = foc_mul(FOC_HALF, foc_mul(traj->accel, foc_mul(t_a_ms, FOC_R(0.001))));
+		v_pred = traj->vel + dv_ramp;
+		v_err = v_des - v_pred;
+
+		if (foc_abs(v_err) <= foc_mul(max_da, dt)) {
+			foc_real_t a_des = foc_clamp(foc_div(dv, dt), -accel, accel);
+			a_step = foc_clamp(a_des - traj->accel, -max_da, max_da);
+		} else if (v_err > FOC_ZERO) {
+			a_step = max_da;
+		} else {
+			a_step = -max_da;
+		}
+		traj->accel = foc_clamp(traj->accel + a_step, -accel, accel);
 		traj->vel =
 		    foc_clamp(traj->vel + foc_mul(traj->accel, dt), -traj->max_vel, traj->max_vel);
 	} else {
-		/* 传统梯形速度规划 */
+		/* 传统梯形速度规划：按剩余制动距离计算期望速度，防定点乘积溢出 */
+		v_stop = foc_sqrt_mul(traj->max_decel, dist);
+		if (v_stop >= traj->max_vel)
+			v_des = foc_mul(dir, traj->max_vel);
+		else
+			v_des = foc_mul(
+			    dir, foc_clamp(foc_mul(FOC_SQRT2, v_stop), FOC_ZERO, traj->max_vel));
+
+		dv = v_des - traj->vel;
+		accel = (foc_abs(v_des) > foc_abs(traj->vel)) ? traj->max_accel : traj->max_decel;
 		max_dv = foc_mul(accel, dt);
 		applied_dv = foc_clamp(dv, -max_dv, max_dv);
 		traj->vel += applied_dv;
