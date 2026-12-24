@@ -70,6 +70,16 @@ extern "C" {
 #define FOC_ENABLE_DECOUPLING 1
 #endif
 
+/* 死区/静摩擦/齿槽转矩补偿模块开关 */
+#ifndef FOC_ENABLE_COMP
+#define FOC_ENABLE_COMP 1
+#endif
+
+/* 齿槽转矩补偿查找表点数（需为 2 的幂，默认 256 点覆盖 0..360 度机械角） */
+#ifndef FOC_ANTICOG_LUT_SIZE
+#define FOC_ANTICOG_LUT_SIZE 256U
+#endif
+
 /* 高速波形上报模块开关 */
 #ifndef FOC_ENABLE_SCOPE
 #define FOC_ENABLE_SCOPE 1

@@ -306,6 +306,16 @@ static void apply_reg_write_side_effects(foc_protocol_t *p, uint16_t offset, siz
 		(void)foc_clear_fault(m);
 	}
 
+	/* 消齿槽转矩配置同步 (0x00E0..0x00E6) */
+	if (range_overlaps(offset, len, KPCD_REG_ANTICOG_EN, 8U)) {
+		uint16_t max_iq_cnt = rd_u16(&p->reg_mem[KPCD_REG_ANTICOG_MAX_IQ]);
+
+		m->comp.anticog.enabled = (p->reg_mem[KPCD_REG_ANTICOG_EN] != 0U);
+		m->comp.anticog.max_iq = FOC_FROM_FLOAT((float)max_iq_cnt * cur_scale);
+		m->comp.anticog.ratio_vq = rd_u16(&p->reg_mem[KPCD_REG_ANTICOG_RATIO_VQ]);
+		wr_u16(&p->reg_mem[KPCD_REG_ANTICOG_CRC], m->comp.anticog.table_crc);
+	}
+
 	/* 位置设零 (0x80) 与编码器电角度零偏校准 (0x01) */
 	if (range_overlaps(offset, len, KPCD_REG_POS_CALI, 1U)) {
 		uint8_t cmd = p->reg_mem[KPCD_REG_POS_CALI];

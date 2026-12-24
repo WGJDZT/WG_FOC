@@ -5,6 +5,7 @@
 #ifndef WG_FOC_CONTROLLER_H
 #define WG_FOC_CONTROLLER_H
 
+#include "foc_comp.h"
 #include "foc_current_loop.h"
 #include "foc_fault.h"
 #include "foc_fsm.h"
@@ -44,6 +45,7 @@ typedef struct {
 	foc_sensor_if_t sensor;
 
 	foc_svpwm_cfg_t svpwm_cfg;
+	foc_comp_t comp; /* 死区/静摩擦/齿槽转矩补偿上下文 */
 	foc_current_loop_t current_loop;
 	foc_speed_pos_loop_t speed_pos_loop;
 	foc_fsm_t fsm;

@@ -50,30 +50,34 @@ extern "C" {
 #define KPCD_IAP_CMD_WRITE_NR (0xA0U)
 
 /* KPCD FOC Servo 寄存器字节偏移表（对应协议 4.1 与 4.2 节） */
-#define KPCD_REG_MAGIC_CODE (0x0000U)	   /* u16: 固定魔数 0x4B50 */
-#define KPCD_REG_CONF_VER (0x0002U)	   /* u16: 寄存器表版本号 */
-#define KPCD_REG_CONF_FROM (0x0004U)	   /* u8 (R): 配置来源标志 */
-#define KPCD_REG_DO_REBOOT (0x0005U)	   /* u8: 1=重启进 BL, 2=重启进 APP */
-#define KPCD_REG_KEEP_BL (0x0006U)	   /* u8: 保持在 Bootloader */
-#define KPCD_REG_SAVE_CONF (0x0007U)	   /* u8: 写 1 保存配置到 Flash */
-#define KPCD_REG_MAC (0x000FU)		   /* u8: 从机单播地址 */
-#define KPCD_REG_BAUD_RATE (0x0010U)	   /* u32: 串口波特率 (bps) */
-#define KPCD_REG_DBG_EN (0x0030U)	   /* u8: 调试打印使能等级 */
-#define KPCD_REG_DBG_RAW_EN (0x0031U)	   /* u8: 波形调试上报使能 */
-#define KPCD_REG_DBG_RAW (0x0032U)	   /* {u16,u16}[6]: 波形数据源 */
-#define KPCD_REG_QXCHG_MCAST (0x0060U)	   /* {u16,u8}: 组播快速读写偏移与长度 */
-#define KPCD_REG_QXCHG_SET (0x0064U)	   /* {u16,u16}[4]: 快速写目标寄存器列表 */
-#define KPCD_REG_QXCHG_RET (0x0074U)	   /* {u16,u16}[5]: 快速读返回寄存器列表 */
-#define KPCD_REG_NOMINAL_VOLTAGE (0x00A0U) /* u16: 额定工作电压 (0.1 V) */
-#define KPCD_REG_CUR_SCALE (0x00A4U)	   /* f32 (R): 电流 counts 转安培系数 */
-#define KPCD_REG_HALL_CALI (0x00B0U)	   /* u8: 为 1 校准线性霍尔数值范围 */
-#define KPCD_REG_HALL_A_RANGE (0x00B2U)	   /* u16[2]: Hall A 标定范围 [min, max] */
-#define KPCD_REG_HALL_B_RANGE (0x00B6U)	   /* u16[2]: Hall B 标定范围 [min, max] */
-#define KPCD_REG_HALL_C_RANGE (0x00BAU)	   /* u16[2]: Hall C 标定范围 [min, max] */
-#define KPCD_REG_BIAS_ENCODER (0x00F2U)	   /* u16: 编码器电角度零偏 (counts) */
-#define KPCD_REG_BIAS_POS (0x00F4U)	   /* i32: 输出轴位置零偏 (counts) */
-#define KPCD_REG_POS_IN_MIN (0x00F8U)	   /* i32: 输入位置限幅下限 (counts) */
-#define KPCD_REG_POS_IN_MAX (0x00FCU)	   /* i32: 输入位置限幅上限 (counts) */
+#define KPCD_REG_MAGIC_CODE (0x0000U)	    /* u16: 固定魔数 0x4B50 */
+#define KPCD_REG_CONF_VER (0x0002U)	    /* u16: 寄存器表版本号 */
+#define KPCD_REG_CONF_FROM (0x0004U)	    /* u8 (R): 配置来源标志 */
+#define KPCD_REG_DO_REBOOT (0x0005U)	    /* u8: 1=重启进 BL, 2=重启进 APP */
+#define KPCD_REG_KEEP_BL (0x0006U)	    /* u8: 保持在 Bootloader */
+#define KPCD_REG_SAVE_CONF (0x0007U)	    /* u8: 写 1 保存配置到 Flash */
+#define KPCD_REG_MAC (0x000FU)		    /* u8: 从机单播地址 */
+#define KPCD_REG_BAUD_RATE (0x0010U)	    /* u32: 串口波特率 (bps) */
+#define KPCD_REG_DBG_EN (0x0030U)	    /* u8: 调试打印使能等级 */
+#define KPCD_REG_DBG_RAW_EN (0x0031U)	    /* u8: 波形调试上报使能 */
+#define KPCD_REG_DBG_RAW (0x0032U)	    /* {u16,u16}[6]: 波形数据源 */
+#define KPCD_REG_QXCHG_MCAST (0x0060U)	    /* {u16,u8}: 组播快速读写偏移与长度 */
+#define KPCD_REG_QXCHG_SET (0x0064U)	    /* {u16,u16}[4]: 快速写目标寄存器列表 */
+#define KPCD_REG_QXCHG_RET (0x0074U)	    /* {u16,u16}[5]: 快速读返回寄存器列表 */
+#define KPCD_REG_NOMINAL_VOLTAGE (0x00A0U)  /* u16: 额定工作电压 (0.1 V) */
+#define KPCD_REG_CUR_SCALE (0x00A4U)	    /* f32 (R): 电流 counts 转安培系数 */
+#define KPCD_REG_HALL_CALI (0x00B0U)	    /* u8: 为 1 校准线性霍尔数值范围 */
+#define KPCD_REG_HALL_A_RANGE (0x00B2U)	    /* u16[2]: Hall A 标定范围 [min, max] */
+#define KPCD_REG_HALL_B_RANGE (0x00B6U)	    /* u16[2]: Hall B 标定范围 [min, max] */
+#define KPCD_REG_HALL_C_RANGE (0x00BAU)	    /* u16[2]: Hall C 标定范围 [min, max] */
+#define KPCD_REG_ANTICOG_EN (0x00E0U)	    /* u8: 为 1 启用消齿槽转矩功能 */
+#define KPCD_REG_ANTICOG_MAX_IQ (0x00E2U)   /* u16: 齿槽转矩表最大 Iq 值 (counts) */
+#define KPCD_REG_ANTICOG_RATIO_VQ (0x00E4U) /* u16: 齿槽转矩表 Iq/Vq 标定比值 */
+#define KPCD_REG_ANTICOG_CRC (0x00E6U)	    /* u16: 齿槽转矩表 CRC16 校验 */
+#define KPCD_REG_BIAS_ENCODER (0x00F2U)	    /* u16: 编码器电角度零偏 (counts) */
+#define KPCD_REG_BIAS_POS (0x00F4U)	    /* i32: 输出轴位置零偏 (counts) */
+#define KPCD_REG_POS_IN_MIN (0x00F8U)	    /* i32: 输入位置限幅下限 (counts) */
+#define KPCD_REG_POS_IN_MAX (0x00FCU)	    /* i32: 输入位置限幅上限 (counts) */
 
 #define KPCD_REG_OCP_FAST (0x0120U)	/* u16: 快速过流保护阈值 (counts) */
 #define KPCD_REG_OCP_SLOW (0x0122U)	/* u16: 慢速过流保护阈值 (counts) */

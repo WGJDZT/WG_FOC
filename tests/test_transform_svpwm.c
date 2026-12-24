@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "foc_comp.h"
 #include "foc_math.h"
 #include "foc_pid.h"
 #include "foc_svpwm.h"
@@ -151,12 +152,54 @@ static void test_pid_step_response(void)
 	check_near(y, 1.0f, 2e-2f, "PID 阶跃稳态跟踪");
 }
 
+static void test_compensation_algorithms(void)
+{
+	foc_comp_t comp;
+	foc_svpwm_cfg_t svpwm_cfg;
+	foc_pwm_duty_t duty = {FOC_HALF, FOC_HALF, FOC_HALF};
+	foc_abc_t i_abc = {FOC_R(2.0), FOC_R(-2.0), FOC_ZERO};
+	int8_t cog_lut[FOC_ANTICOG_LUT_SIZE];
+	size_t i;
+	foc_real_t iq_f, iq_c;
+
+	foc_comp_init(&comp);
+	foc_svpwm_default_cfg(&svpwm_cfg);
+
+	/* 1. 死区补偿：500 ns @ 20 kHz => 占空比补偿 0.01 */
+	foc_comp_set_deadtime(&comp, &svpwm_cfg, true, 500.0f, 20000.0f, FOC_R(0.2));
+	foc_svpwm_deadtime_comp(&svpwm_cfg, &i_abc, &duty);
+	check_near(FOC_TO_FLOAT(duty.ta), 0.51f, 2e-3f, "死区补偿正电流增量");
+	check_near(FOC_TO_FLOAT(duty.tb), 0.49f, 2e-3f, "死区补偿负电流减量");
+	check_near(FOC_TO_FLOAT(duty.tc), 0.50f, 2e-3f, "死区补偿零电流无跳变");
+
+	/* 2. 静摩擦 + 库仑 + 粘滞摩擦补偿 */
+	foc_comp_set_friction(&comp, true, FOC_R(0.6), FOC_R(0.3), FOC_R(0.01), FOC_R(0.5));
+	iq_f = foc_comp_calc_friction_iq(&comp.friction, FOC_ZERO, FOC_R(1.0));
+	check_near(FOC_TO_FLOAT(iq_f), 0.6f, 2e-2f, "静止意图正向启动静摩擦突破前馈");
+	iq_f = foc_comp_calc_friction_iq(&comp.friction, FOC_R(10.0), FOC_ZERO);
+	check_near(FOC_TO_FLOAT(iq_f), 0.4f, 2e-2f, "运动状态库仑+粘滞摩擦前馈");
+
+	/* 3. 齿槽转矩查找表与单圈线性插值 */
+	for (i = 0U; i < FOC_ANTICOG_LUT_SIZE; i++) {
+		float ang = (float)i * 6.2831853f / (float)FOC_ANTICOG_LUT_SIZE;
+
+		cog_lut[i] = (int8_t)lrintf(127.0f * sinf(ang));
+	}
+	foc_comp_anticog_set_table(&comp.anticog, cog_lut, sizeof(cog_lut), FOC_R(1.0));
+	comp.anticog.enabled = true;
+	iq_c = foc_comp_calc_anticog_iq(&comp.anticog, FOC_HALF_PI);
+	check_near(FOC_TO_FLOAT(iq_c), 1.0f, 3e-2f, "齿槽补偿 pi/2 峰值插值");
+	iq_c = foc_comp_calc_anticog_iq(&comp.anticog, FOC_R(4.71238898));
+	check_near(FOC_TO_FLOAT(iq_c), -1.0f, 3e-2f, "齿槽补偿 3*pi/2 谷值插值");
+}
+
 int main(void)
 {
 	test_trig_and_wrap();
 	test_clarke_park_invertibility();
 	test_svpwm_sectors_and_line_voltage();
 	test_pid_step_response();
+	test_compensation_algorithms();
 
 	if (g_failures == 0) {
 		printf("PASS: test_transform_svpwm [FOC_USE_FLOAT=%d]\n", FOC_USE_FLOAT);

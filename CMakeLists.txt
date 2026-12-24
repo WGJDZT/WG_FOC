@@ -14,6 +14,7 @@ set(WG_FOC_SOURCES
     core/foc_transform.c
     core/foc_svpwm.c
     core/foc_pid.c
+    core/foc_comp.c
     core/foc_current_loop.c
     core/foc_speed_pos_loop.c
     core/foc_fsm.c

@@ -65,6 +65,7 @@ foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg)
 	m->hal_adc = cfg->hal_adc;
 	m->sensor = cfg->sensor;
 
+	foc_comp_init(&m->comp);
 	foc_current_loop_init(&m->current_loop);
 	foc_current_loop_auto_tune(&m->current_loop, &m->param, FOC_R(500.0));
 	if (m->param.v_max > FOC_ZERO)
@@ -229,9 +230,16 @@ void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 		if (m->mode == FOC_MODE_VOLTAGE_DQ) {
 			m->tel.u_dq = m->target_u_dq;
 		} else {
-			foc_current_loop_step(&m->current_loop, &m->param, &m->tel.i_dq_ref,
-					      &m->tel.i_dq, m->tel.elec_speed, m->tel.v_bus, dt,
-					      &m->tel.u_dq);
+			foc_dq_t i_ref_eff = m->tel.i_dq_ref;
+#if FOC_ENABLE_COMP
+			foc_real_t iq_ff = foc_comp_calc_total_iq_ff(
+			    &m->comp, m->tel.mech_angle, m->tel.mech_speed, m->tel.i_dq_ref.q);
+
+			i_ref_eff.q =
+			    foc_clamp(i_ref_eff.q + iq_ff, -m->param.i_max, m->param.i_max);
+#endif
+			foc_current_loop_step(&m->current_loop, &m->param, &i_ref_eff, &m->tel.i_dq,
+					      m->tel.elec_speed, m->tel.v_bus, dt, &m->tel.u_dq);
 		}
 		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
 	}
