@@ -87,6 +87,11 @@ extern "C" {
 #define FOC_ENABLE_DECOUPLING 1
 #endif
 
+/* 电压裕度弱磁控制（Field Weakening）开关（默认关闭，高速拓速场景置 1 启用） */
+#ifndef FOC_ENABLE_FIELD_WEAKENING
+#define FOC_ENABLE_FIELD_WEAKENING 0
+#endif
+
 /* 死区/静摩擦/齿槽转矩补偿模块开关 */
 #ifndef FOC_ENABLE_COMP
 #define FOC_ENABLE_COMP 1

@@ -60,6 +60,19 @@ static void hall_on_sector_edge(foc_hall_t *h, foc_real_t d_angle)
 	foc_real_t edge_dt = h->time_since_edge_s;
 	foc_real_t spd_1, spd_est;
 
+	/* 若底层提供微秒级硬件输入捕获间隔，优先采用以消除高速快环 dt 量化误差（快环零浮点） */
+	if (h->cfg.hal.ops != NULL && h->cfg.hal.ops->read_hall_period_us != NULL) {
+		uint32_t per_us = h->cfg.hal.ops->read_hall_period_us(h->cfg.hal.ctx);
+
+		if (per_us > 0U) {
+#if FOC_USE_FLOAT
+			edge_dt = (foc_real_t)per_us * 1e-6f;
+#else
+			edge_dt = (foc_real_t)((((uint64_t)per_us) << FOC_FIXED_Q) / 1000000ULL);
+#endif
+		}
+	}
+
 	if (edge_dt < FOC_R(0.00005))
 		return;
 

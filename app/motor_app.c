@@ -189,6 +189,8 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 		enc_cfg.pole_pairs = app->params.pole_pairs;
 		enc_cfg.direction = app->params.encoder_dir;
 		enc_cfg.elec_offset = FOC_FROM_FLOAT(app->params.elec_offset);
+		/* 默认启用 1.5 拍数字控制延迟超前补偿（0.5 拍采样 + 1.0 拍 PWM 影子寄存器更新） */
+		enc_cfg.phase_lead_s = FOC_FROM_FLOAT(1.5f / fast_hz);
 		err = foc_encoder_init(&app->encoder, &enc_cfg);
 		if (err != FOC_OK)
 			return err;
