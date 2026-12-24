@@ -54,9 +54,15 @@ typedef int32_t foc_real_t;
 
 static inline foc_real_t foc_mul(foc_real_t a, foc_real_t b)
 {
-	int64_t prod = (int64_t)a * (int64_t)b;
+	int64_t prod = ((int64_t)a * (int64_t)b) >> FOC_FIXED_Q;
 
-	return (foc_real_t)(prod >> FOC_FIXED_Q);
+#if FOC_FIXED_SATURATE
+	if (prod > INT32_MAX)
+		return INT32_MAX;
+	if (prod < INT32_MIN)
+		return INT32_MIN;
+#endif
+	return (foc_real_t)prod;
 }
 
 static inline foc_real_t foc_div(foc_real_t a, foc_real_t b)

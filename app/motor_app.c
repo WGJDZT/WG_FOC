@@ -232,6 +232,7 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 
 	/* 装配 KPCD Rev4.4 协议并默认绑定保存/校准回调与传感器句柄 */
 	foc_protocol_init(&app->proto, hw->comm, &app->motor);
+	kpcd_regmap_sync_config_from_motor(&app->proto.regmap);
 	app->proto.regmap.mem[KPCD_REG_CONF_FROM] = conf_from;
 	if (hw->elec_sensor_type == FOC_ELEC_SENSOR_LINEAR_HALL)
 		foc_protocol_set_linear_hall(&app->proto, &app->linear_hall);

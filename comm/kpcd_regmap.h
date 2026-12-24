@@ -165,6 +165,9 @@ void kpcd_regmap_read_default(uint16_t offset, uint8_t *out, size_t len);
 /* 将电机实时遥测与故障标志原子同步至只读寄存器区 */
 void kpcd_regmap_sync_from_motor(kpcd_regmap_t *rm);
 
+/* 将控制器当前生效的环路增益、限幅与保护配置反向同步至寄存器镜像（启动/校准后调用） */
+void kpcd_regmap_sync_config_from_motor(kpcd_regmap_t *rm);
+
 /* 将上位机写入的寄存器变更生效到控制器与平台钩子 */
 void kpcd_regmap_apply_write(kpcd_regmap_t *rm, uint16_t offset, size_t len);
 

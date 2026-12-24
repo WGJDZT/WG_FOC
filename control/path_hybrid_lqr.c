@@ -147,6 +147,20 @@ void foc_ctrl_path_set_current_gains(foc_ctrl_path_t *path, bool is_q_axis, foc_
 		foc_pid_set_gains(&path->current_loop.pid_id, kp, ki, FOC_ZERO);
 }
 
+void foc_ctrl_path_get_current_gains(const foc_ctrl_path_t *path, bool is_q_axis, foc_real_t *kp,
+				     foc_real_t *ki)
+{
+	const foc_pid_t *pid;
+
+	if (path == NULL)
+		return;
+	pid = is_q_axis ? &path->current_loop.pid_iq : &path->current_loop.pid_id;
+	if (kp != NULL)
+		*kp = pid->kp;
+	if (ki != NULL)
+		*ki = pid->ki;
+}
+
 void foc_ctrl_path_set_current_vlimit(foc_ctrl_path_t *path, foc_real_t v_abs_limit)
 {
 	if (path == NULL)

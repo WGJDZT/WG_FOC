@@ -281,6 +281,62 @@ void kpcd_regmap_sync_from_motor(kpcd_regmap_t *rm)
 	sync_electrical_and_hall_regs(rm, &tel);
 }
 
+void kpcd_regmap_sync_config_from_motor(kpcd_regmap_t *rm)
+{
+	const foc_motor_t *m;
+	const foc_traj_t *traj;
+	foc_real_t kp = FOC_ZERO, ki = FOC_ZERO;
+	float cur_scale;
+
+	if (rm == NULL || rm->motor == NULL)
+		return;
+
+	m = rm->motor;
+	cur_scale = get_cur_scale(rm);
+
+	foc_ctrl_path_get_pos_gains(&m->ctrl, &kp, &ki);
+	kpcd_wr_f32(&rm->mem[KPCD_REG_PID_POS_KP], FOC_TO_FLOAT(kp));
+	kpcd_wr_f32(&rm->mem[KPCD_REG_PID_POS_KI], FOC_TO_FLOAT(ki));
+
+	foc_ctrl_path_get_speed_gains(&m->ctrl, &kp, &ki);
+	kpcd_wr_f32(&rm->mem[KPCD_REG_PID_SPEED_KP], FOC_TO_FLOAT(kp));
+	kpcd_wr_f32(&rm->mem[KPCD_REG_PID_SPEED_KI], FOC_TO_FLOAT(ki));
+
+	foc_ctrl_path_get_current_gains(&m->ctrl, true, &kp, &ki);
+	kpcd_wr_f32(&rm->mem[KPCD_REG_PID_IQ_KP], FOC_TO_FLOAT(kp));
+	kpcd_wr_f32(&rm->mem[KPCD_REG_PID_IQ_KI], FOC_TO_FLOAT(ki));
+
+	foc_ctrl_path_get_current_gains(&m->ctrl, false, &kp, &ki);
+	kpcd_wr_f32(&rm->mem[KPCD_REG_PID_ID_KP], FOC_TO_FLOAT(kp));
+	kpcd_wr_f32(&rm->mem[KPCD_REG_PID_ID_KI], FOC_TO_FLOAT(ki));
+
+	kpcd_wr_i16(&rm->mem[KPCD_REG_CUR_LIMIT_MIN],
+		    clamp_i16(-FOC_TO_FLOAT(m->param.i_max) / cur_scale));
+	kpcd_wr_i16(&rm->mem[KPCD_REG_CUR_LIMIT_MAX],
+		    clamp_i16(FOC_TO_FLOAT(m->param.i_max) / cur_scale));
+
+	traj = foc_ctrl_path_get_traj_const(&m->ctrl);
+	if (traj != NULL) {
+		kpcd_wr_u32(&rm->mem[KPCD_REG_TP_SPEED],
+			    (uint32_t)lrintf(FOC_TO_FLOAT(traj->max_vel) * KPCD_RAD_TO_COUNTS));
+		kpcd_wr_u32(&rm->mem[KPCD_REG_TP_ACCEL_S],
+			    (uint32_t)lrintf(FOC_TO_FLOAT(traj->max_accel) * KPCD_RAD_TO_COUNTS));
+		kpcd_wr_u32(&rm->mem[KPCD_REG_TP_ACCEL_E],
+			    (uint32_t)lrintf(FOC_TO_FLOAT(traj->max_decel) * KPCD_RAD_TO_COUNTS));
+	}
+
+	kpcd_wr_u16(&rm->mem[KPCD_REG_OCP_FAST],
+		    (uint16_t)clamp_i16(FOC_TO_FLOAT(m->monitor.cfg.i_over_limit) / cur_scale));
+	kpcd_wr_u16(&rm->mem[KPCD_REG_OCP_SLOW],
+		    (uint16_t)clamp_i16(FOC_TO_FLOAT(m->monitor.cfg.i_slow_limit) / cur_scale));
+	kpcd_wr_u16(&rm->mem[KPCD_REG_VOLTAGE_MIN],
+		    (uint16_t)clamp_i16(FOC_TO_FLOAT(m->monitor.cfg.v_bus_min) * 10.0f));
+	kpcd_wr_u16(&rm->mem[KPCD_REG_VOLTAGE_MAX],
+		    (uint16_t)clamp_i16(FOC_TO_FLOAT(m->monitor.cfg.v_bus_max) * 10.0f));
+	kpcd_wr_u16(&rm->mem[KPCD_REG_TEMP_ERR],
+		    (uint16_t)clamp_i16(FOC_TO_FLOAT(m->monitor.cfg.temp_motor_max) * 10.0f));
+}
+
 /* ==================== 寄存器写入 -> 控制器实时生效 ==================== */
 
 static int32_t clamp_pos_input(const kpcd_regmap_t *rm, int32_t pos_cnt)

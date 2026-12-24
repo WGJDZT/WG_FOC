@@ -60,6 +60,8 @@ foc_real_t foc_ctrl_path_get_pos_err(const foc_ctrl_path_t *path);
 /* 5. 路径无关的通用调参与限幅适配接口（供 KPCD 协议寄存器与掉电参数表复用） */
 void foc_ctrl_path_set_current_gains(foc_ctrl_path_t *path, bool is_q_axis, foc_real_t kp,
 				     foc_real_t ki);
+void foc_ctrl_path_get_current_gains(const foc_ctrl_path_t *path, bool is_q_axis, foc_real_t *kp,
+				     foc_real_t *ki);
 void foc_ctrl_path_set_current_vlimit(foc_ctrl_path_t *path, foc_real_t v_abs_limit);
 void foc_ctrl_path_set_speed_gains(foc_ctrl_path_t *path, foc_real_t kp, foc_real_t ki);
 void foc_ctrl_path_get_speed_gains(const foc_ctrl_path_t *path, foc_real_t *kp, foc_real_t *ki);

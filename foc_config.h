@@ -19,6 +19,11 @@ extern "C" {
 #define FOC_FIXED_Q 20
 #endif
 
+/* 定点乘法饱和保护开关：1 = 溢出钳位到 INT32_MAX/MIN 防止符号回卷，0 = 极限性能不饱和 */
+#ifndef FOC_FIXED_SATURATE
+#define FOC_FIXED_SATURATE 1
+#endif
+
 /* 应用层支持的最大电机实例数 */
 #ifndef FOC_MOTOR_NUM
 #define FOC_MOTOR_NUM 1
