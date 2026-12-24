@@ -20,8 +20,11 @@ typedef foc_path_cascade_pid_t foc_ctrl_path_t;
 #elif FOC_CTRL_PATH == FOC_CTRL_PATH_HYBRID_LQR
 #include "control/path_hybrid_lqr.h"
 typedef foc_path_hybrid_lqr_t foc_ctrl_path_t;
+#elif FOC_CTRL_PATH == FOC_CTRL_PATH_ADRC
+#include "control/path_adrc.h"
+typedef foc_path_adrc_t foc_ctrl_path_t;
 #else
-#error "不支持的 FOC_CTRL_PATH 配置，请选择 FOC_CTRL_PATH_CASCADE_PID 或 FOC_CTRL_PATH_HYBRID_LQR"
+#error "不支持的 FOC_CTRL_PATH 配置，请选择 CASCADE_PID、HYBRID_LQR 或 ADRC"
 #endif
 
 #ifdef __cplusplus

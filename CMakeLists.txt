@@ -10,8 +10,8 @@ option(FOC_BUILD_TESTS "Build PC unit tests and PMSM closed-loop simulation" ON)
 option(FOC_BUILD_BSP_TEMPLATE "Compile BSP template for syntax verification" ON)
 
 set(FOC_CTRL_PATH "CASCADE_PID" CACHE STRING
-    "Control algorithm path: CASCADE_PID (default pure PID cascade) or HYBRID_LQR (outer LQI/LQR + inner FOC current loop)")
-set_property(CACHE FOC_CTRL_PATH PROPERTY STRINGS "CASCADE_PID" "HYBRID_LQR")
+    "Control algorithm path: CASCADE_PID (default), HYBRID_LQR (LQI/LQR + FOC), or ADRC (LADRC + FOC)")
+set_property(CACHE FOC_CTRL_PATH PROPERTY STRINGS "CASCADE_PID" "HYBRID_LQR" "ADRC")
 
 if(FOC_CTRL_PATH STREQUAL "CASCADE_PID")
     set(FOC_CTRL_PATH_ID 1)
@@ -28,8 +28,16 @@ elseif(FOC_CTRL_PATH STREQUAL "HYBRID_LQR")
         control/lqr.c
         control/path_hybrid_lqr.c
     )
+elseif(FOC_CTRL_PATH STREQUAL "ADRC")
+    set(FOC_CTRL_PATH_ID 3)
+    set(WG_FOC_CTRL_PATH_SOURCES
+        control/pid.c
+        control/current_loop.c
+        control/adrc.c
+        control/path_adrc.c
+    )
 else()
-    message(FATAL_ERROR "Unsupported FOC_CTRL_PATH='${FOC_CTRL_PATH}'. Choose CASCADE_PID or HYBRID_LQR.")
+    message(FATAL_ERROR "Unsupported FOC_CTRL_PATH='${FOC_CTRL_PATH}'. Choose CASCADE_PID, HYBRID_LQR, or ADRC.")
 endif()
 
 message(STATUS "WG_FOC build config: FOC_USE_FLOAT=${FOC_USE_FLOAT}, FOC_CTRL_PATH=${FOC_CTRL_PATH}")
@@ -64,6 +72,7 @@ set(WG_FOC_SOURCES
     comm/scope.c
     app/param_store.c
     app/motor_app.c
+    app/dual_motor.c
 )
 
 add_library(wg_foc_core STATIC ${WG_FOC_SOURCES})

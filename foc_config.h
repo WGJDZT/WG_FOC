@@ -48,9 +48,11 @@ extern "C" {
  * 控制算法路径编译期选择（不同路径对应独立源文件，由编译系统择一链接）：
  *  - FOC_CTRL_PATH_CASCADE_PID (1)：纯 PID 串级路径（默认，位置 PID -> 速度 PI -> 电流 d/q PI）
  *  - FOC_CTRL_PATH_HYBRID_LQR  (2)：混用 LQR 路径（外环全状态反馈 LQI/LQR + 内环 FOC 电流环）
+ *  - FOC_CTRL_PATH_ADRC        (3)：线性自抗扰路径（位置 PID -> 速度 LADRC + 内环 FOC 电流环）
  */
 #define FOC_CTRL_PATH_CASCADE_PID 1
 #define FOC_CTRL_PATH_HYBRID_LQR 2
+#define FOC_CTRL_PATH_ADRC 3
 
 #ifndef FOC_CTRL_PATH
 #define FOC_CTRL_PATH FOC_CTRL_PATH_CASCADE_PID
