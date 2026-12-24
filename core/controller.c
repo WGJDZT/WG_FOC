@@ -371,6 +371,17 @@ static void medium_run_outer_loop(foc_motor_t *m, foc_real_t dt)
 		(void)foc_vec_limit(&m->tel.i_dq_ref.d, &m->tel.i_dq_ref.q, m->param.i_max);
 	}
 #endif
+
+#if FOC_ENABLE_THERMAL_DERATING
+	/* 功率管/电机绕组温升软降额：超温前线性收窄合成电流上限，平滑降温防突断力矩 */
+	if (m->monitor.thermal_derate_scale < FOC_ONE &&
+	    (m->mode == FOC_MODE_TORQUE_IQ || m->mode == FOC_MODE_SPEED ||
+	     m->mode == FOC_MODE_POSITION || m->mode == FOC_MODE_IMPEDANCE)) {
+		foc_real_t i_eff_max = foc_mul(m->param.i_max, m->monitor.thermal_derate_scale);
+
+		(void)foc_vec_limit(&m->tel.i_dq_ref.d, &m->tel.i_dq_ref.q, i_eff_max);
+	}
+#endif
 }
 
 /* ==================== 公共初始化与调度入口 ==================== */

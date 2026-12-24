@@ -20,10 +20,11 @@ typedef struct {
 	foc_real_t v_bus_max;	  /* 母线过压阈值 (V, 0 关闭) */
 	foc_real_t
 	    v_bus_regen_start; /* 再生制动限流起始母线电压 (V, 0 表示自动取 v_bus_max - 2V) */
-	foc_real_t v_bus_min;	     /* 母线欠压阈值 (V, 0 关闭) */
-	foc_real_t voltage_time_s;   /* 母线过/欠压保护触发时长 (s) */
-	foc_real_t temp_mos_max;     /* 功率管过温阈值 (deg C, 0 关闭) */
-	foc_real_t temp_motor_max;   /* 电机绕组过温阈值 (deg C, 0 关闭) */
+	foc_real_t v_bus_min;	   /* 母线欠压阈值 (V, 0 关闭) */
+	foc_real_t voltage_time_s; /* 母线过/欠压保护触发时长 (s) */
+	foc_real_t temp_mos_max;   /* 功率管过温阈值 (deg C, 0 关闭) */
+	foc_real_t temp_motor_max; /* 电机绕组过温阈值 (deg C, 0 关闭) */
+	foc_real_t temp_derate_span; /* 温升软降额带宽 (deg C，默认 15 C，<=0 关闭软降额) */
 	foc_real_t stall_current_th; /* 堵转判定电流阈值 (A) */
 	foc_real_t stall_speed_th;   /* 堵转判定低速阈值 (rad/s) */
 	foc_real_t stall_time_s;     /* 连续堵转触发时长 (s, 0 关闭) */
@@ -37,6 +38,7 @@ typedef struct {
 	foc_real_t ov_timer_s;
 	foc_real_t uv_timer_s;
 	foc_real_t stall_timer_s;
+	foc_real_t thermal_derate_scale; /* 当前热降额电流缩放系数 [0.2, 1.0] */
 	bool ov_temp_inhibit; /* 超压未达 voltage_time_s 前的临时关断/限能标志 */
 } foc_monitor_t;
 

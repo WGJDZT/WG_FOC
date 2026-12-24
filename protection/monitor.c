@@ -19,6 +19,7 @@ void foc_monitor_default_cfg(foc_monitor_cfg_t *cfg)
 	cfg->voltage_time_s = FOC_R(0.05);
 	cfg->temp_mos_max = FOC_R(85.0);
 	cfg->temp_motor_max = FOC_R(100.0);
+	cfg->temp_derate_span = FOC_R(15.0);
 	cfg->stall_current_th = FOC_R(10.0);
 	cfg->stall_speed_th = FOC_R(0.5);
 	cfg->stall_time_s = FOC_R(1.0);
@@ -45,6 +46,7 @@ void foc_monitor_reset(foc_monitor_t *mon)
 	mon->ov_timer_s = FOC_ZERO;
 	mon->uv_timer_s = FOC_ZERO;
 	mon->stall_timer_s = FOC_ZERO;
+	mon->thermal_derate_scale = FOC_ONE;
 	mon->ov_temp_inhibit = false;
 }
 
@@ -96,10 +98,26 @@ static void check_bus_voltage(foc_monitor_t *mon, foc_fault_mgr_t *fault, foc_re
 	}
 }
 
-/* 功率管与电机绕组过温检测 */
-static void check_thermal(const foc_monitor_t *mon, foc_fault_mgr_t *fault,
-			  const foc_telemetry_t *tel)
+static foc_real_t calc_temp_scale(foc_real_t temp, foc_real_t t_max, foc_real_t span)
 {
+	foc_real_t t_start;
+
+	if (t_max <= FOC_ZERO || span <= FOC_R(0.5))
+		return FOC_ONE;
+	t_start = t_max - span;
+	if (temp <= t_start)
+		return FOC_ONE;
+	if (temp >= t_max)
+		return FOC_R(0.2);
+	/* 在 [t_max - span, t_max] 区间内线性将最大电流平滑降额至 20% 维持保持力矩 */
+	return FOC_R(0.2) + foc_mul(FOC_R(0.8), foc_div(t_max - temp, span));
+}
+
+/* 功率管与电机绕组过温检测及热降额系数计算 */
+static void check_thermal(foc_monitor_t *mon, foc_fault_mgr_t *fault, const foc_telemetry_t *tel)
+{
+	foc_real_t s_mos, s_mot;
+
 	if (mon->cfg.temp_mos_max > FOC_ZERO && tel->temp_mos > mon->cfg.temp_mos_max)
 		foc_fault_raise(fault, FOC_FAULT_OVER_TEMP_MOS);
 	else
@@ -109,6 +127,11 @@ static void check_thermal(const foc_monitor_t *mon, foc_fault_mgr_t *fault,
 		foc_fault_raise(fault, FOC_FAULT_OVER_TEMP_MOTOR);
 	else
 		foc_fault_clear_active(fault, FOC_FAULT_OVER_TEMP_MOTOR);
+
+	s_mos = calc_temp_scale(tel->temp_mos, mon->cfg.temp_mos_max, mon->cfg.temp_derate_span);
+	s_mot =
+	    calc_temp_scale(tel->temp_motor, mon->cfg.temp_motor_max, mon->cfg.temp_derate_span);
+	mon->thermal_derate_scale = (s_mos < s_mot) ? s_mos : s_mot;
 }
 
 /* 运行态监测：传感器有效性、慢速持续过流、堵转与位置跟随超差 */

@@ -109,6 +109,11 @@ extern "C" {
 #define FOC_ENABLE_REGEN_LIMIT 1
 #endif
 
+/* 功率管与电机绕组温升软降额开关（逼近过温上限前平滑收窄最大电流，防突断力矩） */
+#ifndef FOC_ENABLE_THERMAL_DERATING
+#define FOC_ENABLE_THERMAL_DERATING 1
+#endif
+
 /* 死区/静摩擦/齿槽转矩补偿模块开关 */
 #ifndef FOC_ENABLE_COMP
 #define FOC_ENABLE_COMP 1
