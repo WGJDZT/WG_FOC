@@ -11,6 +11,7 @@
 #include "core/comp.h"
 #include "core/controller.h"
 #include "core/math_util.h"
+#include "core/motor_model.h"
 #include "core/svpwm.h"
 #include "core/traj.h"
 #include "core/transform.h"
@@ -374,6 +375,43 @@ static void test_scope_spsc_ring(void)
 	}
 }
 
+static void test_motor_model_and_voltage_envelope(void)
+{
+	foc_motor_param_t p;
+	foc_dq_t i_ref, u_dq, i_est;
+	float zq_exp, uq_lim_exp;
+
+	memset(&p, 0, sizeof(p));
+	p.rs = FOC_R(0.5);
+	p.ld = FOC_R(0.001);
+	p.lq = FOC_R(0.001);
+	p.flux_linkage = FOC_R(0.01);
+	p.i_max = FOC_R(6.0);
+	p.v_max = FOC_R(12.0);
+
+	/* 1. 前馈电压解算与稳态电流反解可逆性验证 */
+	i_ref.d = FOC_R(-1.0);
+	i_ref.q = FOC_R(3.0);
+	foc_motor_model_calc_vdq(&p, &i_ref, FOC_R(250.0), FOC_R(24.0), &u_dq);
+	foc_motor_model_est_idq(&p, &u_dq, FOC_R(250.0), &i_est);
+	check_near(FOC_TO_FLOAT(i_est.d), -1.0f, 3e-2f, "电机模型 Id 前馈/反解闭环一致");
+	check_near(FOC_TO_FLOAT(i_est.q), 3.0f, 3e-2f, "电机模型 Iq 前馈/反解闭环一致");
+
+	/* 2. 堵转（we = 0）安全电压包络限幅：Uq 必须被压在 I_max * Rs = 3.0 V */
+	u_dq.d = FOC_ZERO;
+	u_dq.q = FOC_R(12.0);
+	foc_motor_model_limit_vdq(&p, p.i_max, FOC_ZERO, FOC_R(24.0), &u_dq);
+	check_near(FOC_TO_FLOAT(u_dq.q), 3.0f, 2e-2f, "堵转安全电压包络防过流限幅");
+
+	/* 3. 高速（we = 200 rad/s）安全电压窗口随反电动势 Eq = 2.0 V 自动平移 */
+	u_dq.d = FOC_ZERO;
+	u_dq.q = FOC_R(12.0);
+	foc_motor_model_limit_vdq(&p, p.i_max, FOC_R(200.0), FOC_R(24.0), &u_dq);
+	zq_exp = sqrtf(0.5f * 0.5f + 0.2f * 0.2f);
+	uq_lim_exp = 2.0f + 6.0f * zq_exp;
+	check_near(FOC_TO_FLOAT(u_dq.q), uq_lim_exp, 3e-2f, "高速反电势平移安全电压包络");
+}
+
 int main(void)
 {
 	test_trig_and_wrap();
@@ -384,6 +422,7 @@ int main(void)
 	test_scurve_and_trapezoid_traj();
 	test_thermal_derating_and_rs_temp_comp();
 	test_scope_spsc_ring();
+	test_motor_model_and_voltage_envelope();
 
 	if (g_failures == 0) {
 		printf("PASS: test_transform_svpwm [FOC_USE_FLOAT=%d]\n", FOC_USE_FLOAT);

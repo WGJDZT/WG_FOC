@@ -18,6 +18,7 @@
 #include "calibration/calib_motor.h"
 #include "core/controller.h"
 #include "core/transform.h"
+#include "observer/encoder.h"
 #include "observer/obs_flux.h"
 #include "observer/obs_smo.h"
 #include "tests/sim_pmsm.h"
@@ -367,6 +368,96 @@ static void test_calib_inertia_e2e(void)
 		   "calib_inertia 转动惯量 J 辨识精度");
 }
 
+/* ==================== 5. 无电流采样电压型 FOC 闭环仿真测试 ==================== */
+
+static foc_err_t vmodel_enc_init(void *ctx)
+{
+	(void)ctx;
+	return FOC_OK;
+}
+
+static foc_err_t vmodel_enc_read(void *ctx, uint32_t *raw, bool *valid)
+{
+	*raw = sim_pmsm_get_encoder_count((const sim_pmsm_t *)ctx);
+	*valid = true;
+	return FOC_OK;
+}
+
+static uint32_t vmodel_enc_cpr(const void *ctx)
+{
+	return ((const sim_pmsm_t *)ctx)->cfg.encoder_cpr;
+}
+
+static void test_voltage_model_closedloop(void)
+{
+	/* 模拟无电流采样电阻硬件：get_phase_currents 置 NULL，全靠电机稳态模型前馈驱动 */
+	static const foc_hal_adc_ops_t k_no_curr_adc_ops = {.init = sim_adc_init,
+							    .get_phase_currents = NULL,
+							    .get_vbus = sim_adc_get_vbus,
+							    .get_temp_mos = sim_adc_get_temp,
+							    .get_temp_motor = sim_adc_get_temp};
+	static const foc_hal_encoder_ops_t k_enc_ops = {
+	    .init = vmodel_enc_init, .read_raw_count = vmodel_enc_read, .get_cpr = vmodel_enc_cpr};
+	sim_pmsm_t sim;
+	foc_encoder_t enc;
+	foc_encoder_cfg_t ecfg;
+	foc_motor_t motor;
+	foc_controller_cfg_t cfg;
+
+	sim_pmsm_init(&sim, NULL);
+	foc_encoder_default_cfg(&ecfg);
+	ecfg.hal.ctx = &sim;
+	ecfg.hal.ops = &k_enc_ops;
+	ecfg.pole_pairs = sim.cfg.pole_pairs;
+	foc_encoder_init(&enc, &ecfg);
+
+	foc_controller_default_cfg(&cfg);
+	cfg.motor_param.pole_pairs = sim.cfg.pole_pairs;
+	cfg.motor_param.rs = FOC_FROM_FLOAT((float)sim.cfg.rs);
+	cfg.motor_param.ld = FOC_FROM_FLOAT((float)sim.cfg.ld);
+	cfg.motor_param.lq = FOC_FROM_FLOAT((float)sim.cfg.lq);
+	cfg.motor_param.flux_linkage = FOC_FROM_FLOAT((float)sim.cfg.flux_linkage);
+	cfg.motor_param.i_max = FOC_R(15.0);
+	cfg.hal_pwm.ctx = &sim;
+	cfg.hal_pwm.ops = &k_sim_pwm_ops;
+	cfg.hal_adc.ctx = &sim;
+	cfg.hal_adc.ops = &k_no_curr_adc_ops;
+	cfg.sensor = foc_encoder_as_sensor(&enc);
+	foc_controller_init(&motor, &cfg);
+	foc_controller_set_voltage_model(&motor, true);
+
+	/* 1. 速度闭环 35 rad/s + 突加 0.03 N*m 负载 */
+	foc_set_mode(&motor, FOC_MODE_SPEED);
+	foc_set_target_speed(&motor, FOC_R(35.0));
+	foc_enable(&motor);
+	run_ctrl_ms(&motor, &sim, 400);
+	check_near((float)sim.mech_speed, 35.0f, 1.5f, "无电流环电压模型空载速度跟踪");
+
+	sim.load_torque = 0.03;
+	run_ctrl_ms(&motor, &sim, 400);
+	check_near((float)sim.mech_speed, 35.0f, 2.0f, "无电流环电压模型带载抗扰");
+	if (FOC_TO_FLOAT(motor.tel.i_dq.q) <= 0.1f) {
+		fprintf(stderr, "FAIL: 无电流采样模式下稳态模型估算 Iq 异常 (iq=%.4f)\n",
+			(double)FOC_TO_FLOAT(motor.tel.i_dq.q));
+		g_failures++;
+	}
+
+	/* 2. S 型位置规划闭环跟踪 */
+	sim.load_torque = 0.0;
+	foc_set_mode(&motor, FOC_MODE_POSITION);
+	foc_traj_init(&motor.ctrl.traj, FOC_R(25.0), FOC_R(80.0), FOC_R(80.0));
+	motor.ctrl.traj.enabled = true;
+	foc_traj_set_jerk(&motor.ctrl.traj, 600.0f);
+	{
+		float cur_pos = (float)sim.mech_angle;
+		float tgt_pos = cur_pos + 6.0f;
+
+		foc_set_target_pos(&motor, FOC_FROM_FLOAT(tgt_pos));
+		run_ctrl_ms(&motor, &sim, 900);
+		check_near((float)sim.mech_angle, tgt_pos, 0.15f, "无电流环电压模型 S 型位置跟踪");
+	}
+}
+
 int main(void)
 {
 	test_sensorless_startup(false);
@@ -374,6 +465,7 @@ int main(void)
 	test_calib_motor_e2e();
 	test_calib_encoder_e2e();
 	test_calib_inertia_e2e();
+	test_voltage_model_closedloop();
 
 	if (g_failures == 0) {
 		printf("PASS: test_sensorless_calib [FOC_USE_FLOAT=%d, PATH=%d]\n", FOC_USE_FLOAT,
