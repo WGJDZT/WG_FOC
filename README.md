@@ -290,9 +290,10 @@ WG_FOC/
 │
 └── tests/                           # 【PC 仿真与单元测试】
     ├── sim_pmsm.h / .c              # RK4 PMSM 连续物理模型（含编码器与线性霍尔模拟）
-    ├── test_transform_svpwm.c       # 数学库、变换、SVPWM、PID 与补偿算法单测
+    ├── test_transform_svpwm.c       # 数学库、变换、SVPWM、PID、补偿、S 型轨迹、温升降额、Rs 温补与 VOFA+ 队列单测
     ├── test_closedloop.c            # 磁编 + 3路/2路线性霍尔完整闭环仿真测试
-    └── test_kpcd_protocol.c         # KPCD Rev4.4 官方文档十六进制报文逐字节测试
+    ├── test_kpcd_protocol.c         # KPCD Rev4.4 官方文档十六进制报文逐字节测试
+    └── test_sensorless_calib.c      # 无感磁链/SMO 启动切环抗扰 + 离线 Rs/Ls、编码器对齐与惯量 J 辨识端到端物理仿真测试
 ```
 
 ---
