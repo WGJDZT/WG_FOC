@@ -1,0 +1,92 @@
+/*
+ * foc_config.h - WG_FOC 全局编译期配置开关
+ */
+
+#ifndef WG_FOC_CONFIG_H
+#define WG_FOC_CONFIG_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* 数值精度选择：1 = 单精度浮点（带 FPU 主控），0 = IQ 定点（无 FPU 主控） */
+#ifndef FOC_USE_FLOAT
+#define FOC_USE_FLOAT 1
+#endif
+
+/* 定点模式下的小数位宽（默认 IQ20：范围 +-2048，分辨率约 9.5e-7） */
+#ifndef FOC_FIXED_Q
+#define FOC_FIXED_Q 20
+#endif
+
+/* 应用层支持的最大电机实例数 */
+#ifndef FOC_MOTOR_NUM
+#define FOC_MOTOR_NUM 1
+#endif
+
+/* 可选硬件数学加速开关（如 Cortex-M4/M7 CMSIS-DSP） */
+#ifndef FOC_USE_ARM_MATH
+#define FOC_USE_ARM_MATH 0
+#endif
+
+/* 是否启用快速查表线性插值三角函数 */
+#ifndef FOC_USE_FAST_TRIG_LUT
+#define FOC_USE_FAST_TRIG_LUT 1
+#endif
+
+/* SVPWM 默认调制模式：0 = 7 段式，1 = 5 段式 */
+#ifndef FOC_SVPWM_DEFAULT_MODE
+#define FOC_SVPWM_DEFAULT_MODE 0
+#endif
+
+/* 有感模块开关（默认启用） */
+#ifndef FOC_ENABLE_ENCODER
+#define FOC_ENABLE_ENCODER 1
+#endif
+
+#ifndef FOC_ENABLE_HALL
+#define FOC_ENABLE_HALL 1
+#endif
+
+/* 无感观测器开关（默认关闭预留，置 1 启用） */
+#ifndef FOC_ENABLE_SMO
+#define FOC_ENABLE_SMO 0
+#endif
+
+#ifndef FOC_ENABLE_FLUX_OBS
+#define FOC_ENABLE_FLUX_OBS 0
+#endif
+
+#ifndef FOC_ENABLE_HFI
+#define FOC_ENABLE_HFI 0
+#endif
+
+/* 电流环交叉耦合与反电动势前馈解耦开关 */
+#ifndef FOC_ENABLE_DECOUPLING
+#define FOC_ENABLE_DECOUPLING 1
+#endif
+
+/* 高速波形上报模块开关 */
+#ifndef FOC_ENABLE_SCOPE
+#define FOC_ENABLE_SCOPE 1
+#endif
+
+/* 波形上报最大通道数 */
+#ifndef FOC_SCOPE_MAX_CHANNELS
+#define FOC_SCOPE_MAX_CHANNELS 8
+#endif
+
+/* 通信收发缓冲区大小（KPCD 单帧最大 258 字节） */
+#ifndef FOC_COMM_RX_BUF_SIZE
+#define FOC_COMM_RX_BUF_SIZE 260
+#endif
+
+#ifndef FOC_COMM_TX_BUF_SIZE
+#define FOC_COMM_TX_BUF_SIZE 260
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* WG_FOC_CONFIG_H */
