@@ -730,6 +730,35 @@ static void test_bsp_cdfoc_v4(void)
 	}
 	vbus = hw.hal_adc.ops->get_vbus(hw.hal_adc.ctx);
 	check_near(FOC_TO_FLOAT(vbus), 24.0f, 0.2f, "CDFOC 母线电压 75K/4.7K 分压换算");
+
+	/* 4. CDCTL01A PLL 频率合成、硬件 CRC 帧桥接与 foc_comm_if_t 自动绑定 */
+	{
+		uint32_t sysclk = bsp_cdfoc_cdctl_sys_cal(1000000UL);
+		bsp_cdfoc_cdctl_pll_t pll = bsp_cdfoc_cdctl_pll_cal(CDFOC_CDCTL_OSC_CLK_HZ, sysclk);
+		uint8_t wire_in[6] = {0x00U, 0xFEU, 0x03U, 0x40U, 0x01U, 0x00U};
+		uint8_t kpcd_buf[16];
+		uint8_t wire_out[16];
+		size_t kpcd_len, out_len;
+
+		if (pll.freq < 100000000UL || pll.freq > 150000000UL || pll.freq != sysclk) {
+			fprintf(stderr, "FAIL: CDCTL01A 1Mbps PLL 合成频率异常 (%lu vs %lu)\n",
+				(unsigned long)pll.freq, (unsigned long)sysclk);
+			g_failures++;
+		}
+		kpcd_len = bsp_cdfoc_cdctl_pack_rx_with_crc(wire_in, sizeof(wire_in), kpcd_buf,
+							    sizeof(kpcd_buf));
+		out_len =
+		    bsp_cdfoc_cdctl_strip_tx_crc(kpcd_buf, kpcd_len, wire_out, sizeof(wire_out));
+		if (kpcd_len != 8U || out_len != 6U || memcmp(wire_in, wire_out, 6U) != 0) {
+			fprintf(stderr, "FAIL: CDCTL01A 与 KPCD 帧 CRC 桥接往返不一致\n");
+			g_failures++;
+		}
+		if (hw.comm.ops == NULL || hw.comm.ops->send == NULL ||
+		    hw.comm.ops->send(hw.comm.ctx, kpcd_buf, kpcd_len) != kpcd_len) {
+			fprintf(stderr, "FAIL: CDFOC v4.3.1 CDBUS comm 接口绑定或发送失败\n");
+			g_failures++;
+		}
+	}
 #endif
 }
 

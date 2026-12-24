@@ -335,7 +335,7 @@ WG_FOC/
 ├── bsp/                             # 【板级移植模板与参考实现】
 │   ├── template/                    # 最小编译验证桩模板（bsp_board_cfg.h, bsp_*.c）
 │   ├── stm32g4/                     # STM32G4 (G431/G474) 参考 BSP（TIM1 PWM + ADC 注入 + SPI 磁编 + Hall 捕获）
-│   └── cdfoc_v4/                    # CDFOC v4.3.1 (STM32G431+DRV8323RS 3x PWM) + TLE5014SP16 15 位磁编完整 BSP（浮点+电流环）
+│   └── cdfoc_v4/                    # CDFOC v4.3.1 (STM32G431+DRV8323RS 3x PWM) + TLE5014 磁编 + CDCTL01A CDBUS 完整 BSP（浮点+电流环）
 │
 ├── comm/                            # 【通信与调试层】
 │   ├── comm_if.h                    # UART/RS-485/USB/CAN 传输抽象接口

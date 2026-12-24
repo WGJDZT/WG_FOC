@@ -46,7 +46,7 @@ static float s_adc_off[3] = {2048.0f, 2048.0f, 2048.0f};
  * @tx_word: 16 位 SPI 命令帧（bit15=R/W, bit14:11=addr, bit10:0=data）
  * @rx_word: 输出接收到的 16 位寄存器回传字指针（可为 NULL）
  *
- * Return: FOC_OK 表示传输成功，FOC_ERR_HW 表示底层 SPI 传输失败
+ * Return: FOC_OK 表示传输成功，FOC_ERR_TIMEOUT 表示底层 SPI 传输失败
  */
 static foc_err_t drv8323_spi_xfer(uint16_t tx_word, uint16_t *rx_word)
 {
@@ -59,7 +59,7 @@ static foc_err_t drv8323_spi_xfer(uint16_t tx_word, uint16_t *rx_word)
 	HAL_GPIO_WritePin(DRV_CS_GPIO_Port, DRV_CS_Pin, GPIO_PIN_SET);
 	if (rx_word != NULL)
 		*rx_word = rx;
-	return (st == HAL_OK) ? FOC_OK : FOC_ERR_HW;
+	return (st == HAL_OK) ? FOC_OK : FOC_ERR_TIMEOUT;
 #else
 	(void)tx_word;
 	if (rx_word != NULL)
@@ -622,7 +622,7 @@ static foc_err_t cdfoc_enc_read_raw(void *ctx, uint32_t *raw_count, bool *valid)
 		if (st1 != HAL_OK || st2 != HAL_OK) {
 			*raw_count = 0U;
 			*valid = false;
-			return FOC_ERR_HW;
+			return FOC_ERR_TIMEOUT;
 		}
 		*raw_count = (uint32_t)(rx_words[0] & CDFOC_TLE5014_ANGLE_MASK);
 		*valid = bsp_cdfoc_v4_tle5014_verify_frame(cmd, rx_words[0], rx_words[1]);
@@ -781,24 +781,32 @@ foc_hal_time_t bsp_cdfoc_v4_time_hal(void)
 }
 
 /**
- * bsp_cdfoc_v4_init_hw() - 一键填充适配 CDFOC v4.3.1 + TLE5014 的 foc_app_hw_t 配置
+ * bsp_cdfoc_v4_init_hw() - 一键填充适配 CDFOC v4.3.1 + TLE5014 + CDCTL01A 的 foc_app_hw_t 配置
  * @hw: 输出顶层应用硬件绑定结构体指针（不可为空）
  *
- * 默认绑定：20 kHz 快环（电流闭环）、1 kHz 中环、TLE5014 15 位磁编码器，
- * 通信接口 comm 与 Flash 存储 nv_storage 留空由用户按需追加挂载。
+ * 默认绑定：20 kHz 快环（电流闭环）、1 kHz 中环、TLE5014 15 位磁编码器、
+ * CDCTL01A (SPI2) RS-485 CDBUS 通信接口（自动执行默认配置初始化，对接 KPCD 协议）；
+ * Flash 存储 nv_storage 留空由用户按需追加挂载。
  *
- * Return: FOC_OK 表示填充成功，FOC_ERR_INVALID_ARG 表示 hw 为空
+ * Return: FOC_OK 表示填充与 CDCTL01A 初始化成功，其余为错误码
  */
 foc_err_t bsp_cdfoc_v4_init_hw(foc_app_hw_t *hw)
 {
+	foc_err_t err;
+
 	if (hw == NULL)
 		return FOC_ERR_INVALID_ARG;
+
+	err = bsp_cdfoc_cdctl_init(NULL);
+	if (err != FOC_OK)
+		return err;
 
 	memset(hw, 0, sizeof(*hw));
 	hw->hal_pwm = bsp_cdfoc_v4_pwm_hal();
 	hw->hal_adc = bsp_cdfoc_v4_adc_hal();
 	hw->hal_encoder = bsp_cdfoc_v4_encoder_hal();
 	hw->hal_time = bsp_cdfoc_v4_time_hal();
+	hw->comm = bsp_cdfoc_v4_cdbus_comm();
 	hw->elec_sensor_type = FOC_ELEC_SENSOR_ENCODER;
 	hw->fast_loop_hz = CDFOC_PWM_FREQ_HZ;
 	hw->medium_loop_hz = CDFOC_MEDIUM_LOOP_HZ;

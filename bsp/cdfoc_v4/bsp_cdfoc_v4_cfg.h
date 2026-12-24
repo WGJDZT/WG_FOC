@@ -22,6 +22,7 @@
 #define WG_FOC_BSP_CDFOC_V4_CFG_H
 
 #include "app/motor_app.h"
+#include "bsp_cdfoc_v4_cdbus.h"
 #include "foc_config.h"
 #include "hal/hal_adc.h"
 #include "hal/hal_encoder.h"

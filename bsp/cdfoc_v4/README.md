@@ -40,11 +40,12 @@
    - `ADC2` 注入序列：`Rank1 = IN2 (PA1, AMP_B)`、`Rank2 = IN5 (PC4, VSEN)`。
 4. **SPI3（DRV8323RS）**：Full-Duplex Master，16-bit MSB-first，**CPOL=Low, CPHA=2 Edge (Mode 1)**，波特率约 5.3 MHz（≤ 10 MHz），软件 NSS (`PC11`)。
 5. **SPI1（TLE5014SP16-E0001）**：**Half-Duplex Master (1-line BIDIMODE)**，16-bit MSB-first，**CPOL=Low, CPHA=2 Edge (Mode 1)**，波特率约 5.3 MHz（≤ 8 MHz），软件 NSS (`PA4`)。
-6. **TIM6**：1 kHz 定时更新中断（挂载 `foc_app_medium_isr(&g_app)`）。
+6. **SPI2（CDCTL01A CDBUS RS-485）**：Full-Duplex Master，8-bit MSB-first，**CPOL=Low, CPHA=1 Edge (Mode 0)**，波特率约 10.6 MHz（初始化后 PLL 跑 100~150 MHz 可支持高速 SPI），软件 NSS (`PB12`)；`PC6 (CD_INT)` 配置为下降沿外部中断（可选，回调中调用 `bsp_cdfoc_cdctl_on_exti()`）。
+7. **TIM6**：1 kHz 定时更新中断（挂载 `foc_app_medium_isr(&g_app)`）。
 
 ---
 
-## 3. 快速接入示例（浮点 + 电流闭环路径）
+## 3. 快速接入示例（浮点 + 电流闭环 + CDBUS/KPCD）
 
 编译宏：
 ```text
@@ -64,8 +65,9 @@ void app_start(void)
 {
 	foc_app_hw_t hw;
 
+	/* 一键初始化 CDCTL01A (SPI2 CDBUS) 并绑定 TIM1/ADC/TLE5014/DWT 与 hw.comm */
 	bsp_cdfoc_v4_init_hw(&hw);
-	/* 可选：挂载 SPI2 CDCTL01A / USART3 到 hw.comm，或挂载内部 Flash 到 hw.nv_storage */
+	/* 如需修改默认节点地址或双波特率（如 115200 / 1 Mbps），可再调用 bsp_cdfoc_cdctl_init(&cfg) */
 	foc_app_init(&g_app, &hw);
 	bsp_cdfoc_v4_set_leds(true, false);
 }
@@ -80,6 +82,12 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
 	if (htim == &htim6)
 		foc_app_medium_isr(&g_app);
+}
+
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+{
+	if (GPIO_Pin == CD_INT_Pin)
+		bsp_cdfoc_cdctl_on_exti();
 }
 ```
 
