@@ -50,6 +50,7 @@ set(WG_FOC_SOURCES
     core/traj.c
     core/fsm.c
     core/motor_model.c
+    core/single_shunt.c
     core/controller.c
     control/notch.c
     ${WG_FOC_CTRL_PATH_SOURCES}
@@ -71,6 +72,7 @@ set(WG_FOC_SOURCES
     comm/kpcd_regmap.c
     comm/kpcd_protocol.c
     comm/scope.c
+    comm/can_mit.c
     app/param_store.c
     app/motor_app.c
     app/dual_motor.c
