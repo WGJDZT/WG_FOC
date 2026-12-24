@@ -5,6 +5,14 @@
 #include "app/dual_motor.h"
 #include <string.h>
 
+/**
+ * foc_dual_motor_init() - 初始化双轴 FOC 协同调度器并绑定两轴控制器实例
+ * @dual: 双轴协同调度器结构体指针（NULL 时直接返回）
+ * @axis0: 轴 0 电机控制器指针（可为 NULL）
+ * @axis1: 轴 1 电机控制器指针（可为 NULL）
+ * @link_fatal_fault: 是否启用跨轴致命故障联动停机
+ * @phase_shift_180: 是否启用双轴 PWM 180° 错相调度标志
+ */
 void foc_dual_motor_init(foc_dual_motor_t *dual, foc_motor_t *axis0, foc_motor_t *axis1,
 			 bool link_fatal_fault, bool phase_shift_180)
 {
@@ -17,6 +25,12 @@ void foc_dual_motor_init(foc_dual_motor_t *dual, foc_motor_t *axis0, foc_motor_t
 	dual->phase_shift_180_active = phase_shift_180;
 }
 
+/**
+ * foc_dual_motor_fast_isr() - 执行指定轴的快环电流控制中断并处理跨轴致命故障联动
+ * @dual: 双轴协同调度器结构体指针
+ * @axis_id: 当前触发中断的轴编号（范围 0~1）
+ * @dt: 快环控制步长（单位：s）
+ */
 void foc_dual_motor_fast_isr(foc_dual_motor_t *dual, uint8_t axis_id, foc_real_t dt)
 {
 	foc_motor_t *cur;
@@ -37,6 +51,11 @@ void foc_dual_motor_fast_isr(foc_dual_motor_t *dual, uint8_t axis_id, foc_real_t
 		foc_fsm_force_fault(&peer->fsm);
 }
 
+/**
+ * foc_dual_motor_medium_isr() - 同步执行双轴中环控制、汇总母线估算电流并联动故障状态
+ * @dual: 双轴协同调度器结构体指针
+ * @dt: 中环控制步长（单位：s，需大于 0）
+ */
 void foc_dual_motor_medium_isr(foc_dual_motor_t *dual, foc_real_t dt)
 {
 	foc_real_t ibus_sum = FOC_ZERO;
@@ -62,6 +81,12 @@ void foc_dual_motor_medium_isr(foc_dual_motor_t *dual, foc_real_t dt)
 	}
 }
 
+/**
+ * foc_dual_motor_enable_all() - 同时使能双轴电机控制器
+ * @dual: 双轴协同调度器结构体指针
+ *
+ * Return: 双轴均使能成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG，否则返回首个失败轴的错误码
+ */
 foc_err_t foc_dual_motor_enable_all(foc_dual_motor_t *dual)
 {
 	foc_err_t err0 = FOC_OK, err1 = FOC_OK;
@@ -75,6 +100,10 @@ foc_err_t foc_dual_motor_enable_all(foc_dual_motor_t *dual)
 	return (err0 != FOC_OK) ? err0 : err1;
 }
 
+/**
+ * foc_dual_motor_disable_all() - 同时失能双轴电机控制器
+ * @dual: 双轴协同调度器结构体指针（NULL 时直接返回）
+ */
 void foc_dual_motor_disable_all(foc_dual_motor_t *dual)
 {
 	if (dual == NULL)
@@ -85,6 +114,12 @@ void foc_dual_motor_disable_all(foc_dual_motor_t *dual)
 		foc_disable(dual->axis[1]);
 }
 
+/**
+ * foc_dual_motor_clear_fault_all() - 同时清除双轴电机控制器的锁存故障
+ * @dual: 双轴协同调度器结构体指针
+ *
+ * Return: 双轴均清除成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG，否则返回首个失败轴的错误码
+ */
 foc_err_t foc_dual_motor_clear_fault_all(foc_dual_motor_t *dual)
 {
 	foc_err_t err0 = FOC_OK, err1 = FOC_OK;

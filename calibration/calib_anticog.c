@@ -7,6 +7,10 @@
 #include <string.h>
 #include "core/math_util.h"
 
+/**
+ * foc_calib_anticog_default_cfg() - 初始化齿槽转矩标定的默认配置参数
+ * @cfg: 齿槽转矩标定配置结构体指针（NULL 时直接返回）
+ */
 void foc_calib_anticog_default_cfg(foc_calib_anticog_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -16,6 +20,11 @@ void foc_calib_anticog_default_cfg(foc_calib_anticog_cfg_t *cfg)
 	cfg->max_iq_limit = FOC_R(5.0);
 }
 
+/**
+ * foc_calib_anticog_start() - 启动正反转齿槽转矩自动标定流程
+ * @cal: 齿槽转矩标定状态结构体指针（NULL 时直接返回）
+ * @cfg: 标定配置结构体指针（NULL 时自动加载默认配置）
+ */
 void foc_calib_anticog_start(foc_calib_anticog_t *cal, const foc_calib_anticog_cfg_t *cfg)
 {
 	if (cal == NULL)
@@ -28,7 +37,10 @@ void foc_calib_anticog_start(foc_calib_anticog_t *cal, const foc_calib_anticog_c
 	cal->stage = FOC_ACAL_SWEEP_FWD;
 }
 
-/* 对正反转均值去直流分量并归一化到 int8_t [-127, +127] 查找表 */
+/**
+ * finalize_anticog_table() - 对正反转均值去直流分量并归一化生成齿槽补偿查找表
+ * @cal: 齿槽转矩标定状态结构体指针，输出写入 out_max_iq 与 int8_t [-127, +127] 的 out_lut
+ */
 static void finalize_anticog_table(foc_calib_anticog_t *cal)
 {
 	float merged[FOC_ANTICOG_LUT_SIZE];
@@ -68,6 +80,15 @@ static void finalize_anticog_table(foc_calib_anticog_t *cal)
 	cal->stage = FOC_ACAL_DONE;
 }
 
+/**
+ * foc_calib_anticog_step() - 执行单步齿槽转矩正反转位置扫描与稳态电流采样
+ * @cal: 齿槽转矩标定状态结构体指针
+ * @iq_fbk: 当前 q 轴反馈电流（单位：A）
+ * @target_pos_out: 输出当前步进槽位的目标机械位置指令指针
+ * @dt: 控制步长（单位：s，需大于 0）
+ *
+ * Return: 标定结束（成功或失败）时返回 true，仍在进行中或参数无效时返回 false
+ */
 bool foc_calib_anticog_step(foc_calib_anticog_t *cal, foc_real_t iq_fbk, foc_pos_t *target_pos_out,
 			    foc_real_t dt)
 {

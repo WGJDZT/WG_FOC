@@ -6,6 +6,13 @@
 #include <stddef.h>
 #include <string.h>
 
+/**
+ * crc32_compute() - 按 IEEE 802.3 多项式 0xEDB88320 计算字节流的标准 CRC32 校验值
+ * @data: 待校验的数据缓冲区起始指针
+ * @len: 待校验的数据字节长度
+ *
+ * Return: 计算得到的 32 位 CRC 校验值
+ */
 static uint32_t crc32_compute(const uint8_t *data, size_t len)
 {
 	uint32_t crc = 0xFFFFFFFFUL;
@@ -24,6 +31,10 @@ static uint32_t crc32_compute(const uint8_t *data, size_t len)
 	return ~crc;
 }
 
+/**
+ * foc_param_set_defaults() - 将非易失参数表结构体恢复为出厂默认值并刷新 CRC32
+ * @p: 非易失参数表结构体指针（NULL 时直接返回）
+ */
 void foc_param_set_defaults(foc_nv_params_t *p)
 {
 	if (p == NULL)
@@ -56,6 +67,12 @@ void foc_param_set_defaults(foc_nv_params_t *p)
 	p->crc32 = foc_param_calc_crc32(p);
 }
 
+/**
+ * foc_param_calc_crc32() - 计算非易失参数表结构体中 crc32 字段之前所有字节的校验和
+ * @p: 非易失参数表结构体指针
+ *
+ * Return: 参数表对应的 CRC32 校验值，p 为 NULL 时返回 0
+ */
 uint32_t foc_param_calc_crc32(const foc_nv_params_t *p)
 {
 	if (p == NULL)
@@ -63,6 +80,14 @@ uint32_t foc_param_calc_crc32(const foc_nv_params_t *p)
 	return crc32_compute((const uint8_t *)p, offsetof(foc_nv_params_t, crc32));
 }
 
+/**
+ * foc_param_load() - 从非易失存储介质读取参数表并校验魔数、版本号与 CRC32
+ * @storage: 非易失存储抽象层句柄指针
+ * @out: 接收读取结果的参数表结构体指针
+ *
+ * Return: 读取且校验通过返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG，魔数/版本/CRC 异常返回
+ * FOC_ERR_CRC，否则透传底层读取错误码
+ */
 foc_err_t foc_param_load(const foc_nv_storage_t *storage, foc_nv_params_t *out)
 {
 	foc_err_t err;
@@ -79,6 +104,13 @@ foc_err_t foc_param_load(const foc_nv_storage_t *storage, foc_nv_params_t *out)
 	return FOC_OK;
 }
 
+/**
+ * foc_param_save() - 填充魔数、版本号及 CRC32 后将参数表写入非易失存储介质
+ * @storage: 非易失存储抽象层句柄指针
+ * @p: 待保存的非易失参数表结构体指针
+ *
+ * Return: 写入成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG，否则返回底层写入错误码
+ */
 foc_err_t foc_param_save(const foc_nv_storage_t *storage, foc_nv_params_t *p)
 {
 	if (storage == NULL || storage->ops == NULL || storage->ops->write == NULL || p == NULL)

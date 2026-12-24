@@ -12,6 +12,12 @@
 /* VOFA+ JustFloat 固定帧尾标识：{0x00, 0x00, 0x80, 0x7F} */
 static const uint8_t k_vofa_tail[4] = {0x00U, 0x00U, 0x80U, 0x7FU};
 
+/**
+ * foc_scope_init() - 初始化 VOFA+ JustFloat 波形示波器缓冲与抽样倍率
+ * @scope: 示波器实例结构体指针（NULL 时直接返回）
+ * @comm: 底层通信发送接口句柄
+ * @decimation: 采样抽取倍率（每 N 次快环采集入队 1 帧，0 时默认取 10）
+ */
 void foc_scope_init(foc_scope_t *scope, foc_comm_if_t comm, uint16_t decimation)
 {
 	if (scope == NULL)
@@ -21,6 +27,12 @@ void foc_scope_init(foc_scope_t *scope, foc_comm_if_t comm, uint16_t decimation)
 	scope->decimation = (decimation > 0U) ? decimation : 10U;
 }
 
+/**
+ * foc_scope_capture() - 在快环中断中按抽取倍率将原始通道数据写入无锁环形队列
+ * @scope: 示波器实例结构体指针
+ * @values: 待采样的多通道原始数据数组指针
+ * @count: 本次采样通道数（超过 FOC_SCOPE_MAX_CHANNELS 时截断）
+ */
 void foc_scope_capture(foc_scope_t *scope, const foc_real_t *values, uint8_t count)
 {
 	uint32_t wr, rd, slot;
@@ -48,6 +60,10 @@ void foc_scope_capture(foc_scope_t *scope, const foc_real_t *values, uint8_t cou
 	scope->wr_idx = wr + 1U;
 }
 
+/**
+ * foc_scope_flush() - 在慢环中批量弹出队列数据、转为单精度浮点并按 JustFloat 帧格式发送
+ * @scope: 示波器实例结构体指针（NULL 时直接返回）
+ */
 void foc_scope_flush(foc_scope_t *scope)
 {
 	uint32_t budget = FOC_SCOPE_RING_DEPTH;

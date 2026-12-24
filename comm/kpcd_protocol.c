@@ -6,11 +6,27 @@
 #include <string.h>
 #include "core/math_util.h"
 
+/**
+ * kpcd_crc16() - 计算 KPCD 协议帧使用的 Modbus CRC16 校验值
+ * @data: 待校验的字节数据指针
+ * @len: 待校验的数据字节长度
+ *
+ * Return: 计算得到的 16 位 Modbus CRC 校验码
+ */
 uint16_t kpcd_crc16(const uint8_t *data, size_t len)
 {
 	return foc_crc16_modbus(data, len);
 }
 
+/**
+ * kpcd_send_frame() - 组帧添加帧头与 Modbus CRC16 后通过底层通信接口发送 KPCD 帧
+ * @p: 协议实例结构体指针
+ * @dst_mac: 目标节点 MAC 地址（单播/组播/广播）
+ * @src_port: 源端口号（有效低 7 位）
+ * @dst_port: 目标端口号（有效低 7 位）
+ * @payload: 有效载荷缓冲区指针（payload_len 为 0 时可为 NULL）
+ * @payload_len: 有效载荷字节数（最大不超过 KPCD_MAX_PAYLOAD_LEN）
+ */
 static void kpcd_send_frame(foc_protocol_t *p, uint8_t dst_mac, uint8_t src_port, uint8_t dst_port,
 			    const uint8_t *payload, size_t payload_len)
 {
@@ -37,6 +53,13 @@ static void kpcd_send_frame(foc_protocol_t *p, uint8_t dst_mac, uint8_t src_port
 	(void)p->comm.ops->send(p->comm.ctx, frame, body_len + 2U);
 }
 
+/**
+ * kpcd_build_ret8() - 拼装寄存器读写应答的 8 位状态字节（含错误/告警高位标志）
+ * @p: 协议实例结构体指针
+ * @err_code: 低 4 位操作错误码（0 表示成功）
+ *
+ * Return: 合成后的 ret8 状态字节（bit7=故障标志，bit6=告警标志，bit3..0=错误码）
+ */
 static uint8_t kpcd_build_ret8(const foc_protocol_t *p, uint8_t err_code)
 {
 	uint8_t ret = (uint8_t)(err_code & 0x0FU);
@@ -50,7 +73,14 @@ static uint8_t kpcd_build_ret8(const foc_protocol_t *p, uint8_t err_code)
 
 /* ==================== 各功能端口处理函数 ==================== */
 
-/* 端口 0x01：基础信息查询与 0x10 条件查找（支持随机延时错峰回复） */
+/**
+ * handle_port_info() - 处理端口 0x01 基础信息查询与 0x10 条件查找（支持随机延时错峰回复）
+ * @p: 协议实例结构体指针
+ * @src_mac: 请求方源 MAC 地址
+ * @src_port: 请求方源端口号
+ * @payload: 请求载荷数据指针
+ * @payload_len: 请求载荷字节长度
+ */
 static void handle_port_info(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port,
 			     const uint8_t *payload, size_t payload_len)
 {
@@ -103,7 +133,14 @@ static void handle_port_info(foc_protocol_t *p, uint8_t src_mac, uint8_t src_por
 	}
 }
 
-/* 端口 0x05：寄存器读 / 读默认值 / 写 / 无回复写 */
+/**
+ * handle_port_reg() - 处理端口 0x05 寄存器读、读默认值、写与无回复写请求
+ * @p: 协议实例结构体指针
+ * @src_mac: 请求方源 MAC 地址
+ * @src_port: 请求方源端口号
+ * @payload: 请求载荷数据指针
+ * @payload_len: 请求载荷字节长度
+ */
 static void handle_port_reg(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port,
 			    const uint8_t *payload, size_t payload_len)
 {
@@ -155,7 +192,14 @@ static void handle_port_reg(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port
 	}
 }
 
-/* 端口 0x06：单轴/多轴寄存器快速读写（qxchg） */
+/**
+ * handle_port_qxchg() - 处理端口 0x06 单轴与多轴寄存器快速交换（qxchg）请求
+ * @p: 协议实例结构体指针
+ * @src_mac: 请求方源 MAC 地址
+ * @src_port: 请求方源端口号（bit4 表示多轴模式，bit3 表示无回复标志）
+ * @payload: 请求载荷数据指针
+ * @payload_len: 请求载荷字节长度
+ */
 static void handle_port_qxchg(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port,
 			      const uint8_t *payload, size_t payload_len)
 {
@@ -225,7 +269,14 @@ static void handle_port_qxchg(foc_protocol_t *p, uint8_t src_mac, uint8_t src_po
 	kpcd_send_frame(p, src_mac, KPCD_PORT_QXCHG, src_port, resp, resp_len);
 }
 
-/* 端口 0x08：IAP Flash 擦除 / 写入 / 读取 / 流式 CRC 校验 */
+/**
+ * handle_port_iap() - 处理端口 0x08 IAP Flash 擦除、写入、读取与流式 CRC16 校验请求
+ * @p: 协议实例结构体指针
+ * @src_mac: 请求方源 MAC 地址
+ * @src_port: 请求方源端口号
+ * @payload: 请求载荷数据指针
+ * @payload_len: 请求载荷字节长度
+ */
 static void handle_port_iap(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port,
 			    const uint8_t *payload, size_t payload_len)
 {
@@ -305,6 +356,11 @@ static void handle_port_iap(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port
 
 /* ==================== 帧分发与流式重组 ==================== */
 
+/**
+ * dispatch_frame() - 校验已通过 CRC 的完整帧地址与端口规则并路由至对应端口处理函数
+ * @p: 协议实例结构体指针
+ * @frame: 完整 KPCD 协议帧字节缓冲区指针
+ */
 static void dispatch_frame(foc_protocol_t *p, const uint8_t *frame)
 {
 	uint8_t src_mac = frame[0];
@@ -347,6 +403,10 @@ static void dispatch_frame(foc_protocol_t *p, const uint8_t *frame)
 	}
 }
 
+/**
+ * try_parse_rx_buffer() - 滑动解析接收缓冲区中的字节流，校验 CRC16 并分发完整帧
+ * @p: 协议实例结构体指针
+ */
 static void try_parse_rx_buffer(foc_protocol_t *p)
 {
 	while (p->rx_len >= 7U) {
@@ -381,6 +441,12 @@ static void try_parse_rx_buffer(foc_protocol_t *p)
 
 /* ==================== 公共 API ==================== */
 
+/**
+ * foc_protocol_init() - 初始化 KPCD Rev4.4 协议栈实例、默认节点地址与寄存器映射表
+ * @proto: 协议实例结构体指针（NULL 时直接返回）
+ * @comm: 底层通信收发接口句柄
+ * @motor: 绑定的电机控制器实例指针
+ */
 void foc_protocol_init(foc_protocol_t *proto, foc_comm_if_t comm, foc_motor_t *motor)
 {
 	if (proto == NULL)
@@ -395,6 +461,11 @@ void foc_protocol_init(foc_protocol_t *proto, foc_comm_if_t comm, foc_motor_t *m
 	kpcd_regmap_init(&proto->regmap, motor, &proto->hooks);
 }
 
+/**
+ * foc_protocol_set_encoder() - 为协议寄存器表绑定磁编码器传感器实例
+ * @proto: 协议实例结构体指针（NULL 时直接返回）
+ * @enc: 磁编码器实例指针
+ */
 void foc_protocol_set_encoder(foc_protocol_t *proto, foc_encoder_t *enc)
 {
 	if (proto == NULL)
@@ -402,6 +473,11 @@ void foc_protocol_set_encoder(foc_protocol_t *proto, foc_encoder_t *enc)
 	proto->regmap.encoder = enc;
 }
 
+/**
+ * foc_protocol_set_linear_hall() - 绑定线性霍尔传感器实例并同步三通道量程至寄存器表
+ * @proto: 协议实例结构体指针（NULL 时直接返回）
+ * @lh: 线性霍尔传感器实例指针
+ */
 void foc_protocol_set_linear_hall(foc_protocol_t *proto, foc_linear_hall_t *lh)
 {
 	if (proto == NULL)
@@ -417,6 +493,11 @@ void foc_protocol_set_linear_hall(foc_protocol_t *proto, foc_linear_hall_t *lh)
 	}
 }
 
+/**
+ * foc_protocol_set_info() - 设置端口 0x01 应答使用的设备型号与版本描述字符串
+ * @proto: 协议实例结构体指针（NULL 时直接返回）
+ * @info_str: 以空字符结尾的设备信息字符串指针（NULL 时直接返回）
+ */
 void foc_protocol_set_info(foc_protocol_t *proto, const char *info_str)
 {
 	if (proto == NULL || info_str == NULL)
@@ -425,6 +506,11 @@ void foc_protocol_set_info(foc_protocol_t *proto, const char *info_str)
 	proto->info_str[sizeof(proto->info_str) - 1U] = '\0';
 }
 
+/**
+ * foc_protocol_set_hooks() - 注册协议层系统控制与 IAP Flash 操作回调钩子集
+ * @proto: 协议实例结构体指针（NULL 时直接返回）
+ * @hooks: 回调钩子结构体指针（NULL 时直接返回）
+ */
 void foc_protocol_set_hooks(foc_protocol_t *proto, const kpcd_hooks_t *hooks)
 {
 	if (proto == NULL || hooks == NULL)
@@ -432,6 +518,12 @@ void foc_protocol_set_hooks(foc_protocol_t *proto, const kpcd_hooks_t *hooks)
 	proto->hooks = *hooks;
 }
 
+/**
+ * foc_protocol_feed_bytes() - 向协议栈接收缓冲区注入串口字节流并即时触发帧解析
+ * @proto: 协议实例结构体指针
+ * @data: 新接收到的字节数组指针
+ * @len: 注入字节长度（0 时直接返回）
+ */
 void foc_protocol_feed_bytes(foc_protocol_t *proto, const uint8_t *data, size_t len)
 {
 	size_t idx = 0U;
@@ -454,6 +546,10 @@ void foc_protocol_feed_bytes(foc_protocol_t *proto, const uint8_t *data, size_t 
 	}
 }
 
+/**
+ * foc_protocol_poll() - 在慢环轮询同步遥测寄存器、发送到期延时回包并拉取底层接收数据
+ * @proto: 协议实例结构体指针（NULL 时直接返回）
+ */
 void foc_protocol_poll(foc_protocol_t *proto)
 {
 	uint8_t tmp[64];
@@ -478,6 +574,11 @@ void foc_protocol_poll(foc_protocol_t *proto)
 		foc_protocol_feed_bytes(proto, tmp, n);
 }
 
+/**
+ * foc_protocol_tick_ms() - 推进协议毫秒时基（条件查找延时倒计时与通讯超时看门狗）
+ * @proto: 协议实例结构体指针
+ * @elapsed_ms: 本次流逝时间（单位：ms，0 时直接返回）
+ */
 void foc_protocol_tick_ms(foc_protocol_t *proto, uint32_t elapsed_ms)
 {
 	uint16_t tmo;
@@ -508,6 +609,11 @@ void foc_protocol_tick_ms(foc_protocol_t *proto, uint32_t elapsed_ms)
 	}
 }
 
+/**
+ * kpcd_send_debug_print() - 通过调试打印端口向主机上报文本日志（受 dbg_en 开关控制）
+ * @proto: 协议实例结构体指针
+ * @text: 以空字符结尾的调试文本字符串指针（超长按 KPCD_MAX_PAYLOAD_LEN 截断）
+ */
 void kpcd_send_debug_print(foc_protocol_t *proto, const char *text)
 {
 	size_t n;
@@ -521,6 +627,13 @@ void kpcd_send_debug_print(foc_protocol_t *proto, const char *text)
 			n);
 }
 
+/**
+ * kpcd_send_waveform() - 通过原始波形端口向主机上报指定通道组的二进制波形载荷
+ * @proto: 协议实例结构体指针
+ * @wave_index: 波形通道组索引（低 4 位有效，范围 0~15）
+ * @payload: 波形数据载荷指针
+ * @payload_len: 载荷字节长度（0 时直接返回）
+ */
 void kpcd_send_waveform(foc_protocol_t *proto, uint8_t wave_index, const uint8_t *payload,
 			size_t payload_len)
 {

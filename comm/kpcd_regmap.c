@@ -15,27 +15,57 @@
 
 /* ==================== 小端字节序读写 ==================== */
 
+/**
+ * kpcd_rd_u16() - 从小端字节流解码 16 位无符号整数
+ * @b: 至少包含 2 字节的输入缓冲区指针
+ *
+ * Return: 解码得到的 uint16_t 数值
+ */
 uint16_t kpcd_rd_u16(const uint8_t *b)
 {
 	return (uint16_t)((uint16_t)b[0] | ((uint16_t)b[1] << 8U));
 }
 
+/**
+ * kpcd_rd_i16() - 从小端字节流解码 16 位有符号整数
+ * @b: 至少包含 2 字节的输入缓冲区指针
+ *
+ * Return: 解码得到的 int16_t 数值
+ */
 int16_t kpcd_rd_i16(const uint8_t *b)
 {
 	return (int16_t)kpcd_rd_u16(b);
 }
 
+/**
+ * kpcd_rd_u32() - 从小端字节流解码 32 位无符号整数
+ * @b: 至少包含 4 字节的输入缓冲区指针
+ *
+ * Return: 解码得到的 uint32_t 数值
+ */
 uint32_t kpcd_rd_u32(const uint8_t *b)
 {
 	return ((uint32_t)b[0]) | ((uint32_t)b[1] << 8U) | ((uint32_t)b[2] << 16U) |
 	       ((uint32_t)b[3] << 24U);
 }
 
+/**
+ * kpcd_rd_i32() - 从小端字节流解码 32 位有符号整数
+ * @b: 至少包含 4 字节的输入缓冲区指针
+ *
+ * Return: 解码得到的 int32_t 数值
+ */
 int32_t kpcd_rd_i32(const uint8_t *b)
 {
 	return (int32_t)kpcd_rd_u32(b);
 }
 
+/**
+ * kpcd_rd_f32() - 从小端字节流解码 IEEE 754 单精度浮点数
+ * @b: 至少包含 4 字节的输入缓冲区指针
+ *
+ * Return: 解码得到的 float 数值
+ */
 float kpcd_rd_f32(const uint8_t *b)
 {
 	uint32_t u = kpcd_rd_u32(b);
@@ -45,17 +75,32 @@ float kpcd_rd_f32(const uint8_t *b)
 	return f;
 }
 
+/**
+ * kpcd_wr_u16() - 将 16 位无符号整数按小端序写入字节流
+ * @b: 至少包含 2 字节的输出缓冲区指针
+ * @v: 待编码的 uint16_t 数值
+ */
 void kpcd_wr_u16(uint8_t *b, uint16_t v)
 {
 	b[0] = (uint8_t)(v & 0xFFU);
 	b[1] = (uint8_t)((v >> 8U) & 0xFFU);
 }
 
+/**
+ * kpcd_wr_i16() - 将 16 位有符号整数按小端序写入字节流
+ * @b: 至少包含 2 字节的输出缓冲区指针
+ * @v: 待编码的 int16_t 数值
+ */
 void kpcd_wr_i16(uint8_t *b, int16_t v)
 {
 	kpcd_wr_u16(b, (uint16_t)v);
 }
 
+/**
+ * kpcd_wr_u32() - 将 32 位无符号整数按小端序写入字节流
+ * @b: 至少包含 4 字节的输出缓冲区指针
+ * @v: 待编码的 uint32_t 数值
+ */
 void kpcd_wr_u32(uint8_t *b, uint32_t v)
 {
 	b[0] = (uint8_t)(v & 0xFFU);
@@ -64,11 +109,21 @@ void kpcd_wr_u32(uint8_t *b, uint32_t v)
 	b[3] = (uint8_t)((v >> 24U) & 0xFFU);
 }
 
+/**
+ * kpcd_wr_i32() - 将 32 位有符号整数按小端序写入字节流
+ * @b: 至少包含 4 字节的输出缓冲区指针
+ * @v: 待编码的 int32_t 数值
+ */
 void kpcd_wr_i32(uint8_t *b, int32_t v)
 {
 	kpcd_wr_u32(b, (uint32_t)v);
 }
 
+/**
+ * kpcd_wr_f32() - 将 IEEE 754 单精度浮点数按小端序写入字节流
+ * @b: 至少包含 4 字节的输出缓冲区指针
+ * @v: 待编码的 float 数值
+ */
 void kpcd_wr_f32(uint8_t *b, float v)
 {
 	uint32_t u = 0U;
@@ -77,6 +132,12 @@ void kpcd_wr_f32(uint8_t *b, float v)
 	kpcd_wr_u32(b, u);
 }
 
+/**
+ * clamp_i16() - 将单精度浮点数四舍五入并饱和限幅到 int16_t 范围
+ * @x: 输入浮点数值
+ *
+ * Return: 饱和限幅后的 int16_t 整数（范围 [-32768, 32767]）
+ */
 static int16_t clamp_i16(float x)
 {
 	if (x > 32767.0f)
@@ -86,6 +147,15 @@ static int16_t clamp_i16(float x)
 	return (int16_t)lrintf(x);
 }
 
+/**
+ * range_overlaps() - 判断写入寄存器区间与指定目标寄存器区间是否存在字节重叠
+ * @start: 写入区间起始偏移地址
+ * @len: 写入区间字节长度
+ * @reg_addr: 目标寄存器起始偏移地址
+ * @reg_size: 目标寄存器字节长度
+ *
+ * Return: 两区间存在任意重叠字节时返回 true，否则返回 false
+ */
 static bool range_overlaps(uint16_t start, size_t len, uint16_t reg_addr, size_t reg_size)
 {
 	uint32_t end = (uint32_t)start + (uint32_t)len;
@@ -94,7 +164,12 @@ static bool range_overlaps(uint16_t start, size_t len, uint16_t reg_addr, size_t
 	return ((uint32_t)start < reg_end) && ((uint32_t)reg_addr < end);
 }
 
-/* 将 int32_t 位置 counts（65536 = 1 圈）无溢出拆分为 foc_pos_t */
+/**
+ * counts_to_foc_pos() - 将位置 counts（65536 = 1 圈）无溢出拆分为多圈位置结构体 foc_pos_t
+ * @total_counts: 总位置计数（单位：count，65536 count/rev）
+ *
+ * Return: 拆分后的多圈位置结构体（整数圈数 turns + 单圈弧度角 angle）
+ */
 static foc_pos_t counts_to_foc_pos(int64_t total_counts)
 {
 	int32_t turns = (int32_t)(total_counts >> 16);
@@ -104,6 +179,12 @@ static foc_pos_t counts_to_foc_pos(int64_t total_counts)
 	return foc_pos_make(turns, angle);
 }
 
+/**
+ * get_cur_scale() - 读取当前寄存器表中的电流换算比例系数
+ * @rm: KPCD 寄存器映射表结构体指针
+ *
+ * Return: 电流换算比例（单位：A/count，非正值时回退默认 0.001 A/count）
+ */
 static float get_cur_scale(const kpcd_regmap_t *rm)
 {
 	float s = kpcd_rd_f32(&rm->mem[KPCD_REG_CUR_SCALE]);
@@ -151,6 +232,12 @@ static const kpcd_dft_entry_t k_dft_table[] = {
     {KPCD_REG_PID_ID_KI, 4U, {0x00U, 0x00U, 0x48U, 0x42U}}     /* 50.0f */
 };
 
+/**
+ * kpcd_regmap_read_default() - 按稀疏默认值表动态生成指定地址区间的出厂默认寄存器字节
+ * @offset: 读取起始寄存器偏移地址
+ * @out: 输出缓冲区指针（NULL 或 len 为 0 时直接返回）
+ * @len: 待读取的字节长度
+ */
 void kpcd_regmap_read_default(uint16_t offset, uint8_t *out, size_t len)
 {
 	size_t i;
@@ -175,6 +262,12 @@ void kpcd_regmap_read_default(uint16_t offset, uint8_t *out, size_t len)
 	}
 }
 
+/**
+ * kpcd_regmap_init() - 初始化 KPCD 寄存器映射表并加载全部出厂默认寄存器值
+ * @rm: KPCD 寄存器映射表结构体指针（NULL 时直接返回）
+ * @motor: 绑定的电机控制器实例指针
+ * @hooks: 绑定的系统/Flash 回调钩子结构体指针
+ */
 void kpcd_regmap_init(kpcd_regmap_t *rm, foc_motor_t *motor, const kpcd_hooks_t *hooks)
 {
 	if (rm == NULL)
@@ -187,6 +280,11 @@ void kpcd_regmap_init(kpcd_regmap_t *rm, foc_motor_t *motor, const kpcd_hooks_t 
 
 /* ==================== 电机遥测 -> 只读寄存器同步 ==================== */
 
+/**
+ * sync_faults_and_warn() - 将电机锁存故障位图与温度告警状态同步到 KPCD 只读故障寄存器
+ * @rm: KPCD 寄存器映射表结构体指针
+ * @tel: 当前电机遥测数据结构体指针
+ */
 static void sync_faults_and_warn(kpcd_regmap_t *rm, const foc_telemetry_t *tel)
 {
 	foc_fault_flags_t flt = foc_fault_get_latched(&rm->motor->fault);
@@ -215,6 +313,11 @@ static void sync_faults_and_warn(kpcd_regmap_t *rm, const foc_telemetry_t *tel)
 		rm->mem[KPCD_REG_WARN_FLAG] &= (uint8_t)(~0x80U);
 }
 
+/**
+ * sync_motion_regs() - 将编码器单圈计数值、多圈位置、速度与梯形规划状态同步到寄存器表
+ * @rm: KPCD 寄存器映射表结构体指针
+ * @tel: 当前电机遥测数据结构体指针
+ */
 static void sync_motion_regs(kpcd_regmap_t *rm, const foc_telemetry_t *tel)
 {
 	uint16_t enc_cnt =
@@ -239,6 +342,12 @@ static void sync_motion_regs(kpcd_regmap_t *rm, const foc_telemetry_t *tel)
 		    (int32_t)lrintf(FOC_TO_FLOAT(traj_vel) * KPCD_RAD_TO_COUNTS));
 }
 
+/**
+ * sync_electrical_and_hall_regs() -
+ * 将相电流、母线电压电流、电角度、温度与线性霍尔原始值同步到寄存器表
+ * @rm: KPCD 寄存器映射表结构体指针
+ * @tel: 当前电机遥测数据结构体指针
+ */
 static void sync_electrical_and_hall_regs(kpcd_regmap_t *rm, const foc_telemetry_t *tel)
 {
 	float cur_scale = get_cur_scale(rm);
@@ -268,6 +377,10 @@ static void sync_electrical_and_hall_regs(kpcd_regmap_t *rm, const foc_telemetry
 	}
 }
 
+/**
+ * kpcd_regmap_sync_from_motor() - 原子抓取电机遥测快照并刷新全部只读状态寄存器
+ * @rm: KPCD 寄存器映射表结构体指针（NULL 或未绑定电机时直接返回）
+ */
 void kpcd_regmap_sync_from_motor(kpcd_regmap_t *rm)
 {
 	foc_telemetry_t tel;
@@ -281,6 +394,10 @@ void kpcd_regmap_sync_from_motor(kpcd_regmap_t *rm)
 	sync_electrical_and_hall_regs(rm, &tel);
 }
 
+/**
+ * kpcd_regmap_sync_config_from_motor() - 将控制器当前环路增益、限幅、规划与保护阈值回填到配置寄存器
+ * @rm: KPCD 寄存器映射表结构体指针（NULL 或未绑定电机时直接返回）
+ */
 void kpcd_regmap_sync_config_from_motor(kpcd_regmap_t *rm)
 {
 	const foc_motor_t *m;
@@ -339,6 +456,13 @@ void kpcd_regmap_sync_config_from_motor(kpcd_regmap_t *rm)
 
 /* ==================== 寄存器写入 -> 控制器实时生效 ==================== */
 
+/**
+ * clamp_pos_input() - 按软限位寄存器 [pos_in_min, pos_in_max] 对目标位置计数进行限幅
+ * @rm: KPCD 寄存器映射表结构体指针
+ * @pos_cnt: 输入目标位置计数（单位：count，65536 count/rev）
+ *
+ * Return: 经软限位钳位后的目标位置计数（pos_in_min >= pos_in_max 时原样返回）
+ */
 static int32_t clamp_pos_input(const kpcd_regmap_t *rm, int32_t pos_cnt)
 {
 	int32_t pos_min = kpcd_rd_i32(&rm->mem[KPCD_REG_POS_IN_MIN]);
@@ -353,6 +477,12 @@ static int32_t clamp_pos_input(const kpcd_regmap_t *rm, int32_t pos_cnt)
 	return pos_cnt;
 }
 
+/**
+ * apply_system_and_calib_regs() - 处理保存配置、重启、电角度零偏、清故障与零点/编码器校准寄存器写入
+ * @rm: KPCD 寄存器映射表结构体指针
+ * @offset: 本次写入的起始寄存器偏移地址
+ * @len: 本次写入的字节长度
+ */
 static void apply_system_and_calib_regs(kpcd_regmap_t *rm, uint16_t offset, size_t len)
 {
 	if (range_overlaps(offset, len, KPCD_REG_SAVE_CONF, 1U) &&
@@ -413,6 +543,12 @@ static void apply_system_and_calib_regs(kpcd_regmap_t *rm, uint16_t offset, size
 	}
 }
 
+/**
+ * apply_hall_and_anticog_regs() - 处理线性霍尔标定/量程及齿槽转矩补偿使能与参数寄存器写入
+ * @rm: KPCD 寄存器映射表结构体指针
+ * @offset: 本次写入的起始寄存器偏移地址
+ * @len: 本次写入的字节长度
+ */
 static void apply_hall_and_anticog_regs(kpcd_regmap_t *rm, uint16_t offset, size_t len)
 {
 	if (rm->linear_hall != NULL) {
@@ -460,6 +596,12 @@ static void apply_hall_and_anticog_regs(kpcd_regmap_t *rm, uint16_t offset, size
 	}
 }
 
+/**
+ * apply_protection_regs() - 将写入的过流、母线过欠压、堵转与过温保护阈值同步到安全巡检器
+ * @rm: KPCD 寄存器映射表结构体指针
+ * @offset: 本次写入的起始寄存器偏移地址
+ * @len: 本次写入的字节长度
+ */
 static void apply_protection_regs(kpcd_regmap_t *rm, uint16_t offset, size_t len)
 {
 	foc_monitor_cfg_t *mc;
@@ -502,6 +644,12 @@ static void apply_protection_regs(kpcd_regmap_t *rm, uint16_t offset, size_t len
 	foc_controller_unlock(rm->motor, key);
 }
 
+/**
+ * apply_pid_and_imp_regs() - 将写入的三环 PID 增益、输出限幅与阻抗控制刚度阻尼参数下发至控制器
+ * @rm: KPCD 寄存器映射表结构体指针
+ * @offset: 本次写入的起始寄存器偏移地址
+ * @len: 本次写入的字节长度
+ */
 static void apply_pid_and_imp_regs(kpcd_regmap_t *rm, uint16_t offset, size_t len)
 {
 	foc_motor_t *m = rm->motor;
@@ -572,6 +720,12 @@ static void apply_pid_and_imp_regs(kpcd_regmap_t *rm, uint16_t offset, size_t le
 	}
 }
 
+/**
+ * apply_tp_state_and_targets() - 处理梯形规划参数、运行模式切换及位置/速度/电流/电压目标下发
+ * @rm: KPCD 寄存器映射表结构体指针
+ * @offset: 本次写入的起始寄存器偏移地址
+ * @len: 本次写入的字节长度
+ */
 static void apply_tp_state_and_targets(kpcd_regmap_t *rm, uint16_t offset, size_t len)
 {
 	foc_motor_t *m = rm->motor;
@@ -707,6 +861,12 @@ static void apply_tp_state_and_targets(kpcd_regmap_t *rm, uint16_t offset, size_
 	}
 }
 
+/**
+ * kpcd_regmap_apply_write() - 按写入地址区间分派执行各类寄存器生效动作（系统/传感器/保护/PID/目标）
+ * @rm: KPCD 寄存器映射表结构体指针
+ * @offset: 写入起始寄存器偏移地址
+ * @len: 写入字节长度（0 时直接返回）
+ */
 void kpcd_regmap_apply_write(kpcd_regmap_t *rm, uint16_t offset, size_t len)
 {
 	if (rm == NULL || len == 0U)

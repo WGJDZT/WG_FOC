@@ -8,6 +8,11 @@
 
 #define ICAL_TWO_PI_F (6.28318530717958647692f)
 
+/**
+ * foc_calib_inertia_default_cfg() - 初始化转动惯量与粘滞阻尼辨识的默认配置参数
+ * @cfg: 惯量辨识配置结构体指针（NULL 时直接返回）
+ * @kt: 电机转矩常数（单位：N·m/A，不大于 1e-6 时回退为默认值 0.105）
+ */
 void foc_calib_inertia_default_cfg(foc_calib_inertia_cfg_t *cfg, float kt)
 {
 	if (cfg == NULL)
@@ -20,6 +25,11 @@ void foc_calib_inertia_default_cfg(foc_calib_inertia_cfg_t *cfg, float kt)
 	cfg->measure_cycles = 6U;
 }
 
+/**
+ * foc_calib_inertia_start() - 启动正弦激励机械转动惯量与阻尼辨识流程
+ * @cal: 惯量辨识状态结构体指针（NULL 时直接返回）
+ * @cfg: 辨识配置结构体指针（NULL 时使用默认配置）
+ */
 void foc_calib_inertia_start(foc_calib_inertia_t *cal, const foc_calib_inertia_cfg_t *cfg)
 {
 	if (cal == NULL)
@@ -38,6 +48,15 @@ void foc_calib_inertia_start(foc_calib_inertia_t *cal, const foc_calib_inertia_c
 	cal->stage = (cal->cfg.warmup_cycles > 0U) ? FOC_ICAL_WARMUP : FOC_ICAL_MEASURE;
 }
 
+/**
+ * foc_calib_inertia_step() - 执行单步正弦电流激励与正交锁相解调以辨识 J 和 B
+ * @cal: 惯量辨识状态结构体指针
+ * @mech_speed: 当前机械角速度反馈（单位：rad/s）
+ * @iq_cmd_out: 输出的 q 轴正弦激励电流指令指针（单位：A）
+ * @dt: 控制步长（单位：s，需大于 0）
+ *
+ * Return: 辨识结束（成功或失败）时返回 true，仍在进行中或参数无效时返回 false
+ */
 bool foc_calib_inertia_step(foc_calib_inertia_t *cal, foc_real_t mech_speed, foc_real_t *iq_cmd_out,
 			    foc_real_t dt)
 {

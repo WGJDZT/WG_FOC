@@ -7,6 +7,10 @@
 #include <string.h>
 #include "core/math_util.h"
 
+/**
+ * foc_calib_encoder_default_cfg() - 初始化编码器校准的默认配置参数
+ * @cfg: 编码器校准配置结构体指针（NULL 时直接返回）
+ */
 void foc_calib_encoder_default_cfg(foc_calib_encoder_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -18,6 +22,11 @@ void foc_calib_encoder_default_cfg(foc_calib_encoder_cfg_t *cfg)
 	cfg->sweep_angle = FOC_TWO_PI;
 }
 
+/**
+ * foc_calib_encoder_start() - 启动编码器方向、极对数及电角度零偏校准流程
+ * @cal: 编码器校准状态结构体指针（NULL 时直接返回）
+ * @cfg: 校准配置结构体指针（NULL 时自动加载默认配置）
+ */
 void foc_calib_encoder_start(foc_calib_encoder_t *cal, const foc_calib_encoder_cfg_t *cfg)
 {
 	if (cal == NULL)
@@ -31,7 +40,11 @@ void foc_calib_encoder_start(foc_calib_encoder_t *cal, const foc_calib_encoder_c
 	cal->detected_dir = 1;
 }
 
-/* 正向扫描阶段同步累加 dir=+1/-1 两组圆平均样本，待方向确定后直接选用 */
+/**
+ * accumulate_fwd_sample() - 正向扫描阶段同步累加 dir=+1/-1 两组圆平均样本，待方向确定后直接选用
+ * @cal: 编码器校准状态结构体指针
+ * @raw_mech_angle: 传感器原始机械角度（单位：rad）
+ */
 static void accumulate_fwd_sample(foc_calib_encoder_t *cal, foc_real_t raw_mech_angle)
 {
 	float mech = FOC_TO_FLOAT(raw_mech_angle);
@@ -47,7 +60,11 @@ static void accumulate_fwd_sample(foc_calib_encoder_t *cal, foc_real_t raw_mech_
 	cal->fwd_samples++;
 }
 
-/* 反向扫描阶段按已判定方向累加圆平均样本 */
+/**
+ * accumulate_rev_sample() - 反向扫描阶段按已判定方向累加电角度偏差的圆平均样本
+ * @cal: 编码器校准状态结构体指针
+ * @raw_mech_angle: 传感器原始机械角度（单位：rad）
+ */
 static void accumulate_rev_sample(foc_calib_encoder_t *cal, foc_real_t raw_mech_angle)
 {
 	float mech = FOC_TO_FLOAT(raw_mech_angle);
@@ -63,6 +80,12 @@ static void accumulate_rev_sample(foc_calib_encoder_t *cal, foc_real_t raw_mech_
 	cal->rev_samples++;
 }
 
+/**
+ * wrap_pi_f() - 将单精度浮点角度折返到 [-pi, pi] 区间
+ * @x: 输入角度（单位：rad）
+ *
+ * Return: 折返后的角度值（单位：rad，范围 [-pi, pi]）
+ */
 static float wrap_pi_f(float x)
 {
 	const float two_pi = 6.28318530717958647692f;
@@ -75,6 +98,15 @@ static float wrap_pi_f(float x)
 	return x;
 }
 
+/**
+ * foc_calib_encoder_step() - 执行单步编码器对齐保持与正反向开环电压扫描校准
+ * @cal: 编码器校准状态结构体指针
+ * @raw_mech_angle: 传感器原始机械角度（单位：rad）
+ * @u_ab_out: 输出给电机驱动的 alpha-beta 轴开环电压指令指针（单位：V）
+ * @dt: 控制步长（单位：s，需大于 0）
+ *
+ * Return: 校准结束（成功或失败）时返回 true，仍在进行中或参数无效时返回 false
+ */
 bool foc_calib_encoder_step(foc_calib_encoder_t *cal, foc_real_t raw_mech_angle, foc_ab_t *u_ab_out,
 			    foc_real_t dt)
 {

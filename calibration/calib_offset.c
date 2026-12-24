@@ -5,6 +5,10 @@
 #include "calibration/calib_offset.h"
 #include <string.h>
 
+/**
+ * foc_calib_offset_default_cfg() - 初始化 ADC 零电流偏移校准的默认配置参数
+ * @cfg: 偏移校准配置结构体指针（NULL 时直接返回）
+ */
 void foc_calib_offset_default_cfg(foc_calib_offset_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -14,6 +18,11 @@ void foc_calib_offset_default_cfg(foc_calib_offset_cfg_t *cfg)
 	cfg->max_valid_raw = 3096;
 }
 
+/**
+ * foc_calib_offset_start() - 启动三相 ADC 零电流偏移采集校准流程
+ * @cal: 偏移校准状态结构体指针（NULL 时直接返回）
+ * @cfg: 偏移校准配置结构体指针（NULL 时自动加载默认配置）
+ */
 void foc_calib_offset_start(foc_calib_offset_t *cal, const foc_calib_offset_cfg_t *cfg)
 {
 	if (cal == NULL)
@@ -28,6 +37,13 @@ void foc_calib_offset_start(foc_calib_offset_t *cal, const foc_calib_offset_cfg_
 	cal->running = true;
 }
 
+/**
+ * foc_calib_offset_step() - 执行单步三相电流 ADC 原始码采样并在采满后写入零偏
+ * @cal: 偏移校准状态结构体指针
+ * @hal_adc: ADC 硬件抽象层句柄指针，用于读取原始码并回写零偏均值
+ *
+ * Return: 采样完成或硬件读取异常终止时返回 true，仍在采集中或未运行时返回 false
+ */
 bool foc_calib_offset_step(foc_calib_offset_t *cal, const foc_hal_adc_t *hal_adc)
 {
 	int32_t ra = 0, rb = 0, rc = 0;

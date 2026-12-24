@@ -7,6 +7,15 @@
 
 /* ==================== 快/中环校准回调钩子 ==================== */
 
+/**
+ * app_calib_fast_hook() - 快环校准钩子，分派执行 ADC 零偏、电机参数与编码器校准步进
+ * @calib_ctx: 顶层应用实例指针（foc_app_t *）
+ * @state: 控制器当前所处的状态机状态
+ * @tel: 当前周期电机遥测数据指针
+ * @u_ab_override: 输出的 alpha-beta 轴开环覆写电压指令指针（单位：V）
+ * @use_override: 输出标志，置 true 表示启用开环电压覆写输出
+ * @dt: 快环控制步长（单位：s）
+ */
 static void app_calib_fast_hook(void *calib_ctx, foc_state_t state, const foc_telemetry_t *tel,
 				foc_ab_t *u_ab_override, bool *use_override, foc_real_t dt)
 {
@@ -78,6 +87,15 @@ static void app_calib_fast_hook(void *calib_ctx, foc_state_t state, const foc_te
 	}
 }
 
+/**
+ * app_calib_medium_hook() - 中环校准钩子，推进齿槽转矩扫描并在完成后装填补偿查找表
+ * @calib_ctx: 顶层应用实例指针（foc_app_t *）
+ * @state: 控制器当前所处的状态机状态
+ * @tel: 当前周期电机遥测数据指针
+ * @pos_override: 输出的位置覆写指令指针
+ * @use_pos_override: 输出标志，置 true 表示由标定流程接管位置目标
+ * @dt: 中环控制步长（单位：s）
+ */
 static void app_calib_medium_hook(void *calib_ctx, foc_state_t state, const foc_telemetry_t *tel,
 				  foc_pos_t *pos_override, bool *use_pos_override, foc_real_t dt)
 {
@@ -111,11 +129,19 @@ static void app_calib_medium_hook(void *calib_ctx, foc_state_t state, const foc_
 
 /* ==================== KPCD 默认系统回调衔接 ==================== */
 
+/**
+ * app_on_kpcd_save_conf() - KPCD 协议写 save_conf 寄存器的默认回调，触发掉电参数保存
+ * @ctx: 顶层应用实例指针（foc_app_t *）
+ */
 static void app_on_kpcd_save_conf(void *ctx)
 {
 	(void)foc_app_save_params((foc_app_t *)ctx);
 }
 
+/**
+ * app_on_kpcd_encoder_cali() - KPCD 协议触发编码器校准命令时的默认回调函数
+ * @ctx: 顶层应用实例指针（foc_app_t *）
+ */
 static void app_on_kpcd_encoder_cali(void *ctx)
 {
 	(void)foc_app_start_encoder_calib((foc_app_t *)ctx);
@@ -123,6 +149,13 @@ static void app_on_kpcd_encoder_cali(void *ctx)
 
 /* ==================== 初始化与任务调度入口 ==================== */
 
+/**
+ * foc_app_init() - 装配并初始化顶层 FOC 应用（加载掉电参数、传感器、控制器、KPCD 协议与示波器）
+ * @app: 顶层应用实例结构体指针
+ * @hw: 硬件抽象层接口与运行频率配置结构体指针
+ *
+ * Return: 初始化成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG，否则返回子模块初始化错误码
+ */
 foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 {
 	float fast_hz, med_hz;
@@ -283,6 +316,12 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	return FOC_OK;
 }
 
+/**
+ * foc_app_save_params() - 从控制器采集最新电机、传感器及环路增益参数并持久化至非易失存储
+ * @app: 顶层应用实例结构体指针
+ *
+ * Return: 保存成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG，否则返回底层存储写入错误码
+ */
 foc_err_t foc_app_save_params(foc_app_t *app)
 {
 	foc_real_t skp = FOC_ZERO, ski = FOC_ZERO, pkp = FOC_ZERO, pki = FOC_ZERO;
@@ -321,6 +360,12 @@ foc_err_t foc_app_save_params(foc_app_t *app)
 	return foc_param_save(&app->nv_storage, &app->params);
 }
 
+/**
+ * foc_app_start_offset_calib() - 启动 ADC 零电流偏移校准并请求状态机切入偏移校准态
+ * @app: 顶层应用实例结构体指针
+ *
+ * Return: 状态切换请求成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG，否则返回状态机错误码
+ */
 foc_err_t foc_app_start_offset_calib(foc_app_t *app)
 {
 	if (app == NULL)
@@ -329,6 +374,12 @@ foc_err_t foc_app_start_offset_calib(foc_app_t *app)
 	return foc_fsm_request_state(&app->motor.fsm, FOC_STATE_CALIB_OFFSET);
 }
 
+/**
+ * foc_app_start_encoder_calib() - 启动编码器或线性霍尔零偏/方向校准并请求切入校准态
+ * @app: 顶层应用实例结构体指针
+ *
+ * Return: 状态切换请求成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG，否则返回状态机错误码
+ */
 foc_err_t foc_app_start_encoder_calib(foc_app_t *app)
 {
 	foc_calib_encoder_cfg_t cfg;
@@ -344,6 +395,12 @@ foc_err_t foc_app_start_encoder_calib(foc_app_t *app)
 	return foc_fsm_request_state(&app->motor.fsm, FOC_STATE_CALIB_ENCODER);
 }
 
+/**
+ * foc_app_start_motor_calib() - 启动电机相电阻与相电感离线辨识并请求切入电机校准态
+ * @app: 顶层应用实例结构体指针
+ *
+ * Return: 状态切换请求成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG，否则返回状态机错误码
+ */
 foc_err_t foc_app_start_motor_calib(foc_app_t *app)
 {
 	if (app == NULL)
@@ -352,6 +409,12 @@ foc_err_t foc_app_start_motor_calib(foc_app_t *app)
 	return foc_fsm_request_state(&app->motor.fsm, FOC_STATE_CALIB_MOTOR);
 }
 
+/**
+ * foc_app_start_anticog_calib() - 启动正反转齿槽转矩自动标定并请求切入齿槽校准态
+ * @app: 顶层应用实例结构体指针
+ *
+ * Return: 状态切换请求成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG，否则返回状态机错误码
+ */
 foc_err_t foc_app_start_anticog_calib(foc_app_t *app)
 {
 	if (app == NULL)
@@ -360,6 +423,10 @@ foc_err_t foc_app_start_anticog_calib(foc_app_t *app)
 	return foc_fsm_request_state(&app->motor.fsm, FOC_STATE_CALIB_ANTICOG);
 }
 
+/**
+ * foc_app_fast_isr() - 顶层快环中断入口，执行电流环步进并采集示波器通道样本
+ * @app: 顶层应用实例结构体指针（NULL 时直接返回）
+ */
 void foc_app_fast_isr(foc_app_t *app)
 {
 	if (app == NULL)
@@ -376,6 +443,10 @@ void foc_app_fast_isr(foc_app_t *app)
 #endif
 }
 
+/**
+ * foc_app_medium_isr() - 顶层中环中断入口，执行速度/位置环步进并推进协议毫秒时基
+ * @app: 顶层应用实例结构体指针（NULL 时直接返回）
+ */
 void foc_app_medium_isr(foc_app_t *app)
 {
 	if (app == NULL)
@@ -392,6 +463,10 @@ void foc_app_medium_isr(foc_app_t *app)
 	}
 }
 
+/**
+ * foc_app_slow_loop() - 顶层慢环主循环入口，轮询 KPCD 协议收发并刷新示波器波形发送
+ * @app: 顶层应用实例结构体指针（NULL 时直接返回）
+ */
 void foc_app_slow_loop(foc_app_t *app)
 {
 	if (app == NULL)

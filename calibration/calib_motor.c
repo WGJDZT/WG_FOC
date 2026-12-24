@@ -7,6 +7,10 @@
 #include <string.h>
 #include "core/math_util.h"
 
+/**
+ * foc_calib_motor_default_cfg() - 初始化电机相电阻与相电感离线辨识的默认配置
+ * @cfg: 电机参数辨识配置结构体指针（NULL 时直接返回）
+ */
 void foc_calib_motor_default_cfg(foc_calib_motor_cfg_t *cfg)
 {
 	if (cfg == NULL)
@@ -19,6 +23,11 @@ void foc_calib_motor_default_cfg(foc_calib_motor_cfg_t *cfg)
 	cfg->ls_pulses = 400U;
 }
 
+/**
+ * foc_calib_motor_start() - 启动电机相电阻 Rs 与相电感 Ls 离线辨识流程
+ * @cal: 电机参数辨识状态结构体指针（NULL 时直接返回）
+ * @cfg: 辨识配置结构体指针（NULL 时自动加载默认配置）
+ */
 void foc_calib_motor_start(foc_calib_motor_t *cal, const foc_calib_motor_cfg_t *cfg)
 {
 	if (cal == NULL)
@@ -32,6 +41,15 @@ void foc_calib_motor_start(foc_calib_motor_t *cal, const foc_calib_motor_cfg_t *
 	cal->ls_sign = 1;
 }
 
+/**
+ * foc_calib_motor_step() - 执行单步恒流测电阻、残余电流泄放与方波激励测电感
+ * @cal: 电机参数辨识状态结构体指针
+ * @i_ab: 当前 alpha-beta 轴反馈电流指针（单位：A）
+ * @u_ab_out: 输出的 alpha-beta 轴激励电压指令指针（单位：V）
+ * @dt: 控制步长（单位：s，需大于 0）
+ *
+ * Return: 辨识结束（成功或失败）时返回 true，仍在进行中或参数无效时返回 false
+ */
 bool foc_calib_motor_step(foc_calib_motor_t *cal, const foc_ab_t *i_ab, foc_ab_t *u_ab_out,
 			  foc_real_t dt)
 {
