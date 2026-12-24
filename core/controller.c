@@ -5,6 +5,7 @@
 #include "core/controller.h"
 #include <string.h>
 #include "core/math_util.h"
+#include "core/motor_model.h"
 #include "core/transform.h"
 
 /* 可选硬件中断临界区保护（未挂载 hal_time 时自动退化为空操作） */
@@ -125,6 +126,13 @@ static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
 {
 	foc_real_t ctrl_angle = m->tel.elec_angle;
 	foc_real_t sin_t, cos_t;
+#if FOC_ENABLE_MOTOR_MODEL
+	foc_real_t i_max_eff = m->param.i_max;
+
+#if FOC_ENABLE_THERMAL_DERATING
+	i_max_eff = foc_mul(i_max_eff, m->monitor.thermal_derate_scale);
+#endif
+#endif
 
 	*dt_comp_i_abc = m->tel.i_abc;
 
@@ -134,6 +142,10 @@ static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
 		foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
 		m->tel.u_dq.d = m->fsm.cfg.align_voltage;
 		m->tel.u_dq.q = FOC_ZERO;
+#if FOC_ENABLE_MOTOR_MODEL
+		foc_motor_model_limit_vdq(&m->param, i_max_eff, FOC_ZERO, m->tel.v_bus,
+					  &m->tel.u_dq);
+#endif
 		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
 		return;
 	}
@@ -146,8 +158,22 @@ static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
 		foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
 		m->tel.i_dq_ref.d = FOC_ZERO;
 		m->tel.i_dq_ref.q = m->fsm.cfg.openloop_iq;
-		foc_ctrl_path_step_current(&m->ctrl, &m->param, &m->tel.i_dq_ref, &m->tel.i_dq,
-					   m->fsm.openloop_speed, m->tel.v_bus, dt, &m->tel.u_dq);
+#if FOC_ENABLE_CURRENT_LOOP
+		if (!m->use_voltage_model) {
+			foc_ctrl_path_step_current(&m->ctrl, &m->param, &m->tel.i_dq_ref,
+						   &m->tel.i_dq, m->fsm.openloop_speed,
+						   m->tel.v_bus, dt, &m->tel.u_dq);
+		} else
+#endif
+		{
+#if FOC_ENABLE_MOTOR_MODEL
+			foc_motor_model_calc_vdq(&m->param, &m->tel.i_dq_ref, m->fsm.openloop_speed,
+						 m->tel.v_bus, &m->tel.u_dq);
+#else
+			m->tel.u_dq.d = FOC_ZERO;
+			m->tel.u_dq.q = foc_mul(m->param.rs, m->tel.i_dq_ref.q);
+#endif
+		}
 		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
 		return;
 	}
@@ -160,6 +186,11 @@ static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
 		foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
 		m->tel.u_dq.d = FOC_ZERO;
 		m->tel.u_dq.q = m->openloop_v_mag;
+#if FOC_ENABLE_MOTOR_MODEL
+		/* 开环电压拉转同样受电机稳态阻抗与反电动势包络保护，防止低速过流烧管 */
+		foc_motor_model_limit_vdq(&m->param, i_max_eff, m->openloop_elec_speed,
+					  m->tel.v_bus, &m->tel.u_dq);
+#endif
 		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
 		return;
 	}
@@ -170,6 +201,12 @@ static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
 
 	if (st == FOC_STATE_RUNNING && m->mode == FOC_MODE_VOLTAGE_DQ) {
 		m->tel.u_dq = m->target_u_dq;
+#if FOC_ENABLE_MOTOR_MODEL
+		/* 电压直驱模式：按当前电角速度反电动势与稳态阻抗包络限幅，低速防过流、高速不误限速
+		 */
+		foc_motor_model_limit_vdq(&m->param, i_max_eff, m->tel.elec_speed, m->tel.v_bus,
+					  &m->tel.u_dq);
+#endif
 	} else {
 		foc_dq_t i_ref_eff = m->tel.i_dq_ref;
 
@@ -183,8 +220,29 @@ static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
 			    foc_clamp(i_ref_eff.q + iq_ff, -m->param.i_max, m->param.i_max);
 		}
 #endif
-		foc_ctrl_path_step_current(&m->ctrl, &m->param, &i_ref_eff, &m->tel.i_dq,
-					   m->tel.elec_speed, m->tel.v_bus, dt, &m->tel.u_dq);
+#if FOC_ENABLE_CURRENT_LOOP
+		if (!m->use_voltage_model) {
+			foc_ctrl_path_step_current(&m->ctrl, &m->param, &i_ref_eff, &m->tel.i_dq,
+						   m->tel.elec_speed, m->tel.v_bus, dt,
+						   &m->tel.u_dq);
+		} else
+#endif
+		{
+#if FOC_ENABLE_MOTOR_MODEL
+			/* 无电流环电压型 FOC：由 PMSM
+			 * 稳态模型解析计算前馈电压，无缝复用全部外环与补偿 */
+			foc_motor_model_calc_vdq(&m->param, &i_ref_eff, m->tel.elec_speed,
+						 m->tel.v_bus, &m->tel.u_dq);
+			/* 若硬件未挂载相电流采样，同步用稳态模型估算 i_dq 供遥测与母线电流估算使用
+			 */
+			if (m->hal_adc.ops == NULL || m->hal_adc.ops->get_phase_currents == NULL)
+				foc_motor_model_est_idq(&m->param, &m->tel.u_dq, m->tel.elec_speed,
+							&m->tel.i_dq);
+#else
+			m->tel.u_dq.d = foc_mul(m->param.rs, i_ref_eff.d);
+			m->tel.u_dq.q = foc_mul(m->param.rs, i_ref_eff.q);
+#endif
+		}
 
 #if FOC_ENABLE_COMP
 		/* 可选使用参考电流方向进行死区补偿，避免轻载采样噪声引起过零抖动 */
@@ -455,6 +513,7 @@ foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg)
 	foc_monitor_init(&m->monitor, &cfg->monitor_cfg);
 
 	m->mode = FOC_MODE_TORQUE_IQ;
+	m->use_voltage_model = (FOC_ENABLE_CURRENT_LOOP == 0);
 	m->tel.svm_sector = 1U;
 	m->tel.v_bus = FOC_R(24.0);
 
@@ -509,6 +568,22 @@ foc_real_t foc_controller_get_rs_effective(const foc_motor_t *m)
 #else
 	return m->param.rs;
 #endif
+}
+
+void foc_controller_set_voltage_model(foc_motor_t *m, bool enable)
+{
+	uint32_t key;
+
+	if (m == NULL)
+		return;
+	key = lock_irq(m);
+#if FOC_ENABLE_CURRENT_LOOP
+	m->use_voltage_model = enable;
+#else
+	(void)enable;
+	m->use_voltage_model = true;
+#endif
+	unlock_irq(m, key);
 }
 
 void foc_controller_set_calib_hook(foc_motor_t *m, foc_calib_fast_hook_t hook, void *ctx)

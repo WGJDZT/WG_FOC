@@ -83,6 +83,7 @@ typedef struct {
 	/* 运行态标志与遥测快照 */
 	bool pwm_enabled;
 	bool mode_changed; /* 运行态切换模式标记，触发中环无扰切换 */
+	bool use_voltage_model; /* true=旁路电流 PI 环，使用电机稳态电压模型前馈直驱 */
 #if FOC_ENABLE_RS_TEMP_COMP
 	foc_real_t rs_nominal;	/* 标称参考温度下的定子相电阻 Rs0 (Ohm) */
 	foc_real_t rs_temp_ref; /* Rs0 标定参考温度 (deg C，默认 25.0) */
@@ -95,6 +96,8 @@ void foc_controller_default_cfg(foc_controller_cfg_t *cfg);
 foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg);
 void foc_controller_set_rs_nominal(foc_motor_t *m, foc_real_t rs_ohm, foc_real_t ref_temp_c);
 foc_real_t foc_controller_get_rs_effective(const foc_motor_t *m);
+/* 运行期切换电流 PI 闭环（false）或无电流环电机稳态电压模型前馈模式（true） */
+void foc_controller_set_voltage_model(foc_motor_t *m, bool enable);
 
 /* 临界区进入/退出（供慢环协议/应用层原子修改共享控制参数，未挂载 hal_time 时退化为空操作） */
 uint32_t foc_controller_lock(const foc_motor_t *m);

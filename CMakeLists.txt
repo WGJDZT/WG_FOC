@@ -49,6 +49,7 @@ set(WG_FOC_SOURCES
     core/comp.c
     core/traj.c
     core/fsm.c
+    core/motor_model.c
     core/controller.c
     control/notch.c
     ${WG_FOC_CTRL_PATH_SOURCES}

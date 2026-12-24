@@ -119,6 +119,20 @@ extern "C" {
 #define FOC_ENABLE_RS_TEMP_COMP 1
 #endif
 
+/* 电机稳态电压模型开关（用于无电流环前馈解算与电压直驱/开环安全电压包络限幅） */
+#ifndef FOC_ENABLE_MOTOR_MODEL
+#define FOC_ENABLE_MOTOR_MODEL 1
+#endif
+
+/*
+ * 电流 PI 闭环开关（默认 1 启用常规电流闭环）：
+ * 置 0 时编译期旁路电流 PI 环，配合 FOC_ENABLE_MOTOR_MODEL=1 以“无电流采样电压型 FOC”运行，
+ * 外环速度/位置/阻抗与摩擦、齿槽、温升降额、再生限流等全部无缝复用。
+ */
+#ifndef FOC_ENABLE_CURRENT_LOOP
+#define FOC_ENABLE_CURRENT_LOOP 1
+#endif
+
 /* 死区/静摩擦/齿槽转矩补偿模块开关 */
 #ifndef FOC_ENABLE_COMP
 #define FOC_ENABLE_COMP 1
