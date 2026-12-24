@@ -49,7 +49,7 @@ void foc_current_loop_step(foc_current_loop_t *loop, const foc_motor_param_t *pa
 			   foc_real_t elec_speed, foc_real_t v_bus, foc_real_t dt,
 			   foc_dq_t *u_dq_out)
 {
-	foc_real_t v_lim, ud_ff, uq_ff, ud, uq;
+	foc_real_t v_lim, vq_lim, abs_ud, ud_ff, uq_ff, ud, uq;
 
 	if (loop == NULL || i_dq_ref == NULL || i_dq_fbk == NULL || u_dq_out == NULL)
 		return;
@@ -60,9 +60,6 @@ void foc_current_loop_step(foc_current_loop_t *loop, const foc_motor_param_t *pa
 	if (v_lim < FOC_ZERO)
 		v_lim = FOC_ZERO;
 
-	foc_pid_set_limits(&loop->pid_id, -v_lim, v_lim);
-	foc_pid_set_limits(&loop->pid_iq, -v_lim, v_lim);
-
 	ud_ff = FOC_ZERO;
 	uq_ff = FOC_ZERO;
 	if (loop->enable_decoupling && param != NULL) {
@@ -70,10 +67,21 @@ void foc_current_loop_step(foc_current_loop_t *loop, const foc_motor_param_t *pa
 		uq_ff = foc_mul(elec_speed, foc_mul(param->ld, i_dq_fbk->d) + param->flux_linkage);
 	}
 
+	/*
+	 * d 轴优先动态电压圆限幅：
+	 *  1) 先在 [-v_lim, v_lim] 内计算 ud，确保去磁/励磁优先权；
+	 *  2) 按 vq_lim = sqrt((v_lim - |ud|) * (v_lim + |ud|)) 实时收窄 q 轴限幅，
+	 *     使 pid_iq 内部抗积分饱和精确感知电压圆边界，消除高速跨轴退饱和滞后。
+	 */
+	foc_pid_set_limits(&loop->pid_id, -v_lim, v_lim);
 	ud = foc_pid_step(&loop->pid_id, i_dq_ref->d, i_dq_fbk->d, ud_ff, dt);
+
+	abs_ud = foc_abs(ud);
+	vq_lim = (abs_ud < v_lim) ? foc_sqrt_mul(v_lim - abs_ud, v_lim + abs_ud) : FOC_ZERO;
+	foc_pid_set_limits(&loop->pid_iq, -vq_lim, vq_lim);
 	uq = foc_pid_step(&loop->pid_iq, i_dq_ref->q, i_dq_fbk->q, uq_ff, dt);
 
-	/* 圆形电压矢量限幅，避免超过逆变器最大线性输出圆 */
+	/* 兜底圆形矢量限幅，消除定点平方根 1 LSB 舍入误差 */
 	(void)foc_vec_limit(&ud, &uq, v_lim);
 
 	u_dq_out->d = ud;
