@@ -13,7 +13,8 @@ static foc_err_t flux_ops_init(void *ctx)
 
 	if (f == NULL)
 		return FOC_ERR_INVALID_ARG;
-	f->x_flux.alpha = f->cfg.flux_linkage;
+	/* 归一化磁链状态：|x_flux| 标称为 1.0，消除小磁链（0.01 Wb）平方在 IQ20 定点下的量化损失 */
+	f->x_flux.alpha = FOC_ONE;
 	f->x_flux.beta = FOC_ZERO;
 	f->valid = false;
 	return FOC_OK;
@@ -27,8 +28,8 @@ static void flux_ops_reset(void *ctx, foc_real_t init_elec_angle)
 	if (f == NULL)
 		return;
 	foc_sin_cos(init_elec_angle, &s, &c);
-	f->x_flux.alpha = foc_mul(f->cfg.flux_linkage, c);
-	f->x_flux.beta = foc_mul(f->cfg.flux_linkage, s);
+	f->x_flux.alpha = c;
+	f->x_flux.beta = s;
 	foc_pll_reset(&f->pll, init_elec_angle, FOC_ZERO);
 	f->valid = false;
 }
@@ -36,33 +37,44 @@ static void flux_ops_reset(void *ctx, foc_real_t init_elec_angle)
 static void flux_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t dt)
 {
 	foc_obs_flux_t *f = (foc_obs_flux_t *)ctx;
-	foc_real_t psi_a, psi_b, psi_sq, ref_sq, err_sq, corr;
-	foc_real_t dx_a, dx_b, inv_psi;
+	foc_real_t inv_psi, ls_norm, gamma_norm;
+	foc_real_t psi_a, psi_b, psi_sq, err_sq, corr;
+	foc_real_t ea, eb, dx_a, dx_b;
 
 	if (f == NULL || in == NULL || dt <= FOC_ZERO || f->cfg.flux_linkage <= FOC_R(0.0001))
 		return;
 
-	/* 转子永磁磁链估计：psi_r = x_flux - Ls * i */
-	psi_a = f->x_flux.alpha - foc_mul(f->cfg.ls, in->i_ab.alpha);
-	psi_b = f->x_flux.beta - foc_mul(f->cfg.ls, in->i_ab.beta);
-
-	/* 磁链幅值平方误差反馈，抑制纯积分漂移 */
-	psi_sq = foc_mul(psi_a, psi_a) + foc_mul(psi_b, psi_b);
-	ref_sq = foc_mul(f->cfg.flux_linkage, f->cfg.flux_linkage);
-	err_sq = ref_sq - psi_sq;
-	corr = foc_mul(f->cfg.gain_gamma, err_sq);
-
-	dx_a = in->u_ab.alpha - foc_mul(f->cfg.rs, in->i_ab.alpha) + foc_mul(corr, psi_a);
-	dx_b = in->u_ab.beta - foc_mul(f->cfg.rs, in->i_ab.beta) + foc_mul(corr, psi_b);
-
-	f->x_flux.alpha += foc_mul(dx_a, dt);
-	f->x_flux.beta += foc_mul(dx_b, dt);
-
-	psi_a = f->x_flux.alpha - foc_mul(f->cfg.ls, in->i_ab.alpha);
-	psi_b = f->x_flux.beta - foc_mul(f->cfg.ls, in->i_ab.beta);
-
+	/*
+	 * 归一化磁链观测器（标称转子磁链模长 = 1.0）：
+	 *  psi_norm = x_norm - (Ls / psi_f) * i_ab
+	 *  d(x_norm)/dt = (u_ab - Rs * i_ab) / psi_f + (gamma * psi_f^2) * (1 - |psi_norm|^2) *
+	 * psi_norm 相比物理量纲积分，IQ20 下幅值平方误差有效精度提升约 10^4 倍。
+	 */
 	inv_psi = foc_div(FOC_ONE, f->cfg.flux_linkage);
-	foc_pll_step_sincos(&f->pll, foc_mul(psi_b, inv_psi), foc_mul(psi_a, inv_psi), dt);
+	ls_norm = foc_div(f->cfg.ls, f->cfg.flux_linkage);
+	gamma_norm = foc_mul(foc_mul(f->cfg.gain_gamma, f->cfg.flux_linkage), f->cfg.flux_linkage);
+	if (gamma_norm < FOC_R(0.01))
+		gamma_norm = FOC_R(0.01);
+
+	psi_a = f->x_flux.alpha - foc_mul(ls_norm, in->i_ab.alpha);
+	psi_b = f->x_flux.beta - foc_mul(ls_norm, in->i_ab.beta);
+
+	psi_sq = foc_mul(psi_a, psi_a) + foc_mul(psi_b, psi_b);
+	err_sq = foc_clamp(FOC_ONE - psi_sq, FOC_R(-2.0), FOC_R(2.0));
+	corr = foc_mul(gamma_norm, err_sq);
+
+	ea = in->u_ab.alpha - foc_mul(f->cfg.rs, in->i_ab.alpha);
+	eb = in->u_ab.beta - foc_mul(f->cfg.rs, in->i_ab.beta);
+	dx_a = foc_mul(ea, inv_psi) + foc_mul(corr, psi_a);
+	dx_b = foc_mul(eb, inv_psi) + foc_mul(corr, psi_b);
+
+	f->x_flux.alpha = foc_clamp(f->x_flux.alpha + foc_mul(dx_a, dt), FOC_R(-4.0), FOC_R(4.0));
+	f->x_flux.beta = foc_clamp(f->x_flux.beta + foc_mul(dx_b, dt), FOC_R(-4.0), FOC_R(4.0));
+
+	psi_a = f->x_flux.alpha - foc_mul(ls_norm, in->i_ab.alpha);
+	psi_b = f->x_flux.beta - foc_mul(ls_norm, in->i_ab.beta);
+
+	foc_pll_step_sincos(&f->pll, psi_b, psi_a, dt);
 	f->valid = true;
 }
 

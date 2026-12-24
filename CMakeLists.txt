@@ -51,6 +51,7 @@ set(WG_FOC_SOURCES
     observer/obs_smo.c
     observer/obs_flux.c
     observer/obs_hfi.c
+    observer/sensor_redundancy.c
     calibration/calib_offset.c
     calibration/calib_motor.c
     calibration/calib_encoder.c
