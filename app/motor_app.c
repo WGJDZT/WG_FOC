@@ -177,6 +177,8 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 		lh_cfg.pole_pairs = app->params.pole_pairs;
 		lh_cfg.direction = app->params.encoder_dir;
 		lh_cfg.elec_offset = FOC_FROM_FLOAT(app->params.elec_offset);
+		/* 默认启用 1.5 拍数字控制延迟超前补偿（与磁编一致） */
+		lh_cfg.phase_lead_s = FOC_FROM_FLOAT(1.5f / fast_hz);
 		err = foc_linear_hall_init(&app->linear_hall, &lh_cfg);
 		if (err != FOC_OK)
 			return err;

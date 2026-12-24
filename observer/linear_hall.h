@@ -28,6 +28,9 @@ typedef struct {
 	foc_real_t elec_offset;	   /* 电角度零偏 (rad) */
 	foc_real_t max_elec_speed; /* 电角速度限幅 (rad/s) */
 	foc_real_t phase_lead_s; /* 可选高速 ADC/PWM 延迟超前补偿时间 (s)，默认 0 */
+	bool
+	    enable_angle_pll; /* 是否启用独立正交 PLL 锁相电角度输出（默认 true，抑制噪声与谐波） */
+	foc_real_t angle_pll_bw_hz; /* 电角度锁相环带宽 (Hz)，默认 120 Hz（与测速带宽独立解耦） */
 	foc_speed_est_cfg_t speed_cfg; /* 全速域自适应速度解算器配置（电角度尺度） */
 	uint16_t range_a[2];	       /* Hall A 标定范围 [min, max] */
 	uint16_t range_b[2];	       /* Hall B 标定范围 [min, max] */
@@ -43,13 +46,14 @@ typedef struct {
 	uint16_t raw_a;
 	uint16_t raw_b;
 	uint16_t raw_c;
-	foc_real_t hall_angle;	   /* 未加零偏的原始磁角度 [0, 2*pi) (rad) */
-	foc_real_t raw_elec_angle; /* 未加超前补偿的电角度（用于无抖动跨圈计数） */
-	foc_real_t elec_angle; /* 补偿方向、零偏与超前后的最终电角度 [0, 2*pi) (rad) */
-	foc_real_t elec_speed;	   /* 全速域估算电角速度 (rad/s) */
-	foc_real_t mech_angle;	   /* 累计换算的机械单圈角 [0, 2*pi) (rad) */
-	int32_t mech_turns;	   /* 累计机械圈数 */
-	int32_t elec_turns;	   /* 累计电周期数 */
+	foc_real_t hall_angle; /* 未加零偏的原始磁角度 [0, 2*pi) (rad) */
+	foc_real_t raw_elec_angle; /* 未加超前补偿的原始电角度（用于无抖动跨圈计数） */
+	foc_real_t elec_angle; /* 补偿方向、零偏、锁相与超前后的最终电角度 [0, 2*pi) (rad) */
+	foc_real_t elec_speed; /* 全速域估算电角速度 (rad/s) */
+	foc_real_t mech_angle; /* 累计换算的机械单圈角 [0, 2*pi) (rad) */
+	int32_t mech_turns;    /* 累计机械圈数 */
+	int32_t elec_turns;    /* 累计电周期数 */
+	foc_pll_t angle_pll; /* 独立高速正交锁相环（专用电角度平滑跟踪，与测速解耦） */
 	foc_speed_est_t speed_est; /* 低/中/高速自适应速度解算器（跟踪电角度） */
 
 	/* 在线量程自动标定状态（对应 KPCD hall_cali） */

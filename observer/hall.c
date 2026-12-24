@@ -1,5 +1,5 @@
 /*
- * hall.c - 三路开关霍尔 6 扇区解码、线性插值与低/中/高速自适应测速实现（快环零浮点）
+ * hall.c - 三路开关霍尔 6 扇区解码、自适应 PLL 锁相电角度解算与全速域测速实现（快环零浮点）
  */
 
 #include "observer/hall.h"
@@ -9,6 +9,10 @@
 
 #define HALL_SECTOR_RAD FOC_R(1.04719755119659774615)	   /* pi / 3 (60 度) */
 #define HALL_HALF_SECTOR_RAD FOC_R(0.52359877559829887308) /* pi / 6 (30 度) */
+/* PLL 扇区安全窗：半扇区 30 度 + 5 度安装误差裕度，既容忍 +-4 度不对称又防跨扇区失锁 */
+#define HALL_PLL_WINDOW_RAD FOC_R(0.61086523819801535192)
+/* 离散 PLL 稳定性上限：限制 wn * dt <= 0.20 */
+#define HALL_PLL_MAX_LAMBDA FOC_R(0.20)
 
 static void hall_clear_period_ring(foc_hall_t *h)
 {
@@ -30,6 +34,9 @@ static foc_err_t hall_ops_init(void *ctx)
 	h->last_state = 0U;
 	h->sector_angle = FOC_ZERO;
 	h->interp_offset = FOC_ZERO;
+	h->pll_angle = FOC_ZERO;
+	h->pll_speed = FOC_ZERO;
+	h->pll_locked = false;
 	h->elec_angle = FOC_ZERO;
 	h->elec_speed = FOC_ZERO;
 	h->time_since_edge_s = FOC_ZERO;
@@ -46,6 +53,9 @@ static void hall_ops_reset(void *ctx, foc_real_t init_elec_angle)
 	if (h == NULL)
 		return;
 	h->elec_angle = foc_wrap_2pi(init_elec_angle);
+	h->pll_angle = foc_wrap_2pi(init_elec_angle + h->cfg.elec_offset);
+	h->pll_speed = FOC_ZERO;
+	h->pll_locked = false;
 	h->elec_speed = FOC_ZERO;
 	h->interp_offset = FOC_ZERO;
 	h->time_since_edge_s = FOC_ZERO;
@@ -76,9 +86,11 @@ static void hall_on_sector_edge(foc_hall_t *h, foc_real_t d_angle)
 	if (edge_dt < FOC_R(0.00005))
 		return;
 
-	/* 方向反转时清空 6 扇区历史，确保换向首拍零滞后响应 */
-	if (h->last_dir != 0 && dir != h->last_dir)
+	/* 方向反转时清空 6 扇区历史并退出 PLL 锁定，确保换向首拍零滞后响应 */
+	if (h->last_dir != 0 && dir != h->last_dir) {
 		hall_clear_period_ring(h);
+		h->pll_locked = false;
+	}
 	h->last_dir = dir;
 
 	h->sector_dt[h->sector_idx] = edge_dt;
@@ -128,11 +140,87 @@ static void hall_on_sector_edge(foc_hall_t *h, foc_real_t d_angle)
 	}
 }
 
+/*
+ * 扇区安全窗约束的自适应正交 PLL 锁相电角度解算（快环零浮点）：
+ *  - 消除 60 度换相边沿的相位跳变与安装不对称引起的电流纹波；
+ *  - 融合 6 扇区 M/T 稳态速度锚定，防止加减速及停机阶段 PLL 漂移；
+ *  - 施加 +-35 度扇区窗口钳位与 >90 度失锁重同步，确保全工况不丢步。
+ */
+static foc_real_t hall_step_pll(foc_hall_t *h, foc_real_t ref_angle, foc_real_t dt)
+{
+	foc_real_t abs_spd = foc_abs(h->elec_speed);
+	foc_real_t d_err, q_err, span, spd_ratio, bw_hz, wn, lam, lam_err, sec_dev;
+
+	if (!h->cfg.enable_pll || h->sector_count == 0U || abs_spd < h->cfg.pll_enable_speed) {
+		h->pll_angle = ref_angle;
+		h->pll_speed = h->elec_speed;
+		h->pll_locked = false;
+		return ref_angle;
+	}
+
+	/* 首次切入锁相区时无扰同步当前参考相位与速度 */
+	if (!h->pll_locked) {
+		h->pll_angle = ref_angle;
+		h->pll_speed = h->elec_speed;
+		h->pll_locked = true;
+		return h->pll_angle;
+	}
+
+	d_err = foc_wrap_pi(ref_angle - h->pll_angle);
+	if (foc_abs(d_err) > FOC_HALF_PI) {
+		/* 飞车或突变失锁立即重同步 */
+		h->pll_angle = ref_angle;
+		h->pll_speed = h->elec_speed;
+		return h->pll_angle;
+	}
+
+	/* 正交鉴相 sin(theta_ref - theta_pll) 平滑抑制大相位误差冲击 */
+	{
+		foc_real_t c_unused;
+
+		foc_sin_cos(d_err, &q_err, &c_unused);
+	}
+
+	span = h->cfg.speed_blend_high - h->cfg.speed_blend_low;
+	if (span > FOC_R(0.01))
+		spd_ratio =
+		    foc_clamp(foc_div(abs_spd - h->cfg.speed_blend_low, span), FOC_ZERO, FOC_ONE);
+	else
+		spd_ratio = (abs_spd >= h->cfg.speed_blend_low) ? FOC_ONE : FOC_ZERO;
+
+	bw_hz =
+	    h->cfg.pll_bw_low_hz + foc_mul(spd_ratio, h->cfg.pll_bw_high_hz - h->cfg.pll_bw_low_hz);
+	wn = foc_mul(FOC_TWO_PI, bw_hz);
+	lam = foc_mul(wn, dt);
+	if (lam > HALL_PLL_MAX_LAMBDA) {
+		lam = HALL_PLL_MAX_LAMBDA;
+		wn = foc_div(lam, dt);
+	}
+	lam_err = foc_mul(lam, q_err);
+
+	/* 临界阻尼二阶 PLL 递推（zeta = 0.7071，拆分为 wn*(lam*err) 防 IQ20 溢出） */
+	h->pll_speed = foc_clamp(h->pll_speed + foc_mul(wn, lam_err), -h->cfg.max_elec_speed,
+				 h->cfg.max_elec_speed);
+	/* 以 6 扇区整周期测速温和锚定 PLL 频率状态，消除减速拖尾 */
+	h->pll_speed += foc_mul(lam, h->elec_speed - h->pll_speed);
+	h->pll_angle =
+	    foc_wrap_2pi(h->pll_angle + foc_mul(h->pll_speed, dt) + foc_mul(FOC_SQRT2, lam_err));
+
+	/* 扇区安全窗钳位：约束 PLL 电角度不跑出当前物理霍尔扇区 (+-35 度) */
+	sec_dev = foc_wrap_pi(h->pll_angle - h->sector_angle);
+	if (sec_dev > HALL_PLL_WINDOW_RAD)
+		h->pll_angle = foc_wrap_2pi(h->sector_angle + HALL_PLL_WINDOW_RAD);
+	else if (sec_dev < -HALL_PLL_WINDOW_RAD)
+		h->pll_angle = foc_wrap_2pi(h->sector_angle - HALL_PLL_WINDOW_RAD);
+
+	return h->pll_angle;
+}
+
 static void hall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_t dt)
 {
 	foc_hall_t *h = (foc_hall_t *)ctx;
 	uint8_t state = 0U;
-	foc_real_t new_sector_angle;
+	foc_real_t new_sector_angle, ref_angle, tracked_angle, lead;
 
 	(void)in;
 	if (h == NULL || dt <= FOC_ZERO)
@@ -159,6 +247,9 @@ static void hall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_
 		h->last_state = state;
 		h->sector_angle = new_sector_angle;
 		h->interp_offset = FOC_ZERO;
+		h->pll_angle = new_sector_angle;
+		h->pll_speed = FOC_ZERO;
+		h->pll_locked = false;
 		h->time_since_edge_s = FOC_ZERO;
 	} else if (state != h->last_state) {
 		foc_real_t d_angle = foc_wrap_pi(new_sector_angle - h->sector_angle);
@@ -166,7 +257,7 @@ static void hall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_
 		hall_on_sector_edge(h, d_angle);
 		h->last_state = state;
 		h->sector_angle = new_sector_angle;
-		/* 从新扇区前沿（距中心 -30 度）开始线性插值 */
+		/* 从新扇区前沿（距中心 -30 度）开始线性插值，作为 PLL 参考相位 */
 		h->interp_offset = -foc_mul(foc_sign(d_angle), HALL_HALF_SECTOR_RAD);
 		h->time_since_edge_s = FOC_ZERO;
 	} else {
@@ -174,6 +265,8 @@ static void hall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_
 		if (h->time_since_edge_s >= h->cfg.zero_timeout_s) {
 			h->elec_speed = FOC_ZERO;
 			h->interp_offset = FOC_ZERO;
+			h->pll_speed = FOC_ZERO;
+			h->pll_locked = false;
 			hall_clear_period_ring(h);
 		} else {
 			foc_real_t env_th = foc_mul(h->last_sector_dt, FOC_R(1.25));
@@ -193,7 +286,11 @@ static void hall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real_
 		}
 	}
 
-	h->elec_angle = foc_wrap_2pi(h->sector_angle + h->interp_offset - h->cfg.elec_offset);
+	ref_angle = foc_wrap_2pi(h->sector_angle + h->interp_offset);
+	tracked_angle = hall_step_pll(h, ref_angle, dt);
+	lead = (h->cfg.phase_lead_s > FOC_ZERO) ? foc_mul(h->elec_speed, h->cfg.phase_lead_s)
+						: FOC_ZERO;
+	h->elec_angle = foc_wrap_2pi(tracked_angle - h->cfg.elec_offset + lead);
 }
 
 static foc_real_t hall_ops_get_elec_angle(const void *ctx)
@@ -246,6 +343,11 @@ void foc_hall_default_cfg(foc_hall_cfg_t *cfg)
 	cfg->speed_blend_high = FOC_R(120.0);
 	cfg->zero_timeout_s = FOC_R(0.15);
 	cfg->max_elec_speed = FOC_R(1500.0);
+	cfg->enable_pll = true;
+	cfg->pll_bw_low_hz = FOC_R(25.0);
+	cfg->pll_bw_high_hz = FOC_R(120.0);
+	cfg->pll_enable_speed = FOC_R(15.0);
+	cfg->phase_lead_s = FOC_ZERO;
 }
 
 foc_err_t foc_hall_init(foc_hall_t *hall, const foc_hall_cfg_t *cfg)
@@ -258,6 +360,12 @@ foc_err_t foc_hall_init(foc_hall_t *hall, const foc_hall_cfg_t *cfg)
 		hall->cfg.zero_timeout_s = FOC_R(0.15);
 	if (hall->cfg.max_elec_speed <= FOC_ZERO)
 		hall->cfg.max_elec_speed = FOC_R(1500.0);
+	if (hall->cfg.pll_bw_low_hz <= FOC_ZERO)
+		hall->cfg.pll_bw_low_hz = FOC_R(25.0);
+	if (hall->cfg.pll_bw_high_hz < hall->cfg.pll_bw_low_hz)
+		hall->cfg.pll_bw_high_hz = hall->cfg.pll_bw_low_hz;
+	if (hall->cfg.pll_enable_speed < FOC_ZERO)
+		hall->cfg.pll_enable_speed = FOC_ZERO;
 	return hall_ops_init(hall);
 }
 

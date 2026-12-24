@@ -57,6 +57,7 @@ static void lhall_ops_reset(void *ctx, foc_real_t init_elec_angle)
 	lh->elec_speed = FOC_ZERO;
 	lh->elec_turns = 0;
 	lh->mech_turns = 0;
+	foc_pll_reset(&lh->angle_pll, ang, FOC_ZERO);
 	foc_speed_est_reset(&lh->speed_est, ang, FOC_ZERO);
 }
 
@@ -135,6 +136,7 @@ static void lhall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real
 		lh->raw_elec_angle = elec_ang;
 		lh->elec_turns = (elec_ang > FOC_PI) ? -1 : 0;
 		lh->mech_turns = 0;
+		foc_pll_reset(&lh->angle_pll, elec_ang, FOC_ZERO);
 		foc_speed_est_reset(&lh->speed_est, elec_ang, FOC_ZERO);
 		lh->elec_speed = FOC_ZERO;
 		lh->initialized = true;
@@ -147,11 +149,15 @@ static void lhall_ops_update_fast(void *ctx, const foc_obs_input_t *in, foc_real
 			lh->elec_turns++;
 		lh->raw_elec_angle = elec_ang;
 		lh->elec_speed = foc_speed_est_step(&lh->speed_est, elec_ang, dt);
+		if (lh->cfg.enable_angle_pll)
+			foc_pll_step_angle(&lh->angle_pll, elec_ang, dt);
 	}
 
 	lead = (lh->cfg.phase_lead_s > FOC_ZERO) ? foc_mul(lh->elec_speed, lh->cfg.phase_lead_s)
 						 : FOC_ZERO;
-	lh->elec_angle = foc_wrap_2pi(lh->raw_elec_angle + lead);
+	/* 启用锁相输出时采用独立高速正交 PLL 跟踪角度，平滑抑制 ADC 噪声与空间谐波 */
+	lh->elec_angle = foc_wrap_2pi(
+	    (lh->cfg.enable_angle_pll ? lh->angle_pll.angle : lh->raw_elec_angle) + lead);
 
 	/* 由累计电周期数推算机械圈数与机械角度（单线性霍尔无外置编码器时使用） */
 	if (lh->cfg.pole_pairs > 0U) {
@@ -225,6 +231,8 @@ void foc_linear_hall_default_cfg(foc_linear_hall_cfg_t *cfg)
 	cfg->elec_offset = FOC_ZERO;
 	cfg->max_elec_speed = FOC_R(1500.0);
 	cfg->phase_lead_s = FOC_ZERO;
+	cfg->enable_angle_pll = true;
+	cfg->angle_pll_bw_hz = FOC_R(120.0);
 
 	/* 面向线性霍尔电角度（含 ADC 噪声与空间谐波）的默认全速域测速参数 */
 	foc_speed_est_default_cfg(&cfg->speed_cfg);
@@ -250,6 +258,7 @@ void foc_linear_hall_default_cfg(foc_linear_hall_cfg_t *cfg)
 foc_err_t foc_linear_hall_init(foc_linear_hall_t *lh, const foc_linear_hall_cfg_t *cfg)
 {
 	foc_speed_est_cfg_t scfg;
+	foc_real_t pll_bw;
 
 	if (lh == NULL || cfg == NULL)
 		return FOC_ERR_INVALID_ARG;
@@ -257,6 +266,8 @@ foc_err_t foc_linear_hall_init(foc_linear_hall_t *lh, const foc_linear_hall_cfg_
 	lh->cfg = *cfg;
 	if (lh->cfg.direction == 0)
 		lh->cfg.direction = 1;
+	pll_bw = (lh->cfg.angle_pll_bw_hz > FOC_ZERO) ? lh->cfg.angle_pll_bw_hz : FOC_R(120.0);
+	foc_pll_init(&lh->angle_pll, pll_bw, FOC_R(0.7071), lh->cfg.max_elec_speed);
 	scfg = lh->cfg.speed_cfg;
 	if (lh->cfg.max_elec_speed > FOC_ZERO)
 		scfg.max_speed = lh->cfg.max_elec_speed;
