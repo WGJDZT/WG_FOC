@@ -5,6 +5,15 @@
 #include "control/pid.h"
 #include "core/math_util.h"
 
+/**
+ * foc_pid_init() - 初始化离散 PID 控制器参数与内部状态
+ * @pid: PID 控制器实例指针
+ * @kp: 比例增益
+ * @ki: 积分增益
+ * @kd: 微分增益
+ * @out_min: 输出下限
+ * @out_max: 输出上限
+ */
 void foc_pid_init(foc_pid_t *pid, foc_real_t kp, foc_real_t ki, foc_real_t kd, foc_real_t out_min,
 		  foc_real_t out_max)
 {
@@ -20,6 +29,13 @@ void foc_pid_init(foc_pid_t *pid, foc_real_t kp, foc_real_t ki, foc_real_t kd, f
 	foc_pid_reset(pid);
 }
 
+/**
+ * foc_pid_set_gains() - 在线更新 PID 比例、积分、微分增益
+ * @pid: PID 控制器实例指针
+ * @kp: 新的比例增益
+ * @ki: 新的积分增益
+ * @kd: 新的微分增益
+ */
 void foc_pid_set_gains(foc_pid_t *pid, foc_real_t kp, foc_real_t ki, foc_real_t kd)
 {
 	if (pid == NULL)
@@ -29,6 +45,12 @@ void foc_pid_set_gains(foc_pid_t *pid, foc_real_t kp, foc_real_t ki, foc_real_t 
 	pid->kd = kd;
 }
 
+/**
+ * foc_pid_set_limits() - 更新 PID 输出上下限并同步钳位积分状态
+ * @pid: PID 控制器实例指针
+ * @out_min: 输出下限
+ * @out_max: 输出上限
+ */
 void foc_pid_set_limits(foc_pid_t *pid, foc_real_t out_min, foc_real_t out_max)
 {
 	if (pid == NULL)
@@ -38,6 +60,10 @@ void foc_pid_set_limits(foc_pid_t *pid, foc_real_t out_min, foc_real_t out_max)
 	pid->integral = foc_clamp(pid->integral, out_min, out_max);
 }
 
+/**
+ * foc_pid_reset() - 清零 PID 控制器内部积分、微分滤波与历史输出状态
+ * @pid: PID 控制器实例指针
+ */
 void foc_pid_reset(foc_pid_t *pid)
 {
 	if (pid == NULL)
@@ -49,6 +75,16 @@ void foc_pid_reset(foc_pid_t *pid)
 	pid->initialized = false;
 }
 
+/**
+ * foc_pid_step() - 执行单步离散 PID 控制计算（含微分滤波、前馈叠加与抗饱和）
+ * @pid: PID 控制器实例指针
+ * @ref: 目标参考值
+ * @fbk: 实际反馈值
+ * @ff: 前馈叠加项
+ * @dt: 控制采样周期（单位：s，需 > 0）
+ *
+ * Return: 经 [out_min, out_max] 限幅后的控制器输出值；参数无效时返回 0
+ */
 foc_real_t foc_pid_step(foc_pid_t *pid, foc_real_t ref, foc_real_t fbk, foc_real_t ff,
 			foc_real_t dt)
 {

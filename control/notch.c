@@ -8,6 +8,10 @@
 
 #define NOTCH_TWO_PI (6.28318530717958647692)
 
+/**
+ * foc_notch_init() - 初始化二阶陷波滤波器为直通禁用状态
+ * @n: 陷波滤波器实例指针
+ */
 void foc_notch_init(foc_notch_t *n)
 {
 	if (n == NULL)
@@ -16,6 +20,16 @@ void foc_notch_init(foc_notch_t *n)
 	n->b0 = FOC_ONE;
 }
 
+/**
+ * foc_notch_config() - 按双线性变换离线设计并配置二阶陷波滤波器系数
+ * @n: 陷波滤波器实例指针
+ * @enable: 是否启用陷波滤波（false 时复位为直通状态）
+ * @center_hz: 陷波中心频率（单位：Hz，需满足 0 < center_hz < 0.45 * sample_hz）
+ * @q_factor: 品质因数 Q（无量纲，需 > 0.1，越大陷波带宽越窄）
+ * @sample_hz: 滤波器运行采样频率（单位：Hz，需 > 0）
+ *
+ * Return: 成功返回 FOC_OK；指针为空或频率/品质因数越界返回 FOC_ERR_INVALID_ARG
+ */
 foc_err_t foc_notch_config(foc_notch_t *n, bool enable, float center_hz, float q_factor,
 			   float sample_hz)
 {
@@ -57,6 +71,11 @@ foc_err_t foc_notch_config(foc_notch_t *n, bool enable, float center_hz, float q
 	return FOC_OK;
 }
 
+/**
+ * foc_notch_reset() - 按给定稳态初值无冲击复位陷波滤波器内部延迟状态
+ * @n: 陷波滤波器实例指针
+ * @init_val: 复位时刻的稳态输入/输出初值
+ */
 void foc_notch_reset(foc_notch_t *n, foc_real_t init_val)
 {
 	if (n == NULL)
@@ -71,6 +90,13 @@ void foc_notch_reset(foc_notch_t *n, foc_real_t init_val)
 	n->z1 = foc_mul(n->b1 - n->a1, init_val) + n->z2;
 }
 
+/**
+ * foc_notch_step() - 执行单步二阶转置直接 II 型陷波滤波递推计算
+ * @n: 陷波滤波器实例指针
+ * @x: 当前采样周期输入信号值
+ *
+ * Return: 滤波后的输出信号值；滤波器为空或未启用时直接返回输入值 x
+ */
 foc_real_t foc_notch_step(foc_notch_t *n, foc_real_t x)
 {
 	foc_real_t y;

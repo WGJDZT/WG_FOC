@@ -5,6 +5,10 @@
 #include "control/current_loop.h"
 #include "core/math_util.h"
 
+/**
+ * foc_current_loop_init() - 初始化 d/q 轴电流环控制器与默认限幅/弱磁参数
+ * @loop: 电流环实例指针
+ */
 void foc_current_loop_init(foc_current_loop_t *loop)
 {
 	if (loop == NULL)
@@ -23,6 +27,10 @@ void foc_current_loop_init(foc_current_loop_t *loop)
 #endif
 }
 
+/**
+ * foc_current_loop_reset() - 复位 d/q 轴电流环 PI 积分与弱磁输出状态
+ * @loop: 电流环实例指针
+ */
 void foc_current_loop_reset(foc_current_loop_t *loop)
 {
 	if (loop == NULL)
@@ -35,6 +43,14 @@ void foc_current_loop_reset(foc_current_loop_t *loop)
 }
 
 #if FOC_ENABLE_FIELD_WEAKENING
+/**
+ * foc_current_loop_set_field_weakening() - 配置电压裕度弱磁外环参数
+ * @loop: 电流环实例指针
+ * @enable: 是否启用弱磁控制（关闭时清零当前弱磁电流输出）
+ * @ki: 弱磁积分增益（单位：A/(V*s)，> 0 时更新）
+ * @v_ratio: 触发弱磁的电压圆比例阈值（有效范围：(0.5, 1.0]）
+ * @id_min: 最大负向去磁电流下限（单位：A，须 <= 0，大于 0 时钳位为 0）
+ */
 void foc_current_loop_set_field_weakening(foc_current_loop_t *loop, bool enable, foc_real_t ki,
 					  foc_real_t v_ratio, foc_real_t id_min)
 {
@@ -53,6 +69,12 @@ void foc_current_loop_set_field_weakening(foc_current_loop_t *loop, bool enable,
 }
 #endif
 
+/**
+ * foc_current_loop_auto_tune() - 按极零点对消法自动整定 d/q 轴电流环 PI 增益
+ * @loop: 电流环实例指针
+ * @param: 电机电气参数指针（提供定子电阻 rs 与 d/q 轴电感 ld、lq）
+ * @bandwidth_hz: 目标闭环带宽（单位：Hz，需 > 0）
+ */
 void foc_current_loop_auto_tune(foc_current_loop_t *loop, const foc_motor_param_t *param,
 				foc_real_t bandwidth_hz)
 {
@@ -73,6 +95,17 @@ void foc_current_loop_auto_tune(foc_current_loop_t *loop, const foc_motor_param_
 	foc_pid_set_gains(&loop->pid_iq, kp_q, ki_q, FOC_ZERO);
 }
 
+/**
+ * foc_current_loop_step() - 执行单步快环 d/q 轴电流闭环控制（含解耦前馈、电压圆限幅与弱磁）
+ * @loop: 电流环实例指针
+ * @param: 电机参数指针（用于交叉耦合与反电动势前馈，可为 NULL）
+ * @i_dq_ref: 目标 d/q 轴电流参考值指针（单位：A）
+ * @i_dq_fbk: 实际 d/q 轴电流反馈值指针（单位：A）
+ * @elec_speed: 当前电角速度（单位：rad/s）
+ * @v_bus: 当前母线电压（单位：V）
+ * @dt: 快环控制采样周期（单位：s，需 > 0）
+ * @u_dq_out: 输出的 d/q 轴电压矢量指令指针（单位：V）
+ */
 void foc_current_loop_step(foc_current_loop_t *loop, const foc_motor_param_t *param,
 			   const foc_dq_t *i_dq_ref, const foc_dq_t *i_dq_fbk,
 			   foc_real_t elec_speed, foc_real_t v_bus, foc_real_t dt,
