@@ -1,0 +1,106 @@
+name: WG_FOC CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.ctrl_path }} / FLOAT=${{ matrix.use_float }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ctrl_path: [ CASCADE_PID, HYBRID_LQR ]
+        use_float: [ ON, OFF ]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: |
+          cmake -S . -B build \
+            -DFOC_CTRL_PATH=${{ matrix.ctrl_path }} \
+            -DFOC_USE_FLOAT=${{ matrix.use_float }} \
+            -DCMAKE_C_FLAGS="-O2 -Werror"
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Run CTest
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Verify zero FP instructions in fixed-point hot paths
+        if: matrix.use_float == 'OFF'
+        run: |
+          set -e
+          FP_RE='\b(addss|subss|mulss|divss|sqrtss|addsd|subsd|mulsd|divsd|cvtsi2ss|cvtsi2sd|cvtss2si|cvtsd2si|ucomiss|ucomisd)\b'
+          for obj in \
+            build/CMakeFiles/wg_foc_core.dir/core/controller.c.o \
+            build/CMakeFiles/wg_foc_core.dir/core/svpwm.c.o \
+            build/CMakeFiles/wg_foc_core.dir/core/transform.c.o \
+            build/CMakeFiles/wg_foc_core.dir/core/traj.c.o \
+            build/CMakeFiles/wg_foc_core.dir/observer/speed_est.c.o \
+            build/CMakeFiles/wg_foc_core.dir/observer/hall.c.o; do
+            if objdump -d "$obj" | grep -E "$FP_RE"; then
+              echo "ERROR: Unexpected FP instruction found in $obj"
+              exit 1
+            fi
+          done
+          for pair in \
+            "build/CMakeFiles/wg_foc_core.dir/core/comp.c.o:foc_comp_calc_total_iq_ff" \
+            "build/CMakeFiles/wg_foc_core.dir/control/current_loop.c.o:foc_current_loop_step"; do
+            obj="${pair%%:*}"
+            fn="${pair##*:}"
+            if objdump -d --disassemble="$fn" "$obj" | grep -E "$FP_RE"; then
+              echo "ERROR: Unexpected FP instruction found in $obj ($fn)"
+              exit 1
+            fi
+          done
+          echo "Fixed-point hot-path zero-FP check passed."
+
+  macro-combinations:
+    name: Full Macro Combinations (-Werror)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build all optional modules enabled + comp/scope disabled
+        run: |
+          cmake -S . -B build_all \
+            -DFOC_USE_FLOAT=OFF \
+            -DFOC_CTRL_PATH=HYBRID_LQR \
+            -DFOC_BUILD_TESTS=OFF \
+            -DCMAKE_C_FLAGS="-O2 -DFOC_ENABLE_SMO=1 -DFOC_ENABLE_FLUX_OBS=1 -DFOC_ENABLE_HFI=1 -DFOC_ENABLE_FIELD_WEAKENING=1 -DFOC_ENABLE_COMP=0 -DFOC_ENABLE_SCOPE=0 -Werror"
+          cmake --build build_all -j
+
+      - name: Build field weakening enabled (float + cascade PID) + STM32G4 BSP syntax check
+        run: |
+          cmake -S . -B build_fw \
+            -DFOC_USE_FLOAT=ON \
+            -DFOC_CTRL_PATH=CASCADE_PID \
+            -DCMAKE_C_FLAGS="-O2 -DFOC_ENABLE_FIELD_WEAKENING=1 -Werror"
+          cmake --build build_fw -j
+          ctest --test-dir build_fw --output-on-failure
+          gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -I. -Ibsp/stm32g4 -DFOC_USE_FLOAT=1 -DFOC_CTRL_PATH=1 -c bsp/stm32g4/bsp_stm32g4_foc.c -o /tmp/g4_f.o
+          gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -I. -Ibsp/stm32g4 -DFOC_USE_FLOAT=0 -DFOC_CTRL_PATH=2 -c bsp/stm32g4/bsp_stm32g4_foc.c -o /tmp/g4_q.o
+
+  code-style:
+    name: Linux Kernel Style (clang-format)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install clang-format
+        run: sudo apt-get update && sudo apt-get install -y clang-format
+
+      - name: Check formatting
+        run: |
+          find core control observer calibration protection hal comm app bsp tests \
+            -type f \( -name '*.c' -o -name '*.h' \) -print0 \
+            | xargs -0 clang-format --dry-run --Werror

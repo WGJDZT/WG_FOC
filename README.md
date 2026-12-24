@@ -266,18 +266,21 @@ WG_FOC/
 ├── hal/                             # 【硬件抽象接口层】纯头文件契约
 │   └── hal_{pwm,adc,encoder,time}.h
 │
-├── bsp/template/                    # 【板级移植模板】
-│   └── bsp_board_cfg.h, bsp_{pwm,adc,encoder,time}.c
+├── bsp/                             # 【板级移植模板与参考实现】
+│   ├── template/                    # 最小编译验证桩模板（bsp_board_cfg.h, bsp_*.c）
+│   └── stm32g4/                     # STM32G4 (G431/G474) 参考 BSP（TIM1 PWM + ADC 注入 + SPI 磁编 + Hall 捕获）
 │
 ├── comm/                            # 【通信与调试层】
 │   ├── comm_if.h                    # UART/RS-485/USB/CAN 传输抽象接口
-│   ├── kpcd_regmap.h / .c           # KPCD Rev4.4 寄存器表、Flash 稀疏默认表（省 1.2 KB RAM）与双向同步
+│   ├── kpcd_regmap.h / .c           # KPCD Rev4.4 寄存器表、Flash 稀疏默认表（省 1.2 KB RAM）与临界区双向同步
 │   ├── kpcd_protocol.h / .c         # KPCD 帧重组、端口路由、错峰条件查找与超时看门狗
 │   └── scope.h / .c                 # VOFA+ JustFloat 波形上报（快环零浮点快照、慢环转换发送）
 │
 ├── app/                             # 【应用集成层】
-│   ├── param_store.h / .c           # 带 CRC32 的掉电参数表抽象
-│   └── motor_app.h / .c             # 顶层装配入口（电角度源切换、掉电参数还原、四类校准与调度）
+│   ├── param_store.h / .c           # 带 CRC32 的掉电参数表 v2（支持控制路径 ID 校验、LQR 与摩擦参数持久化）
+│   └── motor_app.h / .c             # 顶层装配入口（电角度源切换、1.5 拍相位超前、掉电参数还原与四类校准）
+│
+├── .github/workflows/ci.yml         # GitHub Actions CI（四矩阵构建、零浮点指令断言与 clang-format 检查）
 │
 └── tests/                           # 【PC 仿真与单元测试】
     ├── sim_pmsm.h / .c              # RK4 PMSM 连续物理模型（含编码器与线性霍尔模拟）
@@ -338,16 +341,30 @@ ctest --test-dir build_sless --output-on-failure
 
 ---
 
+## 静态内存占用基线（RAM）
+
+以下为默认开启全部有感模块、补偿表（256 点）、KPCD 协议与 VOFA+ 波形缓冲时的核心结构体占用（64 位主机实测，32 位 ARM Cortex-M 上因指针由 8B 缩为 4B，总 RAM 还将减少约 200~300 字节）：
+
+| 编译配置 | `foc_ctrl_path_t` | `foc_motor_t`（纯核控） | `foc_app_t`（含协议/校准/波形） | `foc_nv_params_t`（Flash 参数表 v2） |
+| :--- | :---: | :---: | :---: | :---: |
+| **`CASCADE_PID`（浮点 / IQ20 定点）** | 264 B | 1024 B | 5872 B | 92 B |
+| **`HYBRID_LQR`（浮点 / IQ20 定点）** | 228 B | 984 B | 5832 B | 92 B |
+
+> 全工程零动态内存分配（无 `malloc`/`free`）；资源极紧张的 MCU 可在 `foc_config.h` 中关闭 `FOC_ENABLE_SCOPE=0` / `FOC_ENABLE_COMP=0` 进一步裁剪 RAM。
+
+---
+
 ## MCU 移植指南
 
-1. **复制模板**：拷贝 `bsp/template/` 为 `bsp/<your_mcu>/`，在 `bsp_board_cfg.h` 中填入采样电阻、运放增益、母线分压与 PWM 频率。
+1. **参考或复制模板**：可直接参考 [bsp/stm32g4/](bsp/stm32g4/README.md) 的 STM32G4 完整外设接入示例，或拷贝 `bsp/template/` 为 `bsp/<your_mcu>/`，在 `bsp_board_cfg.h` 中填入采样电阻、运放增益、母线分压与 PWM 频率。
 2. **实现 4 个外设驱动**：
    - `bsp_pwm.c`：三相互补中心对齐 PWM 占空比更新与 MOE 使能/封锁；
    - `bsp_adc.c`：PWM 谷底触发 ADC 注入采样与三电阻/双电阻电流重构；
-   - `bsp_encoder.c`：SPI/I2C/ABZ 磁编读取，或线性霍尔 ADC 通道读取；
-   - `bsp_time.c`：微秒计数与临界区中断开关。
+   - `bsp_encoder.c`：SPI/I2C/ABZ 磁编读取、线性霍尔 ADC 通道读取，或可选霍尔硬件捕获周期回调（`read_hall_period_us`）；
+   - `bsp_time.c`：微秒计数与临界区中断开关（`PRIMASK`）。
 3. **选择精度、控制路径与电角度源**：
-   - 无 FPU 芯片在编译选项或 `foc_config.h` 中设 `FOC_USE_FLOAT=0`；
+   - 无 FPU 芯片在编译选项或 `foc_config.h` 中设 `FOC_USE_FLOAT=0`（默认开启 `FOC_FIXED_SATURATE=1` 防乘法溢出回卷）；
+   - 高速拓速场景可在 `foc_config.h` 中开启 `FOC_ENABLE_FIELD_WEAKENING=1` 启用电压裕度弱磁控制；
    - 编译期通过 `-DFOC_CTRL_PATH=CASCADE_PID`（默认）或 `-DFOC_CTRL_PATH=HYBRID_LQR` 选择对应控制路径（非 CMake IDE 可直接配置 `FOC_CTRL_PATH` 宏并加入对应 `control/path_*.c`）；
    - 初始化 `foc_app_hw_t` 时指定 `elec_sensor_type = FOC_ELEC_SENSOR_ENCODER` 或 `FOC_ELEC_SENSOR_LINEAR_HALL`。
 4. **挂载入口函数**：

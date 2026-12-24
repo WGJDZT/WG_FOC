@@ -52,6 +52,7 @@ static const foc_hal_encoder_ops_t k_bsp_enc_ops = {.init = bsp_enc_init,
 						    .read_raw_count = bsp_enc_read_raw_count,
 						    .get_cpr = bsp_enc_get_cpr,
 						    .read_hall_state = bsp_enc_read_hall_state,
+						    .read_hall_period_us = NULL,
 						    .read_linear_hall = bsp_enc_read_linear_hall};
 
 foc_hal_encoder_t bsp_encoder_get_hal(void)
