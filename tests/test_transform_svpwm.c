@@ -682,6 +682,57 @@ static void test_fault_blackbox_freeze(void)
 #endif
 }
 
+#ifdef WG_FOC_TEST_CDFOC_V4
+#include "bsp/cdfoc_v4/bsp_cdfoc_v4_cfg.h"
+#endif
+
+/**
+ * test_bsp_cdfoc_v4() - 单元测试 CDFOC v4.3.1 板级驱动（TLE5014 CRC-8、NTC 曲线与 HAL 绑定）
+ */
+static void test_bsp_cdfoc_v4(void)
+{
+#ifdef WG_FOC_TEST_CDFOC_V4
+	foc_app_hw_t hw;
+	foc_app_t app;
+	uint8_t msg[4] = {0x80U, 0x01U, 0x12U, 0x34U};
+	uint8_t crc;
+	float t25, t_open, t_short;
+	foc_real_t vbus;
+
+	/* 1. TLE5014 SAE J1850 CRC-8 校验：正确帧通过，单比特翻转拦截 */
+	crc = bsp_cdfoc_v4_tle5014_crc8(msg, sizeof(msg));
+	if (!bsp_cdfoc_v4_tle5014_verify_frame(0x8001U, 0x1234U, (uint16_t)crc)) {
+		fprintf(stderr, "FAIL: TLE5014 正确帧 CRC-8 校验失败\n");
+		g_failures++;
+	}
+	if (bsp_cdfoc_v4_tle5014_verify_frame(0x8001U, 0x1235U, (uint16_t)crc)) {
+		fprintf(stderr, "FAIL: TLE5014 错帧未被 CRC-8 拦截\n");
+		g_failures++;
+	}
+
+	/* 2. PA3 NTC (10K 上拉 + 10K B=3950)：中点 2048 应接近 25 deg C，开路/短路安全限幅 */
+	t25 = bsp_cdfoc_v4_ntc_adc_to_temp_c(2048U);
+	t_open = bsp_cdfoc_v4_ntc_adc_to_temp_c(4095U);
+	t_short = bsp_cdfoc_v4_ntc_adc_to_temp_c(0U);
+	check_near(t25, 25.0f, 0.2f, "CDFOC NTC 25degC 中点换算");
+	check_near(t_open, -40.0f, 1e-3f, "CDFOC NTC 开路边界");
+	check_near(t_short, 150.0f, 1e-3f, "CDFOC NTC 短路安全过温边界");
+
+	/* 3. 一键硬件绑定与 foc_app_init 初始化（20 kHz / 1 kHz / TLE5014 CPR=32768） */
+	if (bsp_cdfoc_v4_init_hw(&hw) != FOC_OK || foc_app_init(&app, &hw) != FOC_OK) {
+		fprintf(stderr, "FAIL: CDFOC v4.3.1 BSP foc_app_init 初始化失败\n");
+		g_failures++;
+		return;
+	}
+	if (hw.hal_encoder.ops->get_cpr(hw.hal_encoder.ctx) != CDFOC_TLE5014_CPR) {
+		fprintf(stderr, "FAIL: TLE5014 CPR 应为 32768\n");
+		g_failures++;
+	}
+	vbus = hw.hal_adc.ops->get_vbus(hw.hal_adc.ctx);
+	check_near(FOC_TO_FLOAT(vbus), 24.0f, 0.2f, "CDFOC 母线电压 75K/4.7K 分压换算");
+#endif
+}
+
 /**
  * main() - 全框架核心算法、保护、单电阻、MIT 协议、谐波抑制与黑匣子单元测试入口
  *
@@ -703,6 +754,7 @@ int main(void)
 	test_can_mit_codec();
 	test_harmonic_pr_resonance();
 	test_fault_blackbox_freeze();
+	test_bsp_cdfoc_v4();
 
 	if (g_failures == 0) {
 		printf("PASS: test_transform_svpwm [FOC_USE_FLOAT=%d]\n", FOC_USE_FLOAT);

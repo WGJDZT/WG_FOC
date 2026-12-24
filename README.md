@@ -86,7 +86,7 @@ flowchart TD
 
     subgraph HW_LAYER["硬件抽象与平台移植层"]
         HAL["hal/<br/>hal_pwm / hal_adc / hal_encoder / hal_time 纯接口契约"]
-        BSP["bsp/template & bsp/stm32g4<br/>具体 MCU 外设驱动实现（TIM1+ADC 注入+SPI 磁编+Hall 捕获）"]
+        BSP["bsp/template & bsp/stm32g4 & bsp/cdfoc_v4<br/>具体 MCU/板卡外设驱动（含 CDFOC v4.3.1 + DRV8323RS + TLE5014）"]
         SIM["tests/sim_pmsm<br/>PC 端 RK4 PMSM 连续物理仿真器"]
     end
 
@@ -334,7 +334,8 @@ WG_FOC/
 │
 ├── bsp/                             # 【板级移植模板与参考实现】
 │   ├── template/                    # 最小编译验证桩模板（bsp_board_cfg.h, bsp_*.c）
-│   └── stm32g4/                     # STM32G4 (G431/G474) 参考 BSP（TIM1 PWM + ADC 注入 + SPI 磁编 + Hall 捕获）
+│   ├── stm32g4/                     # STM32G4 (G431/G474) 参考 BSP（TIM1 PWM + ADC 注入 + SPI 磁编 + Hall 捕获）
+│   └── cdfoc_v4/                    # CDFOC v4.3.1 (STM32G431+DRV8323RS 3x PWM) + TLE5014SP16 15 位磁编完整 BSP（浮点+电流环）
 │
 ├── comm/                            # 【通信与调试层】
 │   ├── comm_if.h                    # UART/RS-485/USB/CAN 传输抽象接口
@@ -436,7 +437,7 @@ cmake --build build_custom
 
 ## MCU 移植指南
 
-1. **参考或复制模板**：可直接参考 [bsp/stm32g4/](bsp/stm32g4/README.md) 的 STM32G4 完整外设接入示例，或拷贝 `bsp/template/` 为 `bsp/<your_mcu>/`，在 `bsp_board_cfg.h` 中填入采样电阻、运放增益、母线分压与 PWM 频率。
+1. **参考或复制模板**：可直接参考 [bsp/cdfoc_v4/](bsp/cdfoc_v4/README.md)（CDFOC v4.3.1 + DRV8323RS 3x PWM + TLE5014 完整浮点电流环板级适配）与 [bsp/stm32g4/](bsp/stm32g4/README.md) 的 STM32G4 外设接入示例，或拷贝 `bsp/template/` 为 `bsp/<your_mcu>/`，在 `bsp_board_cfg.h` 中填入采样电阻、运放增益、母线分压与 PWM 频率。
 2. **实现 4 个外设驱动**：
    - `bsp_pwm.c`：三相互补中心对齐 PWM 占空比更新与 MOE 使能/封锁；
    - `bsp_adc.c`：PWM 谷底触发 ADC 注入采样与三电阻/双电阻电流重构（无电流采样硬件可将 `get_phase_currents` 置 `NULL` 并启用电压型 FOC）；

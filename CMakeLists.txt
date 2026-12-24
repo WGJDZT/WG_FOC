@@ -114,6 +114,16 @@ if(FOC_BUILD_BSP_TEMPLATE)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(wg_foc_bsp_template PRIVATE -Wall -Wextra -Wpedantic)
     endif()
+    add_library(wg_foc_bsp_cdfoc_v4 STATIC
+        bsp/cdfoc_v4/bsp_cdfoc_v4_foc.c
+    )
+    target_include_directories(wg_foc_bsp_cdfoc_v4 PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/bsp/cdfoc_v4
+    )
+    target_link_libraries(wg_foc_bsp_cdfoc_v4 PUBLIC wg_foc_core)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(wg_foc_bsp_cdfoc_v4 PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion)
+    endif()
 endif()
 
 if(FOC_BUILD_TESTS)
@@ -123,6 +133,10 @@ if(FOC_BUILD_TESTS)
         tests/test_transform_svpwm.c
     )
     target_link_libraries(test_transform_svpwm PRIVATE wg_foc_core)
+    if(TARGET wg_foc_bsp_cdfoc_v4)
+        target_link_libraries(test_transform_svpwm PRIVATE wg_foc_bsp_cdfoc_v4)
+        target_compile_definitions(test_transform_svpwm PRIVATE WG_FOC_TEST_CDFOC_V4=1)
+    endif()
     add_test(NAME test_transform_svpwm COMMAND test_transform_svpwm)
 
     add_executable(test_closedloop

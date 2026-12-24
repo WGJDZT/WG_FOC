@@ -99,6 +99,8 @@ jobs:
           ctest --test-dir build_fw --output-on-failure
           gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -I. -Ibsp/stm32g4 -DFOC_USE_FLOAT=1 -DFOC_CTRL_PATH=1 -c bsp/stm32g4/bsp_stm32g4_foc.c -o /tmp/g4_f.o
           gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -I. -Ibsp/stm32g4 -DFOC_USE_FLOAT=0 -DFOC_CTRL_PATH=2 -c bsp/stm32g4/bsp_stm32g4_foc.c -o /tmp/g4_q.o
+          gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -I. -Ibsp/cdfoc_v4 -DFOC_USE_FLOAT=1 -DFOC_ENABLE_CURRENT_LOOP=1 -DFOC_CTRL_PATH=1 -c bsp/cdfoc_v4/bsp_cdfoc_v4_foc.c -o /tmp/cdfoc_f.o
+          gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -I. -Ibsp/cdfoc_v4 -DFOC_USE_FLOAT=0 -DFOC_ENABLE_CURRENT_LOOP=1 -DFOC_CTRL_PATH=2 -c bsp/cdfoc_v4/bsp_cdfoc_v4_foc.c -o /tmp/cdfoc_q.o
 
   code-style:
     name: Linux Kernel Style (clang-format)
