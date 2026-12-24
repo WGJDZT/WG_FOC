@@ -5,11 +5,16 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include "comm/scope.h"
 #include "control/pid.h"
 #include "core/comp.h"
+#include "core/controller.h"
 #include "core/math_util.h"
 #include "core/svpwm.h"
+#include "core/traj.h"
 #include "core/transform.h"
+#include "protection/monitor.h"
 
 static int g_failures = 0;
 
@@ -193,6 +198,182 @@ static void test_compensation_algorithms(void)
 	check_near(FOC_TO_FLOAT(iq_c), -1.0f, 3e-2f, "齿槽补偿 3*pi/2 谷值插值");
 }
 
+static double pos_to_rad_d(const foc_pos_t *p)
+{
+	return (double)p->turns * 6.28318530717958647692 + (double)FOC_TO_FLOAT(p->angle);
+}
+
+static void test_scurve_and_trapezoid_traj(void)
+{
+	const struct {
+		float jerk;
+		int32_t turns;
+		float ang;
+		const char *name;
+	} cases[] = {
+	    {0.0f, 3, 1.15f, "T型长行程"},	    {500.0f, 3, 1.15f, "S型小Jerk长行程"},
+	    {2000.0f, 3, 1.15f, "S型中Jerk长行程"}, {500.0f, 0, 1.0f, "S型短行程三角形减速"},
+	    {800.0f, -2, 3.0f, "S型反向运动"},
+	};
+	size_t c;
+
+	for (c = 0U; c < sizeof(cases) / sizeof(cases[0]); c++) {
+		foc_traj_t traj;
+		foc_pos_t tgt = foc_pos_make(cases[c].turns, FOC_FROM_FLOAT(cases[c].ang));
+		double tgt_rad = pos_to_rad_d(&tgt);
+		double max_over = 0.0;
+		int i;
+
+		foc_traj_init(&traj, FOC_R(30.0), FOC_R(100.0), FOC_R(100.0));
+		traj.enabled = true;
+		foc_traj_set_jerk(&traj, cases[c].jerk);
+
+		for (i = 0; i < 3000; i++) {
+			double p, over;
+
+			foc_traj_step(&traj, &tgt, FOC_R(0.001));
+			p = pos_to_rad_d(&traj.pos);
+			over = (tgt_rad >= 0.0) ? (p - tgt_rad) : (tgt_rad - p);
+			if (over > max_over)
+				max_over = over;
+		}
+		check_near((float)pos_to_rad_d(&traj.pos), (float)tgt_rad, 2e-3f, cases[c].name);
+		check_near(FOC_TO_FLOAT(traj.vel), 0.0f, 2e-3f, cases[c].name);
+		if (max_over > ((cases[c].jerk > 0.0f) ? 0.01 : 0.02)) {
+			fprintf(stderr, "FAIL: %s 超调超限 (max_over=%.6f)\n", cases[c].name,
+				max_over);
+			g_failures++;
+		}
+	}
+}
+
+static foc_real_t g_test_motor_temp = FOC_R(25.0);
+
+static foc_real_t stub_get_motor_temp(void *ctx)
+{
+	(void)ctx;
+	return g_test_motor_temp;
+}
+
+static void test_thermal_derating_and_rs_temp_comp(void)
+{
+	/* 1. 温升软降额线性曲线验证 */
+	foc_monitor_t mon;
+	foc_monitor_cfg_t mcfg;
+	foc_fault_mgr_t fault;
+	foc_telemetry_t tel;
+
+	foc_monitor_default_cfg(&mcfg);
+	mcfg.temp_mos_max = FOC_R(100.0);
+	mcfg.temp_motor_max = FOC_R(120.0);
+	mcfg.temp_derate_span = FOC_R(20.0);
+	foc_monitor_init(&mon, &mcfg);
+	foc_fault_init(&fault);
+	memset(&tel, 0, sizeof(tel));
+	tel.v_bus = FOC_R(24.0);
+
+	tel.temp_mos = FOC_R(60.0);
+	tel.temp_motor = FOC_R(60.0);
+	foc_monitor_medium_check(&mon, &fault, &tel, FOC_ZERO, true, true, FOC_R(0.001));
+	check_near(FOC_TO_FLOAT(mon.thermal_derate_scale), 1.0f, 1e-3f, "低温满额输出");
+
+	tel.temp_mos = FOC_R(90.0); /* 距离 100°C 上限 10°C = 50% 降额区间 -> scale = 0.6 */
+	foc_monitor_medium_check(&mon, &fault, &tel, FOC_ZERO, true, true, FOC_R(0.001));
+	check_near(FOC_TO_FLOAT(mon.thermal_derate_scale), 0.6f, 2e-2f, "温升中段线性软降额");
+
+	tel.temp_mos = FOC_R(99.0);
+	foc_monitor_medium_check(&mon, &fault, &tel, FOC_ZERO, true, true, FOC_R(0.001));
+	check_near(FOC_TO_FLOAT(mon.thermal_derate_scale), 0.24f, 3e-2f,
+		   "逼近过温上限软降额至底线");
+
+	/* 2. 定子铜阻 Rs 温度在线补偿验证 */
+#if FOC_ENABLE_RS_TEMP_COMP
+	{
+		static const foc_hal_adc_ops_t adc_ops = {.get_temp_motor = stub_get_motor_temp};
+		foc_motor_t motor;
+		foc_controller_cfg_t ccfg;
+
+		foc_controller_default_cfg(&ccfg);
+		ccfg.motor_param.rs = FOC_R(1.0);
+		ccfg.hal_adc.ops = &adc_ops;
+		foc_controller_init(&motor, &ccfg);
+
+		g_test_motor_temp = FOC_R(25.0);
+		foc_controller_medium_tick(&motor, FOC_R(0.001));
+		check_near(FOC_TO_FLOAT(foc_controller_get_rs_effective(&motor)), 1.0f, 1e-3f,
+			   "Rs 25°C 参考点");
+
+		g_test_motor_temp = FOC_R(100.0); /* 1 + 0.00393 * 75 = 1.29475 */
+		foc_controller_medium_tick(&motor, FOC_R(0.001));
+		check_near(FOC_TO_FLOAT(foc_controller_get_rs_effective(&motor)), 1.29475f, 5e-3f,
+			   "Rs 100°C 铜阻在线温补");
+
+		g_test_motor_temp = FOC_R(250.0); /* 超出温差上限，安全钳位至 1.65x */
+		foc_controller_medium_tick(&motor, FOC_R(0.001));
+		check_near(FOC_TO_FLOAT(foc_controller_get_rs_effective(&motor)), 1.6288f, 3e-2f,
+			   "Rs 极端温度安全限幅");
+	}
+#endif
+}
+
+typedef struct {
+	uint8_t buf[512];
+	size_t len;
+	uint32_t tx_calls;
+} scope_mock_tx_t;
+
+static size_t scope_mock_write(void *ctx, const uint8_t *data, size_t len)
+{
+	scope_mock_tx_t *tx = (scope_mock_tx_t *)ctx;
+
+	if (tx->len + len <= sizeof(tx->buf)) {
+		memcpy(&tx->buf[tx->len], data, len);
+		tx->len += len;
+	}
+	tx->tx_calls++;
+	return len;
+}
+
+static void test_scope_spsc_ring(void)
+{
+	static const foc_comm_ops_t comm_ops = {.send = scope_mock_write};
+	scope_mock_tx_t tx;
+	foc_comm_if_t comm = {.ops = &comm_ops, .ctx = &tx};
+	foc_scope_t scope;
+	foc_real_t vals[2];
+	uint32_t i;
+
+	memset(&tx, 0, sizeof(tx));
+	foc_scope_init(&scope, comm, 1U);
+
+	/* 连续写入 FOC_SCOPE_RING_DEPTH + 2 帧：前 DEPTH 帧入队，后 2 帧计入丢帧 */
+	for (i = 0U; i < (uint32_t)FOC_SCOPE_RING_DEPTH + 2U; i++) {
+		vals[0] = FOC_FROM_INT((int32_t)i);
+		vals[1] = FOC_FROM_INT((int32_t)(i * 10U));
+		foc_scope_capture(&scope, vals, 2U);
+	}
+	if (scope.dropped_frames != 2U) {
+		fprintf(stderr, "FAIL: VOFA+ SPSC 满队丢帧计数错误 (got=%u, exp=2)\n",
+			scope.dropped_frames);
+		g_failures++;
+	}
+
+	/* 慢环一次 flush 批量排空全部有效帧（每帧 2*4 + 4 = 12 字节） */
+	foc_scope_flush(&scope);
+	if (tx.tx_calls != (uint32_t)FOC_SCOPE_RING_DEPTH ||
+	    tx.len != (size_t)FOC_SCOPE_RING_DEPTH * 12U) {
+		fprintf(stderr, "FAIL: VOFA+ SPSC 批量排空帧数/字节数不符 (calls=%u, len=%zu)\n",
+			tx.tx_calls, tx.len);
+		g_failures++;
+	}
+	/* 校验首帧尾标记 00 00 80 7f */
+	if (tx.len >= 12U && !(tx.buf[8] == 0x00U && tx.buf[9] == 0x00U && tx.buf[10] == 0x80U &&
+			       tx.buf[11] == 0x7FU)) {
+		fprintf(stderr, "FAIL: VOFA+ JustFloat 帧尾校验失败\n");
+		g_failures++;
+	}
+}
+
 int main(void)
 {
 	test_trig_and_wrap();
@@ -200,6 +381,9 @@ int main(void)
 	test_svpwm_sectors_and_line_voltage();
 	test_pid_step_response();
 	test_compensation_algorithms();
+	test_scurve_and_trapezoid_traj();
+	test_thermal_derating_and_rs_temp_comp();
+	test_scope_spsc_ring();
 
 	if (g_failures == 0) {
 		printf("PASS: test_transform_svpwm [FOC_USE_FLOAT=%d]\n", FOC_USE_FLOAT);
