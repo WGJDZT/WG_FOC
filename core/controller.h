@@ -6,6 +6,7 @@
 #define WG_FOC_CONTROLLER_H
 
 #include "control/ctrl_path.h"
+#include "control/harmonic_pr.h"
 #include "control/notch.h"
 #include "core/comp.h"
 #include "core/fsm.h"
@@ -15,6 +16,7 @@
 #include "hal/hal_pwm.h"
 #include "hal/hal_time.h"
 #include "observer/sensor_if.h"
+#include "protection/blackbox.h"
 #include "protection/fault.h"
 #include "protection/monitor.h"
 
@@ -58,9 +60,16 @@ typedef struct {
 #if FOC_ENABLE_NOTCH
 	foc_notch_t iq_notch[2]; /* 2 级级联机械谐振二阶陷波器（作用于外环输出 Iq_ref） */
 #endif
+#if FOC_ENABLE_HARMONIC_PR
+	foc_harmonic_pr_t hpr_d; /* d 轴自适应频率谐波准谐振抑制器（默认关闭按需开启） */
+	foc_harmonic_pr_t hpr_q; /* q 轴自适应频率谐波准谐振抑制器（默认关闭按需开启） */
+#endif
 	foc_fsm_t fsm;
 	foc_fault_mgr_t fault;
 	foc_monitor_t monitor;
+#if FOC_ENABLE_BLACKBOX
+	foc_blackbox_t blackbox; /* 故障黑匣子循环录波器（致命故障自动前 75%+后 25% 冻结） */
+#endif
 
 	/* 控制模式与目标值 */
 	foc_ctrl_mode_t mode;
@@ -133,6 +142,18 @@ void foc_set_openloop_voltage(foc_motor_t *m, foc_real_t v_mag, foc_real_t elec_
 /* 配置第 stage (0/1) 级机械谐振二阶陷波滤波器（内置临界区保护） */
 foc_err_t foc_controller_set_notch(foc_motor_t *m, uint8_t stage, bool enable, float center_hz,
 				   float q_factor, float sample_hz);
+#endif
+#if FOC_ENABLE_HARMONIC_PR
+/* 配置 d/q 轴自适应频率谐波准谐振（Quasi-PR）电流抑制器（内置临界区保护） */
+void foc_controller_set_harmonic_pr(foc_motor_t *m, bool enable, uint8_t harmonic_order,
+				    foc_real_t kr, foc_real_t wc_rad_s, foc_real_t out_limit);
+#endif
+#if FOC_ENABLE_BLACKBOX
+/* 重装故障黑匣子录波器（解除故障冻结并重新进入待命循环录波） */
+void foc_controller_rearm_blackbox(foc_motor_t *m);
+/* 按时间正序（0 为最早帧）读取故障黑匣子录波帧（内置临界区保护） */
+bool foc_controller_read_blackbox(const foc_motor_t *m, uint16_t chronological_idx,
+				  foc_blackbox_frame_t *out);
 #endif
 
 #ifdef __cplusplus

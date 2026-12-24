@@ -281,6 +281,19 @@ static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
 			foc_ctrl_path_step_current(&m->ctrl, &m->param, &i_ref_eff, &m->tel.i_dq,
 						   m->tel.elec_speed, m->tel.v_bus, dt,
 						   &m->tel.u_dq);
+#if FOC_ENABLE_HARMONIC_PR
+			if (m->hpr_d.enabled || m->hpr_q.enabled) {
+				foc_real_t v_lim =
+				    foc_motor_model_vbus_limit(&m->param, m->tel.v_bus);
+
+				m->tel.u_dq.d += foc_harmonic_pr_step(
+				    &m->hpr_d, i_ref_eff.d - m->tel.i_dq.d, m->tel.elec_speed, dt);
+				m->tel.u_dq.q += foc_harmonic_pr_step(
+				    &m->hpr_q, i_ref_eff.q - m->tel.i_dq.q, m->tel.elec_speed, dt);
+				if (v_lim > FOC_ZERO)
+					foc_vec_limit(&m->tel.u_dq.d, &m->tel.u_dq.q, v_lim);
+			}
+#endif
 		} else
 #endif
 		{
@@ -389,6 +402,10 @@ static void medium_on_state_change(foc_motor_t *m)
 	if (m->fsm.state == FOC_STATE_IDLE || m->fsm.state == FOC_STATE_FAULT) {
 		foc_ctrl_path_reset(&m->ctrl, &cur_pos, m->tel.mech_speed);
 		reset_iq_notches(m, FOC_ZERO);
+#if FOC_ENABLE_HARMONIC_PR
+		foc_harmonic_pr_reset(&m->hpr_d);
+		foc_harmonic_pr_reset(&m->hpr_q);
+#endif
 		m->tel.i_dq_ref.d = FOC_ZERO;
 		m->tel.i_dq_ref.q = FOC_ZERO;
 	} else if (m->fsm.state == FOC_STATE_ALIGN) {
@@ -596,9 +613,16 @@ foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg)
 	foc_notch_init(&m->iq_notch[0]);
 	foc_notch_init(&m->iq_notch[1]);
 #endif
+#if FOC_ENABLE_HARMONIC_PR
+	foc_harmonic_pr_init(&m->hpr_d, 6U, FOC_R(1.0), FOC_R(30.0), FOC_R(2.0));
+	foc_harmonic_pr_init(&m->hpr_q, 6U, FOC_R(1.0), FOC_R(30.0), FOC_R(2.0));
+#endif
 	foc_fsm_init(&m->fsm, &cfg->fsm_cfg);
 	foc_fault_init(&m->fault);
 	foc_monitor_init(&m->monitor, &cfg->monitor_cfg);
+#if FOC_ENABLE_BLACKBOX
+	foc_blackbox_init(&m->blackbox, 1U, 0U);
+#endif
 
 	m->mode = FOC_MODE_TORQUE_IQ;
 	m->use_voltage_model = (FOC_ENABLE_CURRENT_LOOP == 0);
@@ -755,6 +779,9 @@ void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 		foc_fsm_force_fault(&m->fsm);
 		set_pwm_output(m, false);
 		apply_zero_duty(m);
+#if FOC_ENABLE_BLACKBOX
+		foc_blackbox_record(&m->blackbox, &m->tel, foc_fault_get_latched(&m->fault), true);
+#endif
 		return;
 	}
 
@@ -769,6 +796,10 @@ void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 	    (st == FOC_STATE_RUNNING && m->mode == FOC_MODE_DISABLED)) {
 		set_pwm_output(m, false);
 		apply_zero_duty(m);
+#if FOC_ENABLE_BLACKBOX
+		foc_blackbox_record(&m->blackbox, &m->tel, foc_fault_get_latched(&m->fault),
+				    foc_fault_has_fatal(&m->fault));
+#endif
 		return;
 	}
 
@@ -787,6 +818,10 @@ void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 
 	if (m->hal_pwm.ops != NULL && m->hal_pwm.ops->set_duty != NULL)
 		m->hal_pwm.ops->set_duty(m->hal_pwm.ctx, &m->tel.duty);
+#if FOC_ENABLE_BLACKBOX
+	foc_blackbox_record(&m->blackbox, &m->tel, foc_fault_get_latched(&m->fault),
+			    foc_fault_has_fatal(&m->fault));
+#endif
 }
 
 /**
@@ -1078,5 +1113,70 @@ foc_err_t foc_controller_set_notch(foc_motor_t *m, uint8_t stage, bool enable, f
 	foc_notch_reset(&m->iq_notch[stage], m->tel.i_dq_ref.q);
 	unlock_irq(m, key);
 	return FOC_OK;
+}
+#endif
+
+#if FOC_ENABLE_HARMONIC_PR
+/**
+ * foc_controller_set_harmonic_pr() - 在临界区保护下配置 d/q 轴自适应频率谐波准谐振抑制器
+ * @m: FOC 电机控制实例指针
+ * @enable: 是否启用谐波抑制
+ * @harmonic_order: 目标电角度谐波次数（典型为 6）
+ * @kr: 谐振峰增益 Kr（单位：V/A）
+ * @wc_rad_s: 阻尼截止角频率 wc（单位：rad/s）
+ * @out_limit: 谐波补偿电压安全限幅（单位：V）
+ */
+void foc_controller_set_harmonic_pr(foc_motor_t *m, bool enable, uint8_t harmonic_order,
+				    foc_real_t kr, foc_real_t wc_rad_s, foc_real_t out_limit)
+{
+	uint32_t key;
+
+	if (m == NULL)
+		return;
+	key = lock_irq(m);
+	foc_harmonic_pr_init(&m->hpr_d, harmonic_order, kr, wc_rad_s, out_limit);
+	foc_harmonic_pr_init(&m->hpr_q, harmonic_order, kr, wc_rad_s, out_limit);
+	m->hpr_d.enabled = enable;
+	m->hpr_q.enabled = enable;
+	unlock_irq(m, key);
+}
+#endif
+
+#if FOC_ENABLE_BLACKBOX
+/**
+ * foc_controller_rearm_blackbox() - 在临界区保护下重装故障黑匣子录波器重新进入待命态
+ * @m: FOC 电机控制实例指针
+ */
+void foc_controller_rearm_blackbox(foc_motor_t *m)
+{
+	uint32_t key;
+
+	if (m == NULL)
+		return;
+	key = lock_irq(m);
+	foc_blackbox_rearm(&m->blackbox);
+	unlock_irq(m, key);
+}
+
+/**
+ * foc_controller_read_blackbox() - 在临界区保护下按时间正序读取故障黑匣子录波快照
+ * @m: FOC 电机控制只读实例指针
+ * @chronological_idx: 时间正序索引（0 表示最早一帧）
+ * @out: 输出帧结构体指针
+ *
+ * Return: true 表示读取有效，false 表示越界或参数无效
+ */
+bool foc_controller_read_blackbox(const foc_motor_t *m, uint16_t chronological_idx,
+				  foc_blackbox_frame_t *out)
+{
+	uint32_t key;
+	bool ok;
+
+	if (m == NULL || out == NULL)
+		return false;
+	key = lock_irq(m);
+	ok = foc_blackbox_read(&m->blackbox, chronological_idx, out);
+	unlock_irq(m, key);
+	return ok;
 }
 #endif

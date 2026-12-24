@@ -413,13 +413,13 @@ cmake --build build_custom
 
 ### ① 静态内存占用基线（64 位主机实测，32 位 ARM Cortex-M 上总 RAM 还将减少约 200~300 B）
 
-以下为默认开启全部有感模块、64 点编码器 INL 表、256 点齿槽补偿表、2 级陷波器、电机稳态模型、$R_s$ 铜阻温补、温升软降额、KPCD 协议与 VOFA+ 8 帧无锁 SPSC 波形队列时的核心结构体占用：
+以下为默认开启全部有感模块、64 点编码器 INL 表、256 点齿槽补偿表、2 级陷波器、d/q 轴 6 次谐波 Quasi-PR、电机稳态模型、$R_s$ 铜阻温补、温升软降额、64 帧故障黑匣子录波器、KPCD 协议与 VOFA+ 8 帧无锁 SPSC 波形队列时的核心结构体占用（若小 RAM MCU 关闭 `FOC_ENABLE_BLACKBOX=0`，`foc_motor_t` 可立即缩减约 2 KB 至 `~1.1 KB`）：
 
-| 编译配置 | `foc_ctrl_path_t` | `foc_motor_t`（纯核控） | `foc_app_t`（含协议/校准/波形） | `foc_nv_params_t`（Flash 参数表 v2） |
+| 编译配置 | `foc_ctrl_path_t` | `foc_motor_t`（纯核控含黑匣子） | `foc_app_t`（含协议/校准/波形） | `foc_nv_params_t`（Flash 参数表 v2） |
 | :--- | :---: | :---: | :---: | :---: |
-| **`CASCADE_PID`（浮点 / IQ20 定点）** | 268 B | 1112 B | 6320 B | 92 B |
-| **`HYBRID_LQR`（浮点 / IQ20 定点）** | 232 B | 1080 B | 6288 B | 92 B |
-| **`ADRC`（浮点 / IQ20 定点）** | 252 B | 1096 B | 6304 B | 92 B |
+| **`CASCADE_PID`（浮点 / IQ20 定点）** | 268 B | 3264 B | 8472 B | 92 B |
+| **`HYBRID_LQR`（浮点 / IQ20 定点）** | 232 B | 3224 B | 8432 B | 92 B |
+| **`ADRC`（浮点 / IQ20 定点）** | 252 B | 3248 B | 8456 B | 92 B |
 
 ### ② 典型 MCU 中断耗时与负载参考（基于 `-O2` 实测指令量与周期模型，按 20 kHz 快环 = `50 µs`、1 kHz 中环 = `1000 µs`）
 
