@@ -42,6 +42,34 @@ void foc_current_loop_reset(foc_current_loop_t *loop)
 #endif
 }
 
+/**
+ * foc_current_loop_preload_bemf() - 飞车切环时按当前电角速度预加载电流环积分器以匹配反电动势
+ * @loop: 电流环实例指针
+ * @param: 电机电气参数指针（读取永磁磁链 flux_linkage）
+ * @elec_speed: 当前捕获的实时电角速度（单位：rad/s）
+ */
+void foc_current_loop_preload_bemf(foc_current_loop_t *loop, const foc_motor_param_t *param,
+				   foc_real_t elec_speed)
+{
+	if (loop == NULL)
+		return;
+	foc_pid_reset(&loop->pid_id);
+	foc_pid_reset(&loop->pid_iq);
+#if FOC_ENABLE_FIELD_WEAKENING
+	loop->fw_id_out = FOC_ZERO;
+#endif
+	/*
+	 * 若未启用反电动势前馈解耦，则将 q 轴积分器预置为 we * psi_f 以在切环首拍精准抵消反电势；
+	 * 若已启用解耦前馈，foc_current_loop_step 会自动叠加 we *
+	 * psi_f，积分器清零即可实现零冲击切入。
+	 */
+	if (param != NULL && !loop->enable_decoupling) {
+		foc_real_t bemf = foc_mul(elec_speed, param->flux_linkage);
+
+		loop->pid_iq.integral = foc_clamp(bemf, loop->pid_iq.out_min, loop->pid_iq.out_max);
+	}
+}
+
 #if FOC_ENABLE_FIELD_WEAKENING
 /**
  * foc_current_loop_set_field_weakening() - 配置电压裕度弱磁外环参数

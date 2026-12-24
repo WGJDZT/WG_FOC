@@ -395,6 +395,8 @@ static void medium_on_state_change(foc_motor_t *m)
 		if (m->sensor.ops != NULL && m->sensor.ops->reset != NULL)
 			m->sensor.ops->reset(m->sensor.ctx, FOC_ZERO);
 	} else if (m->fsm.state == FOC_STATE_RUNNING || m->fsm.state == FOC_STATE_CALIB_ANTICOG) {
+		if (!m->pwm_enabled)
+			foc_ctrl_path_preload_current(&m->ctrl, &m->param, m->tel.elec_speed);
 		foc_ctrl_path_reset_outer(&m->ctrl, &cur_pos, m->tel.mech_speed);
 		reset_iq_notches(m, FOC_ZERO);
 	}
@@ -760,9 +762,10 @@ void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 	foc_clarke_3ph(&m->tel.i_abc, &m->tel.i_ab);
 	fast_update_sensor(m, dt);
 
-	/* 3. 状态分发与母线瞬时超压/禁用模式临时抑止 */
+	/* 3. 状态分发与母线瞬时超压/飞车高阻态测速/禁用模式临时抑止 */
 	st = m->fsm.state;
-	if (st == FOC_STATE_IDLE || st == FOC_STATE_FAULT || m->monitor.ov_temp_inhibit ||
+	if (st == FOC_STATE_IDLE || st == FOC_STATE_FAULT || st == FOC_STATE_FLYING_START ||
+	    m->monitor.ov_temp_inhibit ||
 	    (st == FOC_STATE_RUNNING && m->mode == FOC_MODE_DISABLED)) {
 		set_pwm_output(m, false);
 		apply_zero_duty(m);
@@ -817,6 +820,7 @@ void foc_controller_medium_tick(foc_motor_t *m, foc_real_t dt)
 	foc_monitor_medium_check(&m->monitor, &m->fault, &m->tel, follow_err,
 				 require_sensor ? sensor_valid : true, is_running, dt);
 
+	m->fsm.coasting_elec_speed = m->tel.elec_speed;
 	if (foc_fsm_step(&m->fsm, foc_fault_has_fatal(&m->fault), sensor_valid, dt))
 		medium_on_state_change(m);
 

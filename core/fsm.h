@@ -18,6 +18,9 @@ typedef struct {
 	foc_real_t openloop_accel_elec; /* 无感开环强拖电角加速度 (rad/s^2) */
 	foc_real_t handover_elec_speed; /* 切入闭环的电角速度阈值 (rad/s) */
 	bool use_sensorless_startup; /* 为 true 时运行前自动经过 ALIGN -> OPENLOOP_START */
+	bool enable_flying_start; /* 为 true 时使能前先短暂高阻态捕捉飞车转速，达标直接无冲击切环 */
+	foc_real_t flying_start_time_s; /* 飞车捕捉窗口时长 (s，默认 0.02 s) */
+	foc_real_t flying_start_min_elec_speed; /* 判定为飞车直切的最低电角速度 (rad/s，默认 30) */
 } foc_fsm_cfg_t;
 
 typedef struct {
@@ -27,6 +30,7 @@ typedef struct {
 	foc_real_t state_timer_s;
 	foc_real_t openloop_angle;
 	foc_real_t openloop_speed;
+	foc_real_t coasting_elec_speed; /* 飞车捕捉期间由传感器/观测器测得的实时电角速度 (rad/s) */
 	bool calib_done;
 	bool calib_failed;
 } foc_fsm_t;

@@ -29,6 +29,9 @@ typedef struct {
 
 void foc_current_loop_init(foc_current_loop_t *loop);
 void foc_current_loop_reset(foc_current_loop_t *loop);
+/* 飞车切环预加载电流环积分器以匹配当前反电动势，实现无冲击切入闭环 */
+void foc_current_loop_preload_bemf(foc_current_loop_t *loop, const foc_motor_param_t *param,
+				   foc_real_t elec_speed);
 
 #if FOC_ENABLE_FIELD_WEAKENING
 /* 配置电压裕度弱磁控制参数（id_min 须 <= 0，如 -5.0 A） */

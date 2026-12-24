@@ -143,6 +143,26 @@ extern "C" {
 #define FOC_ENABLE_CAN_MIT 1
 #endif
 
+/* 高速飞车无冲击启动（Flying-Start / Catch-Spin）与电流环反电势积分预加载开关 */
+#ifndef FOC_ENABLE_FLYING_START
+#define FOC_ENABLE_FLYING_START 1
+#endif
+
+/* d/q 轴 6 次谐波准比例谐振（Quasi-PR）电流脉动抑制器开关（运行期默认关闭按需配置） */
+#ifndef FOC_ENABLE_HARMONIC_PR
+#define FOC_ENABLE_HARMONIC_PR 1
+#endif
+
+/* 故障黑匣子循环录波器开关（快环零浮点循环录制，致命故障按前 75%+后 25% 窗口冻结） */
+#ifndef FOC_ENABLE_BLACKBOX
+#define FOC_ENABLE_BLACKBOX 1
+#endif
+
+/* 故障黑匣子环形录波深度（须为 2 的幂，默认 64 帧） */
+#ifndef FOC_BLACKBOX_DEPTH
+#define FOC_BLACKBOX_DEPTH 64U
+#endif
+
 /* 死区/静摩擦/齿槽转矩补偿模块开关 */
 #ifndef FOC_ENABLE_COMP
 #define FOC_ENABLE_COMP 1

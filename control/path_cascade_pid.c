@@ -84,6 +84,20 @@ void foc_ctrl_path_reset(foc_ctrl_path_t *path, const foc_pos_t *cur_pos, foc_re
 }
 
 /**
+ * foc_ctrl_path_preload_current() - 飞车切环时预加载电流环反电势积分状态
+ * @path: 控制路径实例指针
+ * @param: 电机电气参数指针
+ * @elec_speed: 当前捕获电角速度（单位：rad/s）
+ */
+void foc_ctrl_path_preload_current(foc_ctrl_path_t *path, const foc_motor_param_t *param,
+				   foc_real_t elec_speed)
+{
+	if (path == NULL)
+		return;
+	foc_current_loop_preload_bemf(&path->current_loop, param, elec_speed);
+}
+
+/**
  * foc_ctrl_path_auto_tune_current() - 按极零点对消法自整定内环 d/q 轴电流控制器增益
  * @path: 控制路径实例指针
  * @param: 电机电气参数指针

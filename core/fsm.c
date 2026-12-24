@@ -19,6 +19,9 @@ void foc_fsm_default_cfg(foc_fsm_cfg_t *cfg)
 	cfg->openloop_accel_elec = FOC_R(120.0);
 	cfg->handover_elec_speed = FOC_R(60.0);
 	cfg->use_sensorless_startup = false;
+	cfg->enable_flying_start = false;
+	cfg->flying_start_time_s = FOC_R(0.02);
+	cfg->flying_start_min_elec_speed = FOC_R(30.0);
 }
 
 /**
@@ -140,12 +143,35 @@ bool foc_fsm_step(foc_fsm_t *fsm, bool has_fatal_fault, bool sensor_valid, foc_r
 		    fsm->requested_state == FOC_STATE_ALIGN) {
 			fsm_enter(fsm, fsm->requested_state);
 		} else if (fsm->requested_state == FOC_STATE_RUNNING) {
-			if (fsm->cfg.use_sensorless_startup)
+#if FOC_ENABLE_FLYING_START
+			if (fsm->cfg.enable_flying_start)
+				fsm_enter(fsm, FOC_STATE_FLYING_START);
+			else
+#endif
+			    if (fsm->cfg.use_sensorless_startup)
 				fsm_enter(fsm, FOC_STATE_ALIGN);
 			else
 				fsm_enter(fsm, FOC_STATE_RUNNING);
 		}
 		break;
+
+#if FOC_ENABLE_FLYING_START
+	case FOC_STATE_FLYING_START:
+		if (fsm->requested_state == FOC_STATE_IDLE) {
+			fsm_enter(fsm, FOC_STATE_IDLE);
+		} else if (fsm->state_timer_s >= fsm->cfg.flying_start_time_s) {
+			if (sensor_valid && foc_abs(fsm->coasting_elec_speed) >=
+						fsm->cfg.flying_start_min_elec_speed) {
+				/* 飞车转速捕捉成功，跳过预定位与开环强拖直接无冲击切入闭环 */
+				fsm_enter(fsm, FOC_STATE_RUNNING);
+			} else if (fsm->cfg.use_sensorless_startup) {
+				fsm_enter(fsm, FOC_STATE_ALIGN);
+			} else {
+				fsm_enter(fsm, FOC_STATE_RUNNING);
+			}
+		}
+		break;
+#endif
 
 	case FOC_STATE_CALIB_OFFSET:
 	case FOC_STATE_CALIB_MOTOR:

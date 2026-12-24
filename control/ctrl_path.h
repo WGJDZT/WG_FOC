@@ -39,6 +39,8 @@ void foc_ctrl_path_init(foc_ctrl_path_t *path, const foc_motor_param_t *param);
 void foc_ctrl_path_reset(foc_ctrl_path_t *path, const foc_pos_t *cur_pos, foc_real_t cur_speed);
 void foc_ctrl_path_reset_outer(foc_ctrl_path_t *path, const foc_pos_t *cur_pos,
 			       foc_real_t cur_speed);
+void foc_ctrl_path_preload_current(foc_ctrl_path_t *path, const foc_motor_param_t *param,
+				   foc_real_t elec_speed);
 
 /* 2. 内环（快环 20 kHz）：d/q 电流控制与极零点自整定 */
 void foc_ctrl_path_auto_tune_current(foc_ctrl_path_t *path, const foc_motor_param_t *param,
