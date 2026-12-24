@@ -1,11 +1,25 @@
 /*
- * foc_controller.c - 单轴 FOC 顶层总控实现（快环电流调制与中环外环/状态机调度）
+ * foc_controller.c - 单轴 FOC 顶层总控实现（分层模块化快/中环调度与临界区保护）
  */
 
 #include "foc_controller.h"
 #include <string.h>
 #include "foc_math.h"
 #include "foc_transform.h"
+
+/* 可选硬件中断临界区保护（未挂载 hal_time 时自动退化为空操作） */
+static inline uint32_t lock_irq(const foc_motor_t *m)
+{
+	if (m != NULL && m->hal_time.ops != NULL && m->hal_time.ops->enter_critical != NULL)
+		return m->hal_time.ops->enter_critical(m->hal_time.ctx);
+	return 0U;
+}
+
+static inline void unlock_irq(const foc_motor_t *m, uint32_t primask)
+{
+	if (m != NULL && m->hal_time.ops != NULL && m->hal_time.ops->exit_critical != NULL)
+		m->hal_time.ops->exit_critical(m->hal_time.ctx, primask);
+}
 
 static void set_pwm_output(foc_motor_t *m, bool enable)
 {
@@ -29,10 +43,249 @@ static void apply_zero_duty(foc_motor_t *m)
 		m->hal_pwm.ops->set_duty(m->hal_pwm.ctx, &zero);
 }
 
-static foc_real_t get_total_mech_pos(const foc_motor_t *m)
+static foc_pos_t get_current_mech_pos(const foc_motor_t *m)
 {
-	return foc_mul(FOC_FROM_INT(m->tel.mech_turns), FOC_TWO_PI) + m->tel.mech_angle;
+	return foc_pos_make(m->tel.mech_turns, m->tel.mech_angle);
 }
+
+/* ==================== 快环内部子阶段 ==================== */
+
+static void fast_sample_adc(foc_motor_t *m)
+{
+	if (m->hal_adc.ops == NULL)
+		return;
+	if (m->hal_adc.ops->get_phase_currents != NULL)
+		(void)m->hal_adc.ops->get_phase_currents(m->hal_adc.ctx, m->tel.svm_sector,
+							 &m->tel.i_abc);
+	if (m->hal_adc.ops->get_vbus != NULL)
+		m->tel.v_bus = m->hal_adc.ops->get_vbus(m->hal_adc.ctx);
+}
+
+static void fast_update_sensor(foc_motor_t *m, foc_real_t dt)
+{
+	if (m->sensor.ops == NULL)
+		return;
+
+	if (m->sensor.ops->update_fast != NULL) {
+		foc_obs_input_t obs_in = {
+		    .u_ab = m->tel.u_ab, .i_ab = m->tel.i_ab, .v_bus = m->tel.v_bus};
+
+		m->sensor.ops->update_fast(m->sensor.ctx, &obs_in, dt);
+	}
+	if (m->sensor.ops->get_elec_angle != NULL)
+		m->tel.elec_angle = m->sensor.ops->get_elec_angle(m->sensor.ctx);
+	if (m->sensor.ops->get_elec_speed != NULL) {
+		foc_real_t pp =
+		    (m->param.pole_pairs > 0U) ? FOC_FROM_INT(m->param.pole_pairs) : FOC_ONE;
+
+		m->tel.elec_speed = m->sensor.ops->get_elec_speed(m->sensor.ctx);
+		m->tel.mech_speed = foc_div(m->tel.elec_speed, pp);
+	}
+	if (m->sensor.ops->get_mech_angle != NULL)
+		m->tel.mech_angle = m->sensor.ops->get_mech_angle(m->sensor.ctx);
+	if (m->sensor.ops->get_mech_turns != NULL)
+		m->tel.mech_turns = m->sensor.ops->get_mech_turns(m->sensor.ctx);
+}
+
+/* 处理快环直接接管输出的离线校准状态（ADC 零偏 / 电机辨识 / 编码器对齐） */
+static void fast_run_direct_calib(foc_motor_t *m, foc_state_t st, foc_real_t dt)
+{
+	foc_ab_t u_ab_ov = {FOC_ZERO, FOC_ZERO};
+	bool use_ov = false;
+
+	if (m->calib_hook != NULL)
+		m->calib_hook(m->calib_ctx, st, &m->tel, &u_ab_ov, &use_ov, dt);
+
+	if (use_ov) {
+		set_pwm_output(m, true);
+		m->tel.u_ab = u_ab_ov;
+		(void)foc_svpwm_calc(&m->svpwm_cfg, &m->tel.u_ab, m->tel.v_bus, &m->tel.duty,
+				     &m->tel.svm_sector);
+		if (m->hal_pwm.ops != NULL && m->hal_pwm.ops->set_duty != NULL)
+			m->hal_pwm.ops->set_duty(m->hal_pwm.ctx, &m->tel.duty);
+	} else {
+		set_pwm_output(m, false);
+		apply_zero_duty(m);
+	}
+}
+
+/* 按当前运行态与控制模式计算目标静止电压矢量 u_ab，并输出用于死区补偿的相电流参考 */
+static void fast_compute_voltage(foc_motor_t *m, foc_state_t st, foc_real_t dt,
+				 foc_abc_t *dt_comp_i_abc)
+{
+	foc_real_t ctrl_angle = m->tel.elec_angle;
+	foc_real_t sin_t, cos_t;
+
+	*dt_comp_i_abc = m->tel.i_abc;
+
+	if (st == FOC_STATE_ALIGN) {
+		ctrl_angle = FOC_ZERO;
+		foc_sin_cos(ctrl_angle, &sin_t, &cos_t);
+		foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
+		m->tel.u_dq.d = m->fsm.cfg.align_voltage;
+		m->tel.u_dq.q = FOC_ZERO;
+		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
+		return;
+	}
+
+	if (st == FOC_STATE_OPENLOOP_START) {
+		m->fsm.openloop_angle =
+		    foc_wrap_2pi(m->fsm.openloop_angle + foc_mul(m->fsm.openloop_speed, dt));
+		ctrl_angle = m->fsm.openloop_angle;
+		foc_sin_cos(ctrl_angle, &sin_t, &cos_t);
+		foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
+		m->tel.i_dq_ref.d = FOC_ZERO;
+		m->tel.i_dq_ref.q = m->fsm.cfg.openloop_iq;
+		foc_current_loop_step(&m->current_loop, &m->param, &m->tel.i_dq_ref, &m->tel.i_dq,
+				      m->fsm.openloop_speed, m->tel.v_bus, dt, &m->tel.u_dq);
+		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
+		return;
+	}
+
+	if (st == FOC_STATE_RUNNING && m->mode == FOC_MODE_OPENLOOP_VOLTAGE) {
+		m->openloop_angle =
+		    foc_wrap_2pi(m->openloop_angle + foc_mul(m->openloop_elec_speed, dt));
+		ctrl_angle = m->openloop_angle;
+		foc_sin_cos(ctrl_angle, &sin_t, &cos_t);
+		foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
+		m->tel.u_dq.d = FOC_ZERO;
+		m->tel.u_dq.q = m->openloop_v_mag;
+		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
+		return;
+	}
+
+	/* 常规闭环运行（含 FOC_STATE_CALIB_ANTICOG 齿槽表标定时的位置-电流闭环） */
+	foc_sin_cos(ctrl_angle, &sin_t, &cos_t);
+	foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
+
+	if (st == FOC_STATE_RUNNING && m->mode == FOC_MODE_VOLTAGE_DQ) {
+		m->tel.u_dq = m->target_u_dq;
+	} else {
+		foc_dq_t i_ref_eff = m->tel.i_dq_ref;
+
+#if FOC_ENABLE_COMP
+		/* 齿槽自标定期间屏蔽旧齿槽前馈，防止自激叠加 */
+		if (st == FOC_STATE_RUNNING) {
+			foc_real_t iq_ff = foc_comp_calc_total_iq_ff(
+			    &m->comp, m->tel.mech_angle, m->tel.mech_speed, m->tel.i_dq_ref.q);
+
+			i_ref_eff.q =
+			    foc_clamp(i_ref_eff.q + iq_ff, -m->param.i_max, m->param.i_max);
+		}
+#endif
+		foc_current_loop_step(&m->current_loop, &m->param, &i_ref_eff, &m->tel.i_dq,
+				      m->tel.elec_speed, m->tel.v_bus, dt, &m->tel.u_dq);
+
+#if FOC_ENABLE_COMP
+		/* 可选使用参考电流方向进行死区补偿，避免轻载采样噪声引起过零抖动 */
+		if (m->comp.deadtime.enabled && m->comp.deadtime.use_ref_current) {
+			foc_ab_t i_ref_ab;
+
+			foc_inv_park(&i_ref_eff, sin_t, cos_t, &i_ref_ab);
+			foc_inv_clarke(&i_ref_ab, dt_comp_i_abc);
+		}
+#endif
+	}
+
+	foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
+}
+
+/* ==================== 中环内部子阶段 ==================== */
+
+static void medium_sample_slow_and_estimate(foc_motor_t *m)
+{
+	if (m->hal_adc.ops != NULL) {
+		if (m->hal_adc.ops->get_temp_mos != NULL)
+			m->tel.temp_mos = m->hal_adc.ops->get_temp_mos(m->hal_adc.ctx);
+		if (m->hal_adc.ops->get_temp_motor != NULL)
+			m->tel.temp_motor = m->hal_adc.ops->get_temp_motor(m->hal_adc.ctx);
+	}
+
+	/*
+	 * 基于三相功率守恒估算直流母线电流：I_bus ~= (1.5 * ud / v_bus) * id + (1.5 * uq / v_bus) *
+	 * iq 先除 v_bus 得到有界调制系数，避免高电压大功率下 ud*id + uq*iq 在 IQ20 定点中溢出。
+	 */
+	if (m->tel.v_bus > FOC_R(1.0) && m->pwm_enabled) {
+		foc_real_t inv_vbus = foc_div(FOC_R(1.5), m->tel.v_bus);
+		foc_real_t k_d = foc_mul(m->tel.u_dq.d, inv_vbus);
+		foc_real_t k_q = foc_mul(m->tel.u_dq.q, inv_vbus);
+
+		m->tel.i_bus_est = foc_mul(k_d, m->tel.i_dq.d) + foc_mul(k_q, m->tel.i_dq.q);
+	} else {
+		m->tel.i_bus_est = FOC_ZERO;
+	}
+}
+
+static void medium_on_state_change(foc_motor_t *m)
+{
+	foc_pos_t cur_pos = get_current_mech_pos(m);
+
+	if (m->fsm.state == FOC_STATE_IDLE || m->fsm.state == FOC_STATE_FAULT) {
+		foc_current_loop_reset(&m->current_loop);
+		foc_speed_pos_loop_reset(&m->speed_pos_loop, &cur_pos, m->tel.mech_speed);
+		m->tel.i_dq_ref.d = FOC_ZERO;
+		m->tel.i_dq_ref.q = FOC_ZERO;
+	} else if (m->fsm.state == FOC_STATE_RUNNING || m->fsm.state == FOC_STATE_CALIB_ANTICOG) {
+		foc_speed_pos_loop_reset(&m->speed_pos_loop, &cur_pos, m->tel.mech_speed);
+	}
+}
+
+static void medium_run_outer_loop(foc_motor_t *m, foc_real_t dt)
+{
+	foc_pos_t cur_pos = get_current_mech_pos(m);
+
+	if (m->fsm.state == FOC_STATE_CALIB_ANTICOG) {
+		foc_pos_t cal_pos = cur_pos;
+		bool use_cal_pos = false;
+
+		if (m->calib_med_hook != NULL)
+			m->calib_med_hook(m->calib_ctx, m->fsm.state, &m->tel, &cal_pos,
+					  &use_cal_pos, dt);
+		if (use_cal_pos) {
+			bool saved_traj = m->speed_pos_loop.traj.enabled;
+
+			m->speed_pos_loop.traj.enabled = false;
+			m->tel.i_dq_ref.d = FOC_ZERO;
+			m->tel.i_dq_ref.q = foc_pos_loop_step(&m->speed_pos_loop, &cal_pos,
+							      &cur_pos, m->tel.mech_speed, dt);
+			m->speed_pos_loop.traj.enabled = saved_traj;
+		}
+		return;
+	}
+
+	if (m->fsm.state != FOC_STATE_RUNNING)
+		return;
+
+	switch (m->mode) {
+	case FOC_MODE_TORQUE_IQ:
+		m->tel.i_dq_ref.d = foc_clamp(m->target_i_dq.d, -m->param.i_max, m->param.i_max);
+		m->tel.i_dq_ref.q = foc_clamp(m->target_i_dq.q, -m->param.i_max, m->param.i_max);
+		break;
+	case FOC_MODE_SPEED:
+		m->tel.i_dq_ref.d = FOC_ZERO;
+		m->tel.i_dq_ref.q =
+		    foc_speed_loop_step(&m->speed_pos_loop, m->target_speed, m->tel.mech_speed, dt);
+		break;
+	case FOC_MODE_POSITION:
+		m->tel.i_dq_ref.d = FOC_ZERO;
+		m->tel.i_dq_ref.q = foc_pos_loop_step(&m->speed_pos_loop, &m->target_pos, &cur_pos,
+						      m->tel.mech_speed, dt);
+		break;
+	case FOC_MODE_IMPEDANCE: {
+		foc_real_t pos_err = foc_pos_diff_rad(&m->target_pos, &cur_pos, FOC_R(500.0));
+		foc_real_t iq_cmd = m->target_iq_ff + foc_mul(m->imp_kp, pos_err) +
+				    foc_mul(m->imp_kd, m->target_speed - m->tel.mech_speed);
+
+		m->tel.i_dq_ref.d = FOC_ZERO;
+		m->tel.i_dq_ref.q = foc_clamp(iq_cmd, -m->param.i_max, m->param.i_max);
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+/* ==================== 公共初始化与调度入口 ==================== */
 
 void foc_controller_default_cfg(foc_controller_cfg_t *cfg)
 {
@@ -63,6 +316,7 @@ foc_err_t foc_controller_init(foc_motor_t *m, const foc_controller_cfg_t *cfg)
 	m->svpwm_cfg = cfg->svpwm_cfg;
 	m->hal_pwm = cfg->hal_pwm;
 	m->hal_adc = cfg->hal_adc;
+	m->hal_time = cfg->hal_time;
 	m->sensor = cfg->sensor;
 
 	foc_comp_init(&m->comp);
@@ -112,24 +366,35 @@ void foc_controller_set_calib_hook(foc_motor_t *m, foc_calib_fast_hook_t hook, v
 	m->calib_ctx = ctx;
 }
 
+void foc_controller_set_calib_medium_hook(foc_motor_t *m, foc_calib_medium_hook_t hook, void *ctx)
+{
+	if (m == NULL)
+		return;
+	m->calib_med_hook = hook;
+	m->calib_ctx = ctx;
+}
+
+void foc_controller_get_telemetry(const foc_motor_t *m, foc_telemetry_t *out)
+{
+	uint32_t key;
+
+	if (m == NULL || out == NULL)
+		return;
+	key = lock_irq(m);
+	*out = m->tel;
+	unlock_irq(m, key);
+}
+
 void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 {
 	foc_state_t st;
-	foc_real_t ctrl_angle, sin_t, cos_t;
+	foc_abc_t dt_comp_i;
 
 	if (m == NULL || dt <= FOC_ZERO)
 		return;
 
-	/* 1. 采样三相相电流与直流母线电压 */
-	if (m->hal_adc.ops != NULL) {
-		if (m->hal_adc.ops->get_phase_currents != NULL)
-			(void)m->hal_adc.ops->get_phase_currents(m->hal_adc.ctx, m->tel.svm_sector,
-								 &m->tel.i_abc);
-		if (m->hal_adc.ops->get_vbus != NULL)
-			m->tel.v_bus = m->hal_adc.ops->get_vbus(m->hal_adc.ctx);
-	}
-
-	/* 2. 快环瞬时过流保护，触发致命故障时立刻封锁 PWM */
+	/* 1. 电流/母线采样与瞬时过流硬保护 */
+	fast_sample_adc(m);
 	foc_monitor_fast_check(&m->monitor, &m->fault, &m->tel.i_abc);
 	if (foc_fault_has_fatal(&m->fault)) {
 		foc_fsm_force_fault(&m->fsm);
@@ -138,36 +403,13 @@ void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 		return;
 	}
 
-	/* 3. Clarke 变换：abc -> alpha/beta */
+	/* 2. Clarke 变换与电角度传感器更新 */
 	foc_clarke_3ph(&m->tel.i_abc, &m->tel.i_ab);
+	fast_update_sensor(m, dt);
 
-	/* 4. 更新有感传感器或无感观测器 */
-	if (m->sensor.ops != NULL) {
-		if (m->sensor.ops->update_fast != NULL) {
-			foc_obs_input_t obs_in = {
-			    .u_ab = m->tel.u_ab, .i_ab = m->tel.i_ab, .v_bus = m->tel.v_bus};
-
-			m->sensor.ops->update_fast(m->sensor.ctx, &obs_in, dt);
-		}
-		if (m->sensor.ops->get_elec_angle != NULL)
-			m->tel.elec_angle = m->sensor.ops->get_elec_angle(m->sensor.ctx);
-		if (m->sensor.ops->get_elec_speed != NULL) {
-			foc_real_t pp = (m->param.pole_pairs > 0U)
-					    ? FOC_FROM_INT(m->param.pole_pairs)
-					    : FOC_ONE;
-
-			m->tel.elec_speed = m->sensor.ops->get_elec_speed(m->sensor.ctx);
-			m->tel.mech_speed = foc_div(m->tel.elec_speed, pp);
-		}
-		if (m->sensor.ops->get_mech_angle != NULL)
-			m->tel.mech_angle = m->sensor.ops->get_mech_angle(m->sensor.ctx);
-		if (m->sensor.ops->get_mech_turns != NULL)
-			m->tel.mech_turns = m->sensor.ops->get_mech_turns(m->sensor.ctx);
-	}
-
-	/* 5. 按当前状态机分支生成目标电压矢量 */
+	/* 3. 状态分发与母线瞬时超压临时抑止 */
 	st = m->fsm.state;
-	if (st == FOC_STATE_IDLE || st == FOC_STATE_FAULT) {
+	if (st == FOC_STATE_IDLE || st == FOC_STATE_FAULT || m->monitor.ov_temp_inhibit) {
 		set_pwm_output(m, false);
 		apply_zero_duty(m);
 		return;
@@ -175,79 +417,16 @@ void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 
 	if (st == FOC_STATE_CALIB_OFFSET || st == FOC_STATE_CALIB_MOTOR ||
 	    st == FOC_STATE_CALIB_ENCODER) {
-		foc_ab_t u_ab_ov = {FOC_ZERO, FOC_ZERO};
-		bool use_ov = false;
-
-		if (m->calib_hook != NULL)
-			m->calib_hook(m->calib_ctx, st, &m->tel, &u_ab_ov, &use_ov, dt);
-		if (use_ov) {
-			set_pwm_output(m, true);
-			m->tel.u_ab = u_ab_ov;
-			(void)foc_svpwm_calc(&m->svpwm_cfg, &m->tel.u_ab, m->tel.v_bus,
-					     &m->tel.duty, &m->tel.svm_sector);
-			if (m->hal_pwm.ops != NULL && m->hal_pwm.ops->set_duty != NULL)
-				m->hal_pwm.ops->set_duty(m->hal_pwm.ctx, &m->tel.duty);
-		} else {
-			set_pwm_output(m, false);
-			apply_zero_duty(m);
-		}
+		fast_run_direct_calib(m, st, dt);
 		return;
 	}
 
+	/* 4. 电压矢量计算、SVPWM 调制与死区补偿输出 */
 	set_pwm_output(m, true);
-	ctrl_angle = m->tel.elec_angle;
-
-	if (st == FOC_STATE_ALIGN) {
-		ctrl_angle = FOC_ZERO;
-		foc_sin_cos(ctrl_angle, &sin_t, &cos_t);
-		foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
-		m->tel.u_dq.d = m->fsm.cfg.align_voltage;
-		m->tel.u_dq.q = FOC_ZERO;
-		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
-	} else if (st == FOC_STATE_OPENLOOP_START) {
-		m->fsm.openloop_angle =
-		    foc_wrap_2pi(m->fsm.openloop_angle + foc_mul(m->fsm.openloop_speed, dt));
-		ctrl_angle = m->fsm.openloop_angle;
-		foc_sin_cos(ctrl_angle, &sin_t, &cos_t);
-		foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
-		m->tel.i_dq_ref.d = FOC_ZERO;
-		m->tel.i_dq_ref.q = m->fsm.cfg.openloop_iq;
-		foc_current_loop_step(&m->current_loop, &m->param, &m->tel.i_dq_ref, &m->tel.i_dq,
-				      m->fsm.openloop_speed, m->tel.v_bus, dt, &m->tel.u_dq);
-		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
-	} else if (m->mode == FOC_MODE_OPENLOOP_VOLTAGE) {
-		m->openloop_angle =
-		    foc_wrap_2pi(m->openloop_angle + foc_mul(m->openloop_elec_speed, dt));
-		ctrl_angle = m->openloop_angle;
-		foc_sin_cos(ctrl_angle, &sin_t, &cos_t);
-		foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
-		m->tel.u_dq.d = FOC_ZERO;
-		m->tel.u_dq.q = m->openloop_v_mag;
-		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
-	} else {
-		foc_sin_cos(ctrl_angle, &sin_t, &cos_t);
-		foc_park(&m->tel.i_ab, sin_t, cos_t, &m->tel.i_dq);
-		if (m->mode == FOC_MODE_VOLTAGE_DQ) {
-			m->tel.u_dq = m->target_u_dq;
-		} else {
-			foc_dq_t i_ref_eff = m->tel.i_dq_ref;
-#if FOC_ENABLE_COMP
-			foc_real_t iq_ff = foc_comp_calc_total_iq_ff(
-			    &m->comp, m->tel.mech_angle, m->tel.mech_speed, m->tel.i_dq_ref.q);
-
-			i_ref_eff.q =
-			    foc_clamp(i_ref_eff.q + iq_ff, -m->param.i_max, m->param.i_max);
-#endif
-			foc_current_loop_step(&m->current_loop, &m->param, &i_ref_eff, &m->tel.i_dq,
-					      m->tel.elec_speed, m->tel.v_bus, dt, &m->tel.u_dq);
-		}
-		foc_inv_park(&m->tel.u_dq, sin_t, cos_t, &m->tel.u_ab);
-	}
-
-	/* 6. SVPWM 调制、可选死区补偿并更新硬件比较寄存器 */
+	fast_compute_voltage(m, st, dt, &dt_comp_i);
 	(void)foc_svpwm_calc(&m->svpwm_cfg, &m->tel.u_ab, m->tel.v_bus, &m->tel.duty,
 			     &m->tel.svm_sector);
-	foc_svpwm_deadtime_comp(&m->svpwm_cfg, &m->tel.i_abc, &m->tel.duty);
+	foc_svpwm_deadtime_comp(&m->svpwm_cfg, &dt_comp_i, &m->tel.duty);
 
 	if (m->hal_pwm.ops != NULL && m->hal_pwm.ops->set_duty != NULL)
 		m->hal_pwm.ops->set_duty(m->hal_pwm.ctx, &m->tel.duty);
@@ -256,20 +435,14 @@ void foc_controller_fast_tick(foc_motor_t *m, foc_real_t dt)
 void foc_controller_medium_tick(foc_motor_t *m, foc_real_t dt)
 {
 	bool sensor_valid = true;
-	bool is_running, require_sensor, changed;
+	bool is_running, require_sensor;
+	foc_real_t follow_err = FOC_ZERO;
 
 	if (m == NULL || dt <= FOC_ZERO)
 		return;
 
-	/* 1. 采样慢速温度传感器 */
-	if (m->hal_adc.ops != NULL) {
-		if (m->hal_adc.ops->get_temp_mos != NULL)
-			m->tel.temp_mos = m->hal_adc.ops->get_temp_mos(m->hal_adc.ctx);
-		if (m->hal_adc.ops->get_temp_motor != NULL)
-			m->tel.temp_motor = m->hal_adc.ops->get_temp_motor(m->hal_adc.ctx);
-	}
+	medium_sample_slow_and_estimate(m);
 
-	/* 2. 中环传感器更新与健康检查 */
 	if (m->sensor.ops != NULL) {
 		if (m->sensor.ops->update_medium != NULL)
 			m->sensor.ops->update_medium(m->sensor.ctx, dt);
@@ -277,55 +450,21 @@ void foc_controller_medium_tick(foc_motor_t *m, foc_real_t dt)
 			sensor_valid = m->sensor.ops->is_valid(m->sensor.ctx);
 	}
 
-	/* 3. 中环安全边界巡检（过压/欠压/过温/堵转/传感器掉线） */
-	is_running = (m->fsm.state == FOC_STATE_RUNNING);
+	is_running = (m->fsm.state == FOC_STATE_RUNNING || m->fsm.state == FOC_STATE_CALIB_ANTICOG);
 	require_sensor = is_running && (m->mode != FOC_MODE_OPENLOOP_VOLTAGE);
-	foc_monitor_medium_check(&m->monitor, &m->fault, &m->tel,
+	if (m->fsm.state == FOC_STATE_RUNNING && m->mode == FOC_MODE_POSITION)
+		follow_err = m->speed_pos_loop.pos_err;
+
+	foc_monitor_medium_check(&m->monitor, &m->fault, &m->tel, follow_err,
 				 require_sensor ? sensor_valid : true, is_running, dt);
 
-	/* 4. 推进主状态机，状态切换时复位积分器与规划器 */
-	changed = foc_fsm_step(&m->fsm, foc_fault_has_fatal(&m->fault), sensor_valid, dt);
-	if (changed) {
-		foc_real_t total_pos = get_total_mech_pos(m);
+	if (foc_fsm_step(&m->fsm, foc_fault_has_fatal(&m->fault), sensor_valid, dt))
+		medium_on_state_change(m);
 
-		if (m->fsm.state == FOC_STATE_IDLE || m->fsm.state == FOC_STATE_FAULT) {
-			foc_current_loop_reset(&m->current_loop);
-			foc_speed_pos_loop_reset(&m->speed_pos_loop, total_pos, m->tel.mech_speed);
-			m->tel.i_dq_ref.d = FOC_ZERO;
-			m->tel.i_dq_ref.q = FOC_ZERO;
-		} else if (m->fsm.state == FOC_STATE_RUNNING) {
-			foc_speed_pos_loop_reset(&m->speed_pos_loop, total_pos, m->tel.mech_speed);
-		}
-	}
-
-	/* 5. 外环计算（力矩/速度/位置/阻抗模式） */
-	if (m->fsm.state == FOC_STATE_RUNNING) {
-		if (m->mode == FOC_MODE_TORQUE_IQ) {
-			m->tel.i_dq_ref.d =
-			    foc_clamp(m->target_i_dq.d, -m->param.i_max, m->param.i_max);
-			m->tel.i_dq_ref.q =
-			    foc_clamp(m->target_i_dq.q, -m->param.i_max, m->param.i_max);
-		} else if (m->mode == FOC_MODE_SPEED) {
-			m->tel.i_dq_ref.d = FOC_ZERO;
-			m->tel.i_dq_ref.q = foc_speed_loop_step(&m->speed_pos_loop, m->target_speed,
-								m->tel.mech_speed, dt);
-		} else if (m->mode == FOC_MODE_POSITION) {
-			foc_real_t total_pos = get_total_mech_pos(m);
-
-			m->tel.i_dq_ref.d = FOC_ZERO;
-			m->tel.i_dq_ref.q = foc_pos_loop_step(&m->speed_pos_loop, m->target_pos,
-							      total_pos, m->tel.mech_speed, dt);
-		} else if (m->mode == FOC_MODE_IMPEDANCE) {
-			foc_real_t total_pos = get_total_mech_pos(m);
-			foc_real_t iq_cmd = m->target_iq_ff +
-					    foc_mul(m->imp_kp, m->target_pos - total_pos) +
-					    foc_mul(m->imp_kd, m->target_speed - m->tel.mech_speed);
-
-			m->tel.i_dq_ref.d = FOC_ZERO;
-			m->tel.i_dq_ref.q = foc_clamp(iq_cmd, -m->param.i_max, m->param.i_max);
-		}
-	}
+	medium_run_outer_loop(m, dt);
 }
+
+/* ==================== 线程/中断安全用户控制 API ==================== */
 
 foc_err_t foc_enable(foc_motor_t *m)
 {
@@ -343,10 +482,14 @@ void foc_disable(foc_motor_t *m)
 
 foc_err_t foc_clear_fault(foc_motor_t *m)
 {
+	uint32_t key;
+
 	if (m == NULL)
 		return FOC_ERR_INVALID_ARG;
+	key = lock_irq(m);
 	foc_fault_clear_all(&m->fault);
 	foc_monitor_reset(&m->monitor);
+	unlock_irq(m, key);
 	return foc_fsm_request_state(&m->fsm, FOC_STATE_IDLE);
 }
 
@@ -360,26 +503,38 @@ foc_err_t foc_set_mode(foc_motor_t *m, foc_ctrl_mode_t mode)
 
 void foc_set_target_voltage_dq(foc_motor_t *m, foc_real_t ud, foc_real_t uq)
 {
+	uint32_t key;
+
 	if (m == NULL)
 		return;
+	key = lock_irq(m);
 	m->target_u_dq.d = ud;
 	m->target_u_dq.q = uq;
+	unlock_irq(m, key);
 }
 
 void foc_set_target_iq(foc_motor_t *m, foc_real_t iq)
 {
+	uint32_t key;
+
 	if (m == NULL)
 		return;
+	key = lock_irq(m);
 	m->target_i_dq.d = FOC_ZERO;
 	m->target_i_dq.q = iq;
+	unlock_irq(m, key);
 }
 
 void foc_set_target_idq(foc_motor_t *m, foc_real_t id, foc_real_t iq)
 {
+	uint32_t key;
+
 	if (m == NULL)
 		return;
+	key = lock_irq(m);
 	m->target_i_dq.d = id;
 	m->target_i_dq.q = iq;
+	unlock_irq(m, key);
 }
 
 void foc_set_target_speed(foc_motor_t *m, foc_real_t mech_rad_s)
@@ -391,24 +546,46 @@ void foc_set_target_speed(foc_motor_t *m, foc_real_t mech_rad_s)
 
 void foc_set_target_pos(foc_motor_t *m, foc_real_t mech_rad)
 {
-	if (m == NULL)
+	foc_pos_t pos = foc_pos_from_rad(mech_rad);
+
+	foc_set_target_pos_mt(m, &pos);
+}
+
+void foc_set_target_pos_mt(foc_motor_t *m, const foc_pos_t *pos)
+{
+	uint32_t key;
+	foc_pos_t norm;
+
+	if (m == NULL || pos == NULL)
 		return;
-	m->target_pos = mech_rad;
+	norm = *pos;
+	foc_pos_normalize(&norm);
+	key = lock_irq(m);
+	m->target_pos = norm;
+	unlock_irq(m, key);
 }
 
 void foc_set_impedance(foc_motor_t *m, foc_real_t kp, foc_real_t kd, foc_real_t iq_ff)
 {
+	uint32_t key;
+
 	if (m == NULL)
 		return;
+	key = lock_irq(m);
 	m->imp_kp = kp;
 	m->imp_kd = kd;
 	m->target_iq_ff = iq_ff;
+	unlock_irq(m, key);
 }
 
 void foc_set_openloop_voltage(foc_motor_t *m, foc_real_t v_mag, foc_real_t elec_rad_s)
 {
+	uint32_t key;
+
 	if (m == NULL)
 		return;
+	key = lock_irq(m);
 	m->openloop_v_mag = v_mag;
 	m->openloop_elec_speed = elec_rad_s;
+	unlock_irq(m, key);
 }

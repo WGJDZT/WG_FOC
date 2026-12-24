@@ -164,9 +164,10 @@ int main(void)
 	foc_protocol_feed_bytes(&proto, req_90deg, sizeof(req_90deg));
 	check_bytes(comm_ctx.tx_buf, comm_ctx.tx_len, exp_wr, sizeof(exp_wr),
 		    "6.2 写入目标位置 +90 度");
-	if (fabsf(FOC_TO_FLOAT(motor.target_pos) - 1.5707963f) > 1e-3f) {
-		fprintf(stderr, "FAIL: target_pos 期望 pi/2，实际 %.5f\n",
-			(double)FOC_TO_FLOAT(motor.target_pos));
+	if (motor.target_pos.turns != 0 ||
+	    fabsf(FOC_TO_FLOAT(motor.target_pos.angle) - 1.5707963f) > 1e-3f) {
+		fprintf(stderr, "FAIL: target_pos 期望 (0, pi/2)，实际 (%ld, %.5f)\n",
+			(long)motor.target_pos.turns, (double)FOC_TO_FLOAT(motor.target_pos.angle));
 		g_failures++;
 	}
 

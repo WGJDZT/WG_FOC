@@ -1,5 +1,5 @@
 /*
- * foc_comp.h - 电机非线性补偿模块（死区补偿、静摩擦/粘滞摩擦补偿、齿槽转矩补偿）
+ * foc_comp.h - 电机非线性补偿模块（死区补偿、静/动摩擦补偿、齿槽转矩查表补偿）
  */
 
 #ifndef WG_FOC_COMP_H
@@ -15,6 +15,7 @@ extern "C" {
 /* 死区补偿配置 */
 typedef struct {
 	bool enabled;
+	bool use_ref_current; /* true: 使用目标电流方向防轻载采样抖动；false: 使用实测相电流 */
 	foc_real_t comp_duty;  /* 归一化死区补偿占空比幅值 (t_dead / T_pwm) */
 	foc_real_t current_th; /* 相电流过零平滑过渡阈值 (A) */
 } foc_comp_deadtime_t;
@@ -34,7 +35,7 @@ typedef struct {
 	bool enabled;
 	foc_real_t max_iq;		  /* 表满量程 (127) 对应的最大补偿电流 (A) */
 	uint16_t ratio_vq;		  /* KPCD anticog_ratio_vq 标定比例记录 */
-	uint16_t table_crc;		  /* 查找表 CRC16 校验值 */
+	uint16_t table_crc;		  /* 查找表 Modbus CRC16 校验值 */
 	int8_t lut[FOC_ANTICOG_LUT_SIZE]; /* 归一化单圈齿槽转矩前馈表 [-127, +127] */
 } foc_comp_anticog_t;
 
@@ -52,6 +53,9 @@ void foc_comp_init(foc_comp_t *comp);
 void foc_comp_set_deadtime(foc_comp_t *comp, foc_svpwm_cfg_t *svpwm_cfg, bool enable,
 			   float deadtime_ns, float pwm_freq_hz, foc_real_t current_th);
 
+/* 选择死区补偿电流方向源（true = 参考电流，轻载更静音；false = 实测电流） */
+void foc_comp_set_deadtime_ref_mode(foc_comp_t *comp, bool use_ref_current);
+
 /* 配置静摩擦 / 库仑摩擦 / 粘滞摩擦前馈参数 */
 void foc_comp_set_friction(foc_comp_t *comp, bool enable, foc_real_t i_static, foc_real_t i_coulomb,
 			   foc_real_t k_viscous, foc_real_t speed_th);
@@ -60,7 +64,7 @@ void foc_comp_set_friction(foc_comp_t *comp, bool enable, foc_real_t i_static, f
 foc_real_t foc_comp_calc_friction_iq(const foc_comp_friction_t *fric, foc_real_t mech_speed,
 				     foc_real_t iq_cmd_hint);
 
-/* 载入齿槽转矩查找表并计算 CRC16 */
+/* 载入齿槽转矩查找表并计算 Modbus CRC16 */
 void foc_comp_anticog_set_table(foc_comp_anticog_t *ac, const int8_t *table, size_t len,
 				foc_real_t max_iq);
 

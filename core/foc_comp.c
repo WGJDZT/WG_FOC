@@ -1,30 +1,11 @@
 /*
- * foc_comp.c - 死区补偿、静摩擦/粘滞摩擦补偿与齿槽转矩查表插值补偿实现
+ * foc_comp.c - 死区补偿、静/动摩擦补偿与齿槽转矩查表插值补偿实现
  *              全路径支持单精度浮点 (FOC_USE_FLOAT=1) 与 IQ 定点 (FOC_USE_FLOAT=0)
  */
 
 #include "foc_comp.h"
 #include <string.h>
 #include "foc_math.h"
-
-static uint16_t comp_crc16(const uint8_t *data, size_t len)
-{
-	uint16_t crc = 0xFFFFU;
-	size_t i;
-
-	for (i = 0U; i < len; i++) {
-		uint8_t b;
-
-		crc ^= (uint16_t)data[i];
-		for (b = 0U; b < 8U; b++) {
-			if ((crc & 1U) != 0U)
-				crc = (uint16_t)((crc >> 1U) ^ 0xA001U);
-			else
-				crc = (uint16_t)(crc >> 1U);
-		}
-	}
-	return crc;
-}
 
 void foc_comp_init(foc_comp_t *comp)
 {
@@ -33,6 +14,7 @@ void foc_comp_init(foc_comp_t *comp)
 	memset(comp, 0, sizeof(*comp));
 
 	comp->deadtime.enabled = false;
+	comp->deadtime.use_ref_current = false;
 	comp->deadtime.comp_duty = FOC_ZERO;
 	comp->deadtime.current_th = FOC_R(0.2);
 
@@ -47,7 +29,7 @@ void foc_comp_init(foc_comp_t *comp)
 	comp->anticog.max_iq = FOC_ZERO;
 	comp->anticog.ratio_vq = 0U;
 	comp->anticog.table_crc =
-	    comp_crc16((const uint8_t *)comp->anticog.lut, sizeof(comp->anticog.lut));
+	    foc_crc16_modbus((const uint8_t *)comp->anticog.lut, sizeof(comp->anticog.lut));
 }
 
 void foc_comp_set_deadtime(foc_comp_t *comp, foc_svpwm_cfg_t *svpwm_cfg, bool enable,
@@ -73,6 +55,13 @@ void foc_comp_set_deadtime(foc_comp_t *comp, foc_svpwm_cfg_t *svpwm_cfg, bool en
 	}
 }
 
+void foc_comp_set_deadtime_ref_mode(foc_comp_t *comp, bool use_ref_current)
+{
+	if (comp == NULL)
+		return;
+	comp->deadtime.use_ref_current = use_ref_current;
+}
+
 void foc_comp_set_friction(foc_comp_t *comp, bool enable, foc_real_t i_static, foc_real_t i_coulomb,
 			   foc_real_t k_viscous, foc_real_t speed_th)
 {
@@ -88,7 +77,7 @@ void foc_comp_set_friction(foc_comp_t *comp, bool enable, foc_real_t i_static, f
 foc_real_t foc_comp_calc_friction_iq(const foc_comp_friction_t *fric, foc_real_t mech_speed,
 				     foc_real_t iq_cmd_hint)
 {
-	foc_real_t abs_spd, vis_term, dir_smooth, coulomb_term, static_term;
+	foc_real_t abs_spd, vis_term, dir_smooth;
 
 	if (fric == NULL || !fric->enabled)
 		return FOC_ZERO;
@@ -96,27 +85,22 @@ foc_real_t foc_comp_calc_friction_iq(const foc_comp_friction_t *fric, foc_real_t
 	abs_spd = foc_abs(mech_speed);
 	vis_term = foc_mul(fric->k_viscous, mech_speed);
 
-	if (abs_spd >= fric->speed_th) {
-		/* 运动状态：库仑动摩擦 + 粘滞摩擦 */
-		coulomb_term = foc_mul(fric->i_coulomb, foc_sign(mech_speed));
-		return coulomb_term + vis_term;
-	}
+	if (abs_spd >= fric->speed_th)
+		return foc_mul(fric->i_coulomb, foc_sign(mech_speed)) + vis_term;
 
 	/*
-	 * 静止/极低速区（Stribeck 过渡）：
-	 * 1) 已有明显速度分量时按速度方向平滑过渡；
-	 * 2) 几乎静止时按控制指令 iq_cmd_hint 方向施加静摩擦突破前馈，消除启动死区。
+	 * 静止/极低速区（Stribeck 平滑过渡）：
+	 * 1) 几乎静止且存在意图运动力矩时，按指令方向施加静摩擦突破前馈；
+	 * 2) 进入低速区后在 [0, speed_th] 内平滑衰减至库仑动摩擦。
 	 */
 	dir_smooth = foc_sat(mech_speed, fric->speed_th);
 	if (abs_spd < foc_mul(fric->speed_th, FOC_R(0.2)) &&
 	    foc_abs(iq_cmd_hint) > fric->iq_cmd_th) {
 		foc_real_t hint_dir = foc_sat(iq_cmd_hint, fric->iq_cmd_th);
 
-		static_term = foc_mul(fric->i_static, hint_dir);
-		return static_term + vis_term;
+		return foc_mul(fric->i_static, hint_dir) + vis_term;
 	}
 
-	/* 在 [0, speed_th] 区间内从静摩擦平滑衰减过渡至库仑动摩擦 */
 	{
 		foc_real_t blend = foc_div(abs_spd, fric->speed_th);
 		foc_real_t i_eff =
@@ -139,7 +123,7 @@ void foc_comp_anticog_set_table(foc_comp_anticog_t *ac, const int8_t *table, siz
 		memcpy(ac->lut, table, n);
 	}
 	ac->max_iq = (max_iq > FOC_ZERO) ? max_iq : FOC_ZERO;
-	ac->table_crc = comp_crc16((const uint8_t *)ac->lut, sizeof(ac->lut));
+	ac->table_crc = foc_crc16_modbus((const uint8_t *)ac->lut, sizeof(ac->lut));
 }
 
 foc_real_t foc_comp_calc_anticog_iq(const foc_comp_anticog_t *ac, foc_real_t mech_angle)

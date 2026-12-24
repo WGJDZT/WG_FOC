@@ -13,18 +13,20 @@ extern "C" {
 
 /* 故障标志位定义 */
 #define FOC_FAULT_NONE (0x00000000UL)
-#define FOC_FAULT_OVER_CURRENT (1UL << 0)    /* 过流保护 */
-#define FOC_FAULT_HW_BREAK (1UL << 1)	     /* 硬件刹车触发 */
-#define FOC_FAULT_OVER_VOLTAGE (1UL << 2)    /* 母线过压 */
-#define FOC_FAULT_UNDER_VOLTAGE (1UL << 3)   /* 母线欠压 */
-#define FOC_FAULT_OVER_TEMP_MOS (1UL << 4)   /* 功率管过温 */
-#define FOC_FAULT_OVER_TEMP_MOTOR (1UL << 5) /* 电机过温 */
-#define FOC_FAULT_STALL (1UL << 6)	     /* 堵转保护 */
-#define FOC_FAULT_SENSOR_INVALID (1UL << 7)  /* 传感器异常/掉线 */
-#define FOC_FAULT_OBSERVER_LOST (1UL << 8)   /* 无感观测器失步 */
-#define FOC_FAULT_ADC_OFFSET (1UL << 9)	     /* ADC 零偏异常 */
-#define FOC_FAULT_CALIB_FAILED (1UL << 10)   /* 自校准失败 */
-#define FOC_FAULT_DRV_FAULT (1UL << 11)	     /* 预驱芯片报错 */
+#define FOC_FAULT_OVER_CURRENT (1UL << 0)	/* 快速瞬时过流保护 */
+#define FOC_FAULT_HW_BREAK (1UL << 1)		/* 硬件刹车触发 */
+#define FOC_FAULT_OVER_VOLTAGE (1UL << 2)	/* 母线过压保护 */
+#define FOC_FAULT_UNDER_VOLTAGE (1UL << 3)	/* 母线欠压保护 */
+#define FOC_FAULT_OVER_TEMP_MOS (1UL << 4)	/* 功率管过温 */
+#define FOC_FAULT_OVER_TEMP_MOTOR (1UL << 5)	/* 电机过温 */
+#define FOC_FAULT_STALL (1UL << 6)		/* 堵转保护 */
+#define FOC_FAULT_SENSOR_INVALID (1UL << 7)	/* 传感器异常/掉线 */
+#define FOC_FAULT_OBSERVER_LOST (1UL << 8)	/* 无感观测器失步 */
+#define FOC_FAULT_ADC_OFFSET (1UL << 9)		/* ADC 零偏异常 */
+#define FOC_FAULT_CALIB_FAILED (1UL << 10)	/* 自校准失败 */
+#define FOC_FAULT_DRV_FAULT (1UL << 11)		/* 预驱芯片报错 */
+#define FOC_FAULT_OVER_CURRENT_SLOW (1UL << 12) /* 慢速持续过流保护 */
+#define FOC_FAULT_FOLLOW_ERR (1UL << 13)	/* 位置规划跟随超差 */
 
 typedef uint32_t foc_fault_flags_t;
 

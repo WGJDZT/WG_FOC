@@ -96,6 +96,7 @@ bool foc_fsm_step(foc_fsm_t *fsm, bool has_fatal_fault, bool sensor_valid, foc_r
 		if (fsm->requested_state == FOC_STATE_CALIB_OFFSET ||
 		    fsm->requested_state == FOC_STATE_CALIB_MOTOR ||
 		    fsm->requested_state == FOC_STATE_CALIB_ENCODER ||
+		    fsm->requested_state == FOC_STATE_CALIB_ANTICOG ||
 		    fsm->requested_state == FOC_STATE_ALIGN) {
 			fsm_enter(fsm, fsm->requested_state);
 		} else if (fsm->requested_state == FOC_STATE_RUNNING) {
@@ -109,6 +110,7 @@ bool foc_fsm_step(foc_fsm_t *fsm, bool has_fatal_fault, bool sensor_valid, foc_r
 	case FOC_STATE_CALIB_OFFSET:
 	case FOC_STATE_CALIB_MOTOR:
 	case FOC_STATE_CALIB_ENCODER:
+	case FOC_STATE_CALIB_ANTICOG:
 		if (fsm->requested_state == FOC_STATE_IDLE) {
 			fsm_enter(fsm, FOC_STATE_IDLE);
 		} else if (fsm->calib_done) {
