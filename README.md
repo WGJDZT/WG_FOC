@@ -195,15 +195,15 @@ stateDiagram-v2
 
 ---
 
-## 全速域传感器速度解算
+## 全速域传感器电角度锁相与速度解算
 
-针对磁编码器/ABZ 编码器与线性霍尔，速度解算统一收敛于 [observer/speed_est.h](observer/speed_est.h) / [observer/speed_est.c](observer/speed_est.c)；开关霍尔同步内置 6 扇区整周期测速与减速包络（[observer/hall.c](observer/hall.c)）：
+针对磁编码器/ABZ 编码器、线性霍尔与开关霍尔，框架将**电角度平滑锁相（PLL）**与**低/中/高速全覆盖测速**有机结合：
 
-| 速段 | 痛点与挑战 | WG_FOC 工程方案 |
-| :--- | :--- | :--- |
-| **零速 / 极低速段** | 编码器 1-LSB 量化脉冲、线性霍尔 ADC 噪声导致高带宽 PLL 剧烈毛刺；传统固定超时导致停机拖尾 | 带角位移死区（磁编按 CPR 自动推导 `2 LSB`）的有符号 **M/T 事件测速** + 无位移期间按 $\theta_{\min}/t$ 连续收窄速度上界，静止零漂、停机快速归零 |
-| **低→中速突发加减速** | 仅靠转速切带宽会在零速起步瞬间显得迟钝；二阶 PLL 在匀加速段存在稳态相位滞后 | **转速 + 相位误差双触发**动态带宽（快起缓降）+ **三阶临界阻尼 ESO 加速度状态**（按 $10^{-3}$ 缩放到 `rad/s per ms` 防 IQ20 溢出），毫秒级提速且消除匀加速滞后 |
-| **中 / 高速段** | 高频相位滞后、采样/PWM 延迟引起 $d/q$ 交叉耦合、飞车失锁、开关霍尔 60° 安装不对称抖动 | 高带宽三阶 ESO + 离散稳定钳位（$\omega_n\Delta t \le 0.15$）+ 飞车重同步（$|e|>\pi/2$）+ 可选 `phase_lead_s` 超前补偿；开关霍尔平滑切入 **6 扇区 360° 整周期滑动均值** |
+| 传感器类型 | 实现文件 | 电角度解算（含 PLL 锁相） | 全速域速度解算 |
+| :--- | :--- | :--- | :--- |
+| **磁编 / ABZ 编码器** | [observer/encoder.c](observer/encoder.c)<br>[observer/speed_est.c](observer/speed_est.c) | 原始机械角 $\times N_p - \theta_{\text{off}}$ + 1.5 拍相位超前补偿（`phase_lead_s`），多圈无溢出计数 | CPR 自动推导 2-LSB M/T 低速死区 + 转速/误差双触发自适应带宽三阶 ESO（快起缓降 + 飞车重同步） |
+| **线性霍尔（3 路 120° / 2 路 90°）** | [observer/linear_hall.c](observer/linear_hall.c)<br>[observer/speed_est.c](observer/speed_est.c) | 归一化 Clarke / 正交 `atan2` 解算原始角，再经**独立高速正交 PLL**（`angle_pll`，默认 120 Hz，与测速带宽解耦）抑制 ADC 噪声与空间谐波 + 1.5 拍相位超前 | 独立全速域自适应 M/T + 三阶 ESO（默认 12~100 Hz），兼顾低速静噪与动态无滞后 |
+| **三路开关霍尔（6 扇区）** | [observer/hall.c](observer/hall.c) | 6 扇区解码 + **扇区安全窗（±35°）约束自适应正交 PLL**（`hall_step_pll`，正交鉴相 $\sin(\theta_{\text{ref}}-\theta_{\text{pll}})$ + 6 扇区速度锚定 + 换向/失锁重同步），消除 60° 换相跳变与电流纹波 | 低速单扇区 M/T（支持可选硬件微秒捕获 `read_hall_period_us`）+ 中高速 6 扇区 360° 整周期滑动均值 + 1.25× 减速包络归零 |
 
 ---
 
@@ -219,38 +219,38 @@ stateDiagram-v2
 
 ---
 
-## 目录结构与模块索引
+## 目录结构与文件功能总览
 
 ```text
 WG_FOC/
 ├── CMakeLists.txt                   # 顶层构建脚本（支持 -DFOC_USE_FLOAT 与 -DFOC_CTRL_PATH）
-├── foc_config.h                     # 全局编译期宏开关（精度、控制路径选择、功能裁剪、缓冲区大小）
+├── foc_config.h                     # 全局编译期宏开关（精度、定点乘法饱和、控制路径、弱磁、功能裁剪）
 ├── .clang-format                    # Linux 内核 C 代码风格配置
 │
 ├── core/                            # 【核心基础设施层】纯 C99，硬件无关且与具体控制算法解耦
-│   ├── types.h                      # 基础类型、零双精度 IQ 定点原语（饱和除法）、多圈 foc_pos_t 与枚举
-│   ├── math_util.h / .c             # 查表三角、三阶定点 atan2、防溢出 hypot/sqrt_mul、多圈位置、CRC16、PLL
+│   ├── types.h                      # 基础类型、零双精度 IQ 定点原语（饱和乘/除）、多圈 foc_pos_t 与枚举
+│   ├── math_util.h / .c             # 查表三角、三阶定点 atan2、防溢出 hypot/sqrt_mul、多圈位置、CRC16、正交 PLL
 │   ├── transform.h / .c             # 等幅值 Clarke / Park / 反变换
 │   ├── svpwm.h / .c                 # 7 段/5 段 SVPWM 与死区补偿
 │   ├── comp.h / .c                  # 死区（实测/参考电流）、静/动摩擦、齿槽转矩查表插值补偿
 │   ├── traj.h / .c                  # 公共无溢出多圈梯形速度轨迹规划器（含加速度前馈）
-│   ├── fsm.h / .c                   # 电机运行状态机（含四类自校准态）
-│   └── controller.h / .c            # 单轴 FOC 总控调度骨架（仅依赖 control/ctrl_path.h 契约）
+│   ├── fsm.h / .c                   # 电机运行状态机（含四类自校准态与故障停机）
+│   └── controller.h / .c            # 单轴 FOC 总控调度骨架（临界区锁、无扰切模式、仅依赖 ctrl_path.h）
 │
 ├── control/                         # 【独立控制器与编译期可选控制路径层】
-│   ├── ctrl_path.h                  # 控制路径统一接口契约（编译期择一绑定，零虚函数开销）
+│   ├── ctrl_path.h                  # 控制路径统一契约（电流/速度/位置/阻抗，编译期择一绑定，零虚函数开销）
 │   ├── pid.h / .c                   # 独立积木：离散 PID（条件钳位/回算抗饱和、微分低通、前馈）
-│   ├── current_loop.h / .c          # 独立积木：d/q 电流环（极零点自整定、解耦前馈、圆形电压限幅）
-│   ├── lqr.h / .c                   # 独立积木：LQR/LQI 状态反馈控制器（含离线 2x2/3x3 DARE 求解器）
+│   ├── current_loop.h / .c          # 独立积木：d/q 电流环（极零点自整定、解耦、d 轴优先动态圆限幅、可选弱磁）
+│   ├── lqr.h / .c                   # 独立积木：LQR/LQI 状态反馈控制器（含离线双精度 2x2/3x3 DARE 求解器）
 │   ├── path_cascade_pid.h / .c      # 【默认控制路径】纯 PID 串级：位置 PID -> 速度 PI -> 电流 d/q PI
 │   └── path_hybrid_lqr.h / .c       # 【混用 LQR 路径】外环全状态反馈 LQI/LQR + 内环 FOC 电流环
 │
 ├── observer/                        # 【传感器与观测器层】
 │   ├── sensor_if.h                  # 统一传感器/观测器虚函数表接口
 │   ├── speed_est.h / .c             # 低/中/高速全覆盖自适应速度解算器（M/T + 自适应三阶 ESO）
-│   ├── encoder.h / .c               # 磁编码器 / 正交编码器解算、多圈计数与 CPR 自适配测速
-│   ├── linear_hall.h / .c           # 线性霍尔（3 路 120° / 2 路 90°）电角度解算、量程标定与全速域测速
-│   ├── hall.h / .c                  # 开关霍尔 6 扇区解码、整周期均值测速与减速包络插值
+│   ├── encoder.h / .c               # 磁编码器 / 正交编码器解算、多圈计数、相位超前与 CPR 自适配测速
+│   ├── linear_hall.h / .c           # 线性霍尔（3 路 120° / 2 路 90°）独立高速正交 PLL 锁相、量程标定与全速域测速
+│   ├── hall.h / .c                  # 开关霍尔 6 扇区解码、扇区约束自适应正交 PLL 锁相、6 扇区均值测速与硬件捕获接口
 │   └── obs_{smo,flux,hfi}.h / .c    # 预留无感观测器（滑模 / 非线性磁链 / 高频注入）
 │
 ├── calibration/                     # 【参数辨识与自校准层】
@@ -264,7 +264,7 @@ WG_FOC/
 │   └── monitor.h / .c               # 快/慢过流、超压瞬时抑止与定时过欠压、过温、堵转与跟随超差
 │
 ├── hal/                             # 【硬件抽象接口层】纯头文件契约
-│   └── hal_{pwm,adc,encoder,time}.h
+│   └── hal_{pwm,adc,encoder,time}.h # PWM、ADC、编码器/霍尔（含硬件周期捕获）、微秒时间与临界区接口
 │
 ├── bsp/                             # 【板级移植模板与参考实现】
 │   ├── template/                    # 最小编译验证桩模板（bsp_board_cfg.h, bsp_*.c）
@@ -347,8 +347,8 @@ ctest --test-dir build_sless --output-on-failure
 
 | 编译配置 | `foc_ctrl_path_t` | `foc_motor_t`（纯核控） | `foc_app_t`（含协议/校准/波形） | `foc_nv_params_t`（Flash 参数表 v2） |
 | :--- | :---: | :---: | :---: | :---: |
-| **`CASCADE_PID`（浮点 / IQ20 定点）** | 264 B | 1024 B | 5872 B | 92 B |
-| **`HYBRID_LQR`（浮点 / IQ20 定点）** | 228 B | 984 B | 5832 B | 92 B |
+| **`CASCADE_PID`（浮点 / IQ20 定点）** | 264 B | 1024 B | 5904 B | 92 B |
+| **`HYBRID_LQR`（浮点 / IQ20 定点）** | 228 B | 984 B | 5864 B | 92 B |
 
 > 全工程零动态内存分配（无 `malloc`/`free`）；资源极紧张的 MCU 可在 `foc_config.h` 中关闭 `FOC_ENABLE_SCOPE=0` / `FOC_ENABLE_COMP=0` 进一步裁剪 RAM。
 
