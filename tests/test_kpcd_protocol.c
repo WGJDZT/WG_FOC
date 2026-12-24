@@ -1,0 +1,227 @@
+/*
+ * test_kpcd_protocol.c - KPCD Rev4.4 协议逐字节单元测试（对照官方协议文档报文示例）
+ */
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "foc_controller.h"
+#include "foc_protocol.h"
+
+static int g_failures = 0;
+
+typedef struct {
+	uint8_t tx_buf[512];
+	size_t tx_len;
+} mock_comm_t;
+
+static size_t mock_send(void *ctx, const uint8_t *data, size_t len)
+{
+	mock_comm_t *c = (mock_comm_t *)ctx;
+
+	if (c->tx_len + len <= sizeof(c->tx_buf)) {
+		memcpy(&c->tx_buf[c->tx_len], data, len);
+		c->tx_len += len;
+	}
+	return len;
+}
+
+static size_t mock_recv(void *ctx, uint8_t *buf, size_t max_len)
+{
+	(void)ctx;
+	(void)buf;
+	(void)max_len;
+	return 0U;
+}
+
+static const foc_comm_ops_t k_mock_comm_ops = {.send = mock_send, .recv = mock_recv};
+
+/* 用于测试 IAP 端口 0x08 的内存模拟 Flash */
+static uint8_t g_mock_flash[256];
+
+static foc_err_t mock_flash_erase(void *ctx, uint32_t addr, uint32_t len)
+{
+	(void)ctx;
+	(void)addr;
+	if (len > sizeof(g_mock_flash))
+		return FOC_ERR_INVALID_ARG;
+	memset(g_mock_flash, 0xFF, len);
+	return FOC_OK;
+}
+
+static foc_err_t mock_flash_write(void *ctx, uint32_t addr, const uint8_t *data, size_t len)
+{
+	uint32_t off = addr & 0xFFU;
+
+	(void)ctx;
+	if (off + len > sizeof(g_mock_flash))
+		return FOC_ERR_INVALID_ARG;
+	memcpy(&g_mock_flash[off], data, len);
+	return FOC_OK;
+}
+
+static foc_err_t mock_flash_read(void *ctx, uint32_t addr, uint8_t *data, size_t len)
+{
+	uint32_t off = addr & 0xFFU;
+
+	(void)ctx;
+	if (off + len > sizeof(g_mock_flash))
+		return FOC_ERR_INVALID_ARG;
+	memcpy(data, &g_mock_flash[off], len);
+	return FOC_OK;
+}
+
+static void check_bytes(const uint8_t *actual, size_t act_len, const uint8_t *expected,
+			size_t exp_len, const char *msg)
+{
+	if (act_len != exp_len || memcmp(actual, expected, exp_len) != 0) {
+		fprintf(stderr, "FAIL: %s (act_len=%zu, exp_len=%zu)\n", msg, act_len, exp_len);
+		g_failures++;
+	}
+}
+
+int main(void)
+{
+	mock_comm_t comm_ctx = {0};
+	foc_comm_if_t comm = {.ctx = &comm_ctx, .ops = &k_mock_comm_ops};
+	foc_motor_t motor;
+	foc_controller_cfg_t mcfg;
+	foc_protocol_t proto;
+	kpcd_hooks_t hooks = {.ctx = NULL,
+			      .flash_erase = mock_flash_erase,
+			      .flash_write = mock_flash_write,
+			      .flash_read = mock_flash_read,
+			      .on_save_conf = NULL,
+			      .on_reboot = NULL,
+			      .on_encoder_cali = NULL};
+	const uint8_t req_info[] = {0x00, 0xfe, 0x02, 0x40, 0x01, 0x44, 0x28};
+	const uint8_t req_wr[] = {0x00, 0xfe, 0x09, 0x40, 0x05, 0x20, 0x24,
+				  0x01, 0x04, 0x03, 0x02, 0x01, 0x59, 0x4c};
+	const uint8_t exp_wr[] = {0xfe, 0x00, 0x03, 0x05, 0x40, 0x00, 0x34, 0x40};
+	const uint8_t req_rd[] = {0x00, 0xfe, 0x06, 0x40, 0x05, 0x00, 0x24, 0x01, 0x04, 0x60, 0xa0};
+	const uint8_t exp_rd[] = {0xfe, 0x00, 0x07, 0x05, 0x40, 0x00,
+				  0x04, 0x03, 0x02, 0x01, 0x3f, 0x87};
+	const uint8_t req_tp_en[] = {0x00, 0xfe, 0x06, 0x40, 0x05, 0x20,
+				     0x00, 0x04, 0x05, 0xe9, 0xfb};
+	const uint8_t req_90deg[] = {0x00, 0xfe, 0x09, 0x40, 0x05, 0x20, 0x50,
+				     0x01, 0x00, 0x40, 0x00, 0x00, 0x63, 0xbc};
+	const uint8_t req_qx[] = {0x00, 0xfe, 0x06, 0x40, 0x06, 0x00, 0x40, 0x00, 0x00, 0x65, 0x2c};
+	uint8_t req_search[16] = {0x00, 0xff, 0x0b, 0x40, 0x01, 0x10, 0xf4, 0x01,
+				  0x00, 0xff, 'N',  'O',  'P',	'E',  0x00, 0x00};
+	const uint8_t req_iap_wr[] = {0x00, 0xfe, 0x0f, 0x40, 0x08, 0x20, 0x00, 0x60, 0x00, 0x08,
+				      0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x4b, 0xdd};
+	const uint8_t exp_iap_ok[] = {0xfe, 0x00, 0x03, 0x08, 0x40, 0x00, 0xa5, 0x83};
+	const uint8_t req_iap_rd[] = {0x00, 0xfe, 0x08, 0x40, 0x08, 0x00, 0x00,
+				      0x60, 0x00, 0x08, 0x08, 0x90, 0xe4};
+	const uint8_t exp_iap_rd[] = {0xfe, 0x00, 0x0b, 0x08, 0x40, 0x00, 0x01, 0x02,
+				      0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x69, 0x94};
+	const uint8_t req_iap_crc[] = {0x00, 0xfe, 0x0b, 0x40, 0x08, 0x10, 0x00, 0x60,
+				       0x00, 0x08, 0x08, 0x00, 0x00, 0x00, 0x82, 0xe9};
+	const uint8_t exp_iap_crc[] = {0xfe, 0x00, 0x05, 0x08, 0x40, 0x00, 0xb0, 0xcf, 0x0f, 0x03};
+	uint16_t scrc;
+
+	foc_controller_default_cfg(&mcfg);
+	(void)foc_controller_init(&motor, &mcfg);
+
+	foc_protocol_init(&proto, comm, &motor);
+	foc_protocol_set_hooks(&proto, &hooks);
+	foc_protocol_set_info(
+	    &proto, "M: kpfoc; S: 6f0089000350523250333420; HW: v4.3; BL: v5.0; SW: v5.1");
+
+	/* 1. 协议 3.1 节：基础信息字符串查询 */
+	comm_ctx.tx_len = 0U;
+	foc_protocol_feed_bytes(&proto, req_info, sizeof(req_info));
+	if (comm_ctx.tx_len != 74U || comm_ctx.tx_buf[0] != 0xfe || comm_ctx.tx_buf[1] != 0x00 ||
+	    comm_ctx.tx_buf[2] != 0x45 || comm_ctx.tx_buf[72] != 0xd1 ||
+	    comm_ctx.tx_buf[73] != 0xa0) {
+		fprintf(stderr, "FAIL: 端口 01 信息查询回复不匹配 (len=%zu)\n", comm_ctx.tx_len);
+		g_failures++;
+	}
+
+	/* 2. 协议 3.2.2 & 3.2.1 节：写入寄存器 0x0124 并回读 */
+	comm_ctx.tx_len = 0U;
+	foc_protocol_feed_bytes(&proto, req_wr, sizeof(req_wr));
+	check_bytes(comm_ctx.tx_buf, comm_ctx.tx_len, exp_wr, sizeof(exp_wr),
+		    "3.2.2 写寄存器 0x0124");
+
+	comm_ctx.tx_len = 0U;
+	foc_protocol_feed_bytes(&proto, req_rd, sizeof(req_rd));
+	check_bytes(comm_ctx.tx_buf, comm_ctx.tx_len, exp_rd, sizeof(exp_rd),
+		    "3.2.1 读寄存器 0x0124");
+
+	/* 3. 协议 6.1 & 6.2 节：切入梯形规划模式并转动至 +90 度 */
+	comm_ctx.tx_len = 0U;
+	foc_protocol_feed_bytes(&proto, req_tp_en, sizeof(req_tp_en));
+	check_bytes(comm_ctx.tx_buf, comm_ctx.tx_len, exp_wr, sizeof(exp_wr),
+		    "6.1 进入梯形规划模式");
+	if (motor.mode != FOC_MODE_POSITION || !motor.speed_pos_loop.traj.enabled) {
+		fprintf(stderr, "FAIL: 电机未切入梯形规划位置模式\n");
+		g_failures++;
+	}
+
+	comm_ctx.tx_len = 0U;
+	foc_protocol_feed_bytes(&proto, req_90deg, sizeof(req_90deg));
+	check_bytes(comm_ctx.tx_buf, comm_ctx.tx_len, exp_wr, sizeof(exp_wr),
+		    "6.2 写入目标位置 +90 度");
+	if (fabsf(FOC_TO_FLOAT(motor.target_pos) - 1.5707963f) > 1e-3f) {
+		fprintf(stderr, "FAIL: target_pos 期望 pi/2，实际 %.5f\n",
+			(double)FOC_TO_FLOAT(motor.target_pos));
+		g_failures++;
+	}
+
+	/* 4. 协议 6.3 节：端口 0x06 快速通道单轴部分写入 */
+	comm_ctx.tx_len = 0U;
+	foc_protocol_feed_bytes(&proto, req_qx, sizeof(req_qx));
+	if (comm_ctx.tx_len != 12U || comm_ctx.tx_buf[3] != 0x06 || comm_ctx.tx_buf[4] != 0x40 ||
+	    comm_ctx.tx_buf[5] != 0x00) {
+		fprintf(stderr, "FAIL: 端口 06 快速读写回包异常 (len=%zu)\n", comm_ctx.tx_len);
+		g_failures++;
+	}
+
+	/* 5. 协议 3.1.1 节：条件查找未命中时静音端口 05，基础查询后恢复 */
+	scrc = kpcd_crc16(req_search, 14U);
+	req_search[14] = (uint8_t)(scrc & 0xFFU);
+	req_search[15] = (uint8_t)(scrc >> 8U);
+	comm_ctx.tx_len = 0U;
+	foc_protocol_feed_bytes(&proto, req_search, 16U);
+	if (comm_ctx.tx_len != 0U || !proto.port05_muted) {
+		fprintf(stderr, "FAIL: 条件查找未命中应不回复并静音端口 05\n");
+		g_failures++;
+	}
+	foc_protocol_feed_bytes(&proto, req_rd, sizeof(req_rd));
+	if (comm_ctx.tx_len != 0U) {
+		fprintf(stderr, "FAIL: 端口 05 静音期间不应回复\n");
+		g_failures++;
+	}
+	foc_protocol_feed_bytes(&proto, req_info, sizeof(req_info));
+	if (proto.port05_muted) {
+		fprintf(stderr, "FAIL: 基础查询后未解除端口 05 静音\n");
+		g_failures++;
+	}
+
+	/* 6. 协议 3.4 节：IAP 写入、回读与 CRC 校验 (0xCFB0) */
+	comm_ctx.tx_len = 0U;
+	foc_protocol_feed_bytes(&proto, req_iap_wr, sizeof(req_iap_wr));
+	check_bytes(comm_ctx.tx_buf, comm_ctx.tx_len, exp_iap_ok, sizeof(exp_iap_ok),
+		    "3.4.2 IAP 写入");
+
+	comm_ctx.tx_len = 0U;
+	foc_protocol_feed_bytes(&proto, req_iap_rd, sizeof(req_iap_rd));
+	check_bytes(comm_ctx.tx_buf, comm_ctx.tx_len, exp_iap_rd, sizeof(exp_iap_rd),
+		    "3.4.3 IAP 回读");
+
+	comm_ctx.tx_len = 0U;
+	foc_protocol_feed_bytes(&proto, req_iap_crc, sizeof(req_iap_crc));
+	check_bytes(comm_ctx.tx_buf, comm_ctx.tx_len, exp_iap_crc, sizeof(exp_iap_crc),
+		    "3.4.4 IAP CRC 校验");
+
+	if (g_failures == 0) {
+		printf("PASS: test_kpcd_protocol [FOC_USE_FLOAT=%d] (all PDF Rev4.4 vectors "
+		       "matched)\n",
+		       FOC_USE_FLOAT);
+		return EXIT_SUCCESS;
+	}
+	fprintf(stderr, "FAILED: test_kpcd_protocol (%d failures)\n", g_failures);
+	return EXIT_FAILURE;
+}
