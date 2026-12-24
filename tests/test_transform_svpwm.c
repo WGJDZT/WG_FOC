@@ -6,12 +6,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "comm/can_mit.h"
 #include "comm/scope.h"
 #include "control/pid.h"
 #include "core/comp.h"
 #include "core/controller.h"
 #include "core/math_util.h"
 #include "core/motor_model.h"
+#include "core/single_shunt.h"
 #include "core/svpwm.h"
 #include "core/traj.h"
 #include "core/transform.h"
@@ -467,7 +469,139 @@ static void test_motor_model_and_voltage_envelope(void)
 }
 
 /**
- * main() - 数学库、坐标变换、SVPWM、PID、补偿、轨迹规划、热保护、示波器与电机模型单元测试入口
+ * test_phase_loss_protection() - 验证三相电流零序不平衡与断相去抖保护触发逻辑
+ */
+static void test_phase_loss_protection(void)
+{
+	foc_monitor_t mon;
+	foc_monitor_cfg_t mcfg;
+	foc_fault_mgr_t fault;
+	foc_telemetry_t tel;
+	int i;
+
+	foc_monitor_default_cfg(&mcfg);
+	mcfg.phase_unbal_limit = FOC_R(2.0);
+	mcfg.phase_loss_time_s = FOC_R(0.05);
+	foc_monitor_init(&mon, &mcfg);
+	foc_fault_init(&fault);
+	memset(&tel, 0, sizeof(tel));
+	tel.v_bus = FOC_R(24.0);
+	tel.temp_mos = FOC_R(40.0);
+	tel.temp_motor = FOC_R(40.0);
+
+	/* 1. 三相平衡电流不应误报断相 */
+	tel.i_abc.a = FOC_R(3.0);
+	tel.i_abc.b = FOC_R(-1.5);
+	tel.i_abc.c = FOC_R(-1.5);
+	for (i = 0; i < 80; i++)
+		foc_monitor_medium_check(&mon, &fault, &tel, FOC_ZERO, true, true, FOC_R(0.001));
+	if ((foc_fault_get_latched(&fault) & FOC_FAULT_PHASE_LOSS) != 0UL) {
+		fprintf(stderr, "FAIL: 平衡电流误触发断相保护\n");
+		g_failures++;
+	}
+
+	/* 2. 单相断线（零序和 = 3.0 A > 2.0 A）持续 55 ms 应锁存致命断相故障 */
+	tel.i_abc.a = FOC_R(3.0);
+	tel.i_abc.b = FOC_ZERO;
+	tel.i_abc.c = FOC_ZERO;
+	for (i = 0; i < 55; i++)
+		foc_monitor_medium_check(&mon, &fault, &tel, FOC_ZERO, true, true, FOC_R(0.001));
+	if ((foc_fault_get_latched(&fault) & FOC_FAULT_PHASE_LOSS) == 0UL ||
+	    !foc_fault_has_fatal(&fault)) {
+		fprintf(stderr, "FAIL: 三相不平衡断相故障未触发\n");
+		g_failures++;
+	}
+}
+
+/**
+ * test_single_shunt_shift_and_reconstruct() - 验证单电阻非对称移相均值守恒与三相电流重构精度
+ */
+static void test_single_shunt_shift_and_reconstruct(void)
+{
+#if FOC_ENABLE_SINGLE_SHUNT
+	foc_pwm_duty_t duty_in = {FOC_R(0.51), FOC_R(0.50), FOC_R(0.49)};
+	foc_single_shunt_win_t win;
+	foc_abc_t i_abc;
+	float avg_a, avg_b, avg_c, w1_l, w2_l;
+
+	foc_single_shunt_calc_window(&duty_in, FOC_R(0.06), &win);
+	if (!win.shifted || win.idx_max != 0U || win.idx_mid != 1U || win.idx_min != 2U) {
+		fprintf(stderr, "FAIL: 单电阻移相标志或相序排序错误\n");
+		g_failures++;
+	}
+
+	/* 校验左/右半周期平均占空比严格守恒（零基波电压畸变） */
+	avg_a = 0.5f * (FOC_TO_FLOAT(win.duty_left.ta) + FOC_TO_FLOAT(win.duty_right.ta));
+	avg_b = 0.5f * (FOC_TO_FLOAT(win.duty_left.tb) + FOC_TO_FLOAT(win.duty_right.tb));
+	avg_c = 0.5f * (FOC_TO_FLOAT(win.duty_left.tc) + FOC_TO_FLOAT(win.duty_right.tc));
+	check_near(avg_a, 0.51f, 1e-3f, "单电阻 A 相平均占空比守恒");
+	check_near(avg_b, 0.50f, 1e-3f, "单电阻 B 相平均占空比守恒");
+	check_near(avg_c, 0.49f, 1e-3f, "单电阻 C 相平均占空比守恒");
+
+	/* 校验左半周期两有效窗口均已扩宽至 >= 0.06 */
+	w1_l = FOC_TO_FLOAT(win.duty_left.ta) - FOC_TO_FLOAT(win.duty_left.tb);
+	w2_l = FOC_TO_FLOAT(win.duty_left.tb) - FOC_TO_FLOAT(win.duty_left.tc);
+	if (w1_l < 0.059f || w2_l < 0.059f) {
+		fprintf(stderr, "FAIL: 单电阻左半周期有效窗口未达标 (w1=%.4f, w2=%.4f)\n",
+			(double)w1_l, (double)w2_l);
+		g_failures++;
+	}
+
+	/* 校验双采样电流重构（+i_a = 4.0 A, -i_c = 2.5 A => i_b = -1.5 A） */
+	foc_single_shunt_reconstruct(&win, FOC_R(4.0), FOC_R(2.5), &i_abc);
+	check_near(FOC_TO_FLOAT(i_abc.a), 4.0f, 1e-3f, "单电阻重构 Ia");
+	check_near(FOC_TO_FLOAT(i_abc.b), -1.5f, 1e-3f, "单电阻重构 Ib");
+	check_near(FOC_TO_FLOAT(i_abc.c), -2.5f, 1e-3f, "单电阻重构 Ic");
+#endif
+}
+
+/**
+ * test_can_mit_codec() - 验证机器人关节 CAN 8 字节 MIT 运控协议特殊帧与阻抗指令往返编解码
+ */
+static void test_can_mit_codec(void)
+{
+#if FOC_ENABLE_CAN_MIT
+	static const uint8_t k_en_frame[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFC};
+	static const uint8_t k_dis_frame[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFD};
+	static const uint8_t k_zero_frame[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE};
+	foc_can_mit_cfg_t cfg;
+	foc_can_mit_cmd_t tx_cmd, rx_cmd;
+	uint8_t buf[8], fb[8];
+
+	foc_can_mit_default_cfg(&cfg, 0x05U, 0.12f);
+	if (foc_can_mit_unpack_cmd(&cfg, k_en_frame, &rx_cmd) != FOC_CAN_MIT_FRAME_ENABLE ||
+	    foc_can_mit_unpack_cmd(&cfg, k_dis_frame, &rx_cmd) != FOC_CAN_MIT_FRAME_DISABLE ||
+	    foc_can_mit_unpack_cmd(&cfg, k_zero_frame, &rx_cmd) != FOC_CAN_MIT_FRAME_SET_ZERO) {
+		fprintf(stderr, "FAIL: CAN MIT 特殊命令帧识别失败\n");
+		g_failures++;
+	}
+
+	tx_cmd.pos_rad = -3.25f;
+	tx_cmd.vel_rad_s = 12.4f;
+	tx_cmd.kp_nm_rad = 85.0f;
+	tx_cmd.kd_nm_s_rad = 1.25f;
+	tx_cmd.torque_ff_nm = -4.5f;
+	foc_can_mit_pack_cmd(&cfg, &tx_cmd, buf);
+	if (foc_can_mit_unpack_cmd(&cfg, buf, &rx_cmd) != FOC_CAN_MIT_FRAME_CONTROL) {
+		fprintf(stderr, "FAIL: CAN MIT 控制帧识别失败\n");
+		g_failures++;
+	}
+	check_near(rx_cmd.pos_rad, tx_cmd.pos_rad, 1e-2f, "CAN MIT pos 编解码");
+	check_near(rx_cmd.vel_rad_s, tx_cmd.vel_rad_s, 3e-2f, "CAN MIT vel 编解码");
+	check_near(rx_cmd.kp_nm_rad, tx_cmd.kp_nm_rad, 0.3f, "CAN MIT kp 编解码");
+	check_near(rx_cmd.kd_nm_s_rad, tx_cmd.kd_nm_s_rad, 1e-2f, "CAN MIT kd 编解码");
+	check_near(rx_cmd.torque_ff_nm, tx_cmd.torque_ff_nm, 3e-2f, "CAN MIT torque 编解码");
+
+	foc_can_mit_pack_feedback(&cfg, 1.5f, -2.0f, 3.0f, 52.0f, 0x04U, fb);
+	if (fb[0] != 0x05U || fb[6] != 52U || fb[7] != 0x04U) {
+		fprintf(stderr, "FAIL: CAN MIT 反馈帧头/温度/故障位编码异常\n");
+		g_failures++;
+	}
+#endif
+}
+
+/**
+ * main() - 数学库、变换、SVPWM、PID、补偿、轨迹、热/断相保护、单电阻、MIT 协议与电机模型单测入口
  *
  * Return: 全部单元测试通过返回 EXIT_SUCCESS，存在失败返回 EXIT_FAILURE
  */
@@ -482,6 +616,9 @@ int main(void)
 	test_thermal_derating_and_rs_temp_comp();
 	test_scope_spsc_ring();
 	test_motor_model_and_voltage_envelope();
+	test_phase_loss_protection();
+	test_single_shunt_shift_and_reconstruct();
+	test_can_mit_codec();
 
 	if (g_failures == 0) {
 		printf("PASS: test_transform_svpwm [FOC_USE_FLOAT=%d]\n", FOC_USE_FLOAT);

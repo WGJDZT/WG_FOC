@@ -259,6 +259,8 @@ stateDiagram-v2
 | `FOC_CTRL_PATH` | `1` | `1` = `CASCADE_PID`（串级 PID）；`2` = `HYBRID_LQR`；`3` = `ADRC` |
 | `FOC_ENABLE_CURRENT_LOOP` | `1` | `1` = 常规 d/q 电流 PI 闭环；`0` = 编译期旁路电流环，纯电机稳态模型电压型 FOC |
 | `FOC_ENABLE_MOTOR_MODEL` | `1` | 电机稳态前馈模型与电压直驱/开环/预定位安全电压包络限幅 |
+| `FOC_ENABLE_SINGLE_SHUNT` | `1` | 单电阻母线非对称移相采样窗口计算与三相电流重构模块 |
+| `FOC_ENABLE_CAN_MIT` | `1` | 机器人关节 CAN 8 字节 MIT 运控协议编解码与阻抗模式一站式桥接 |
 | `FOC_ENABLE_DECOUPLING` / `FOC_ENABLE_FIELD_WEAKENING` | `1` / `0` | 电流环交叉耦合+反电势前馈解耦 / 高速电压裕度弱磁拓速 |
 | `FOC_ENABLE_MTPA` / `FOC_ENABLE_NOTCH` | `1` / `1` | 内置式 IPMSM 最大转矩电流比分配 / 2 级机械谐振陷波滤波器 |
 | `FOC_ENABLE_REGEN_LIMIT` / `FOC_ENABLE_THERMAL_DERATING` | `1` / `1` | 再生制动母线防过压主动限流 / 功率管与绕组温升软降额 |
@@ -287,6 +289,7 @@ WG_FOC/
 │   ├── traj.h / .c                  # 公共无溢出多圈 T 型（梯形）/ 精确 7 段式在线无超调 S 型轨迹规划器（含加速度前馈）
 │   ├── fsm.h / .c                   # 电机运行状态机（含四类自校准态、无感预定位/IF 拖转切环与故障停机）
 │   ├── motor_model.h / .c           # PMSM 稳态电磁电压模型（无电流环前馈解算、阻抗/反电势安全电压包络限幅、稳态电流估算）
+│   ├── single_shunt.h / .c          # 单电阻非对称移相采样窗口计算（零基波畸变）与三相电流重构（零浮点）
 │   └── controller.h / .c            # 单轴 FOC 总控调度（临界区锁、无扰切模式、电流环/模型切换、2 级陷波、MTPA、再生限流、温升降额与 Rs 温补）
 │
 ├── control/                         # 【独立控制器与编译期可选控制路径层】
@@ -317,8 +320,8 @@ WG_FOC/
 │   └── calib_inertia.h / .c         # 正弦激励锁相解调机械转动惯量 J 与阻尼 B 辨识（直连 LQR DARE）
 │
 ├── protection/                      # 【安全与故障保护层】
-│   ├── fault.h / .c                 # 32 位故障位图、锁存与清除管理
-│   └── monitor.h / .c               # 快/慢过流、超压瞬时抑止与定时过欠压、再生限流、功率管/绕组温升软降额、过温、堵转与跟随超差
+│   ├── fault.h / .c                 # 32 位故障位图、锁存与清除管理（含三相断相/不平衡致命故障）
+│   └── monitor.h / .c               # 快/慢过流、超压瞬时抑止与定时过欠压、再生限流、温升软降额、三相不平衡/断相、过温、堵转与跟随超差
 │
 ├── hal/                             # 【硬件抽象接口层】纯头文件契约
 │   └── hal_{pwm,adc,encoder,time}.h # PWM、ADC、编码器/霍尔（含硬件周期捕获）、微秒时间与临界区接口
@@ -331,7 +334,8 @@ WG_FOC/
 │   ├── comm_if.h                    # UART/RS-485/USB/CAN 传输抽象接口
 │   ├── kpcd_regmap.h / .c           # KPCD Rev4.4 寄存器表、Flash 稀疏默认表（省 1.2 KB RAM）与临界区双向同步
 │   ├── kpcd_protocol.h / .c         # KPCD 帧重组、端口路由、错峰条件查找与超时看门狗
-│   └── scope.h / .c                 # VOFA+ JustFloat 波形上报（快环零浮点 8 帧无锁 SPSC 环形队列、慢环批量发送）
+│   ├── scope.h / .c                 # VOFA+ JustFloat 波形上报（快环零浮点 8 帧无锁 SPSC 环形队列、慢环批量发送）
+│   └── can_mit.h / .c               # 机器人关节 CAN 8 字节 MIT 运控协议编解码（使能/失能/设零/阻抗控制与状态回包）
 │
 ├── app/                             # 【应用集成层】
 │   ├── param_store.h / .c           # 带 CRC32 的掉电参数表 v2（支持控制路径 ID 校验、LQR 与摩擦参数持久化）
