@@ -29,7 +29,7 @@
 
 ## 2. STM32CubeMX 关键配置清单
 
-1. **RCC**：HSE 12 MHz → PLL `SYSCLK = 170 MHz`，使能 Cortex-M4 `DWT->CYCCNT`（`CoreDebug->DEMCR |= TRCENA; DWT->CTRL |= CYCCNTENA;`）。
+1. **RCC**：HSE 12 MHz → PLL `SYSCLK = 170 MHz`。无需手动写寄存器——`bsp_cdfoc_v4_time_hal()` / `bsp_cdfoc_v4_init_hw()` 会自动幂等置位 `CoreDebug->DEMCR[TRCENA]` 与 `DWT->CTRL[CYCCNTENA]` 开启微秒周期计数和 `delay_us()`。
 2. **TIM1（20 kHz 中心对齐 3x PWM）**：
    - `Counter Mode = Center Aligned Mode 1`，`Prescaler = 0`，`ARR = 4250`（170 MHz / (2 × 20 kHz)）。
    - 仅启用 `CH1 / CH2 / CH3` 为 `PWM Generation CHx`（**不要启用 `CHxN` 互补输出**，下桥驱动与 100 ns 死区由 DRV8323RS 内部硬件生成）。
@@ -38,18 +38,18 @@
    - `External Trigger = TIM1 Trigger Out Event 2`，12-bit 右对齐。
    - `ADC1` 注入序列：`Rank1 = IN1 (PA0, AMP_A)`、`Rank2 = IN3 (PA2, AMP_C)`、`Rank3 = IN4 (PA3, NTC)`，开启 `ADC1_2_IRQn` 中断。
    - `ADC2` 注入序列：`Rank1 = IN2 (PA1, AMP_B)`、`Rank2 = IN5 (PC4, VSEN)`。
-4. **SPI3（DRV8323RS）**：Full-Duplex Master，16-bit MSB-first，**CPOL=Low, CPHA=2 Edge (Mode 1)**，波特率约 5.3 MHz（≤ 10 MHz），软件 NSS (`PC11`)；`PB6 (DRV_FAULT)` 建议配为下降沿 EXTI（回调中调用 `bsp_cdfoc_v4_on_drv_fault_exti(&g_app.motor)` 实现微秒级无 SPI 阻塞硬件封波）。驱动内部采用直操寄存器有限周期超时轮询，彻底规避高优先级 ADC 中断内的 `HAL_GetTick()` 死锁。
+4. **SPI3（DRV8323RS）**：Full-Duplex Master，16-bit MSB-first，**CPOL=Low, CPHA=2 Edge (Mode 1)**，波特率约 5.3 MHz（≤ 10 MHz），软件 NSS (`PC11`)；`PB6 (DRV_FAULT)` 建议配为下降沿 EXTI（微秒级无 SPI 阻塞硬件封波）。驱动内部采用直操寄存器有限周期超时轮询，彻底规避高优先级 ADC 中断内的 `HAL_GetTick()` 死锁；并支持寄存器 `0x06` `CSA_CAL_A/B/C` 内部短接零偏校准（使能 PWM 前自动防呆解除）。
 5. **SPI1（TLE5014SP16-E0001）**：**Half-Duplex Master (1-line BIDIMODE)**，16-bit MSB-first，**CPOL=Low, CPHA=2 Edge (Mode 1)**，波特率约 5.3 MHz（≤ 8 MHz），软件 NSS (`PA4`)。支持两种读取模式：
    - **默认 ISR 安全寄存器直采**：零 `HAL_GetTick()` 依赖；
    - **DMA 零等待提前采样缓存模式**（调用 `bsp_cdfoc_v4_tle5014_set_dma_mode(true)` 或定义 `CDFOC_TLE5014_USE_DMA=1`）：在 `TIM1_CH4` 提前调用 `bsp_cdfoc_v4_tle5014_dma_start()`，DMA 完成回调调用 `bsp_cdfoc_v4_tle5014_on_dma_cplt()`，快环读取磁编耗时趋近 `0 µs`。
-6. **SPI2（CDCTL01A CDBUS RS-485）**：Full-Duplex Master，8-bit MSB-first，**CPOL=Low, CPHA=1 Edge (Mode 0)**，波特率约 10.6 MHz，软件 NSS (`PB12`)；内置 4 帧发送环形队列与突发接收搬运；`PC6 (CD_INT)` 配置为下降沿外部中断（回调中调用 `bsp_cdfoc_cdctl_on_exti()`）。
+6. **SPI2（CDCTL01A CDBUS RS-485）**：Full-Duplex Master，8-bit MSB-first，**CPOL=Low, CPHA=1 Edge (Mode 0)**，波特率约 10.6 MHz，软件 NSS (`PB12`)；内置 4 帧发送环形队列与突发接收搬运；`PC6 (CD_INT)` 配置为下降沿外部中断。调用 `bsp_cdfoc_v4_bind_kpcd_hooks(&g_app)` 后，上位机写 KPCD `MAC` / `BAUD_RATE` 寄存器会在写应答 ACK 完整移出 RS-485 后实时生效至 `CDCTL01A` 硬件滤波器与波特率分频，写 `DO_REBOOT` 会立即关断 TIM1 PWM 并执行 `NVIC_SystemReset()`。
 7. **USART3（PB10 `DBG_TX` 专用波形/诊断口）**：单向 TX，推荐 `1 Mbps ~ 2 Mbps`，自动绑定至 `hw.scope_comm` 供 VOFA+ 与 `foc_app_dump_blackbox()` 使用，与 RS-485 CDBUS (`hw.comm`) 完全物理隔离。
-8. **内部 Flash 掉电存储（A/B 双页乒乓）**：自动使用 STM32G431CB 末两页 `Page 62 (0x0801F000)` 与 `Page 63 (0x0801F800)` 实现 64 位双字乒乓写入，自动挂载至 `hw.nv_storage`（链接脚本 `.ld` 须保留末 4 KB 不放代码）。
-9. **TIM6**：1 kHz 定时更新中断（挂载 `foc_app_medium_isr(&g_app)`）。
+8. **内部 Flash 掉电存储（A/B 双页乒乓，参数表 v4）**：自动使用 STM32G431CB 末两页 `Page 62 (0x0801F000)` 与 `Page 63 (0x0801F800)` 实现 64 位双字乒乓写入，单页 2032 B 载荷轻松容纳完整参数表 v4（含 256 点齿槽表 + 64 点编码器 INL 表，总计 ~436 B；链接脚本 `.ld` 须保留末 4 KB 不放代码）。
+9. **TIM6**：1 kHz 定时更新中断（挂载 `cdfoc_v4_example_medium_isr()`）。
 
 ---
 
-## 3. 快速接入示例（浮点 + 电流闭环 + CDBUS + VOFA+ + A/B Flash）
+## 3. 开箱即用完整参考工程（[cdfoc_v4_app_example.h](cdfoc_v4_app_example.h) / [cdfoc_v4_app_example.c](cdfoc_v4_app_example.c)）
 
 编译宏：
 ```text
@@ -59,52 +59,41 @@ FOC_ENABLE_CURRENT_LOOP=1
 FOC_CTRL_PATH=1   # 1=CASCADE_PID, 2=HYBRID_LQR, 3=ADRC
 ```
 
-应用初始化与中断挂载：
+将 `bsp/cdfoc_v4/*.c`（含 `cdfoc_v4_app_example.c`）加入 CubeMX 工程，只需在对应回调中挂接 6 个入口即可直接运行：
 ```c
-#include "bsp/cdfoc_v4/bsp_cdfoc_v4_cfg.h"
+#include "bsp/cdfoc_v4/cdfoc_v4_app_example.h"
 
-static foc_app_t g_app;
-
-void app_start(void)
+/* 1. main() 外设初始化完成后调用一次，并在 while(1) 中循环调度慢环 */
+void app_main_entry(void)
 {
-	foc_app_hw_t hw;
+	if (cdfoc_v4_example_init() != FOC_OK)
+		Error_Handler();
 
-	/* 一键初始化 CDCTL01A (SPI2 CDBUS) 并绑定 TIM1/ADC/TLE5014/DWT、
-	 * hw.comm (CDBUS)、hw.scope_comm (PB10 DBG_TX) 与 hw.nv_storage (A/B 乒乓 Flash) */
-	bsp_cdfoc_v4_init_hw(&hw);
-	foc_app_init(&g_app, &hw);
-	bsp_cdfoc_v4_set_leds(true, false);
+	while (1)
+		cdfoc_v4_example_slow_loop();
 }
 
+/* 2. 20 kHz 快环电流/SVPWM 中断 */
 void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
 	if (hadc == &hadc1)
-		foc_app_fast_isr(&g_app);
+		cdfoc_v4_example_fast_isr();
 }
 
+/* 3. 1 kHz 中环速度/位置/轨迹/保护中断 */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
 	if (htim == &htim6)
-		foc_app_medium_isr(&g_app);
+		cdfoc_v4_example_medium_isr();
 }
 
+/* 4. PB6 (DRV_FAULT) 与 PC6 (CD_INT) 下降沿外部中断 */
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
 	if (GPIO_Pin == DRV_FAULT_Pin)
-		bsp_cdfoc_v4_on_drv_fault_exti(&g_app.motor);
+		cdfoc_v4_example_on_drv_fault_irq();
 	else if (GPIO_Pin == CD_INT_Pin)
-		bsp_cdfoc_cdctl_on_exti();
-}
-
-void app_loop_once(void)
-{
-	bsp_cdfoc_drv_fault_t drv_flt;
-
-	if (bsp_cdfoc_v4_poll_drv_fault(&g_app.motor, &drv_flt)) {
-		/* 触发致命预驱故障后自动按时间正序向 PB10 DBG_TX 导出 64 帧黑匣子案发现场 */
-		(void)foc_app_dump_blackbox(&g_app, false);
-	}
-	foc_app_slow_loop(&g_app);
+		cdfoc_v4_example_on_cdbus_irq();
 }
 ```
 
@@ -112,7 +101,7 @@ void app_loop_once(void)
 
 ## 4. 首次上电安全 Bring-up 检查项
 
-1. **限流电源供电**：首次上电将直流电源设为 `24 V / 0.5 A` 限流；确认 `bsp_cdfoc_v4_drv8323_init()` 返回 `FOC_OK` 且 `bsp_cdfoc_v4_poll_drv_fault()` 无 `nFAULT` 锁存。
+1. **限流电源供电**：首次上电将直流电源设为 `24 V / 0.5 A` 限流；确认 `cdfoc_v4_example_init()` 返回 `FOC_OK`、绿灯常亮且 `bsp_cdfoc_v4_poll_drv_fault()` 无 `nFAULT` 锁存。
 2. **验证母线与温度**：读取 `get_vbus()` 核对与万用表实测一致（误差 < 0.3 V），读取 `get_temp_motor()` 核对室温约 25 °C。
 3. **验证 TLE5014**：手转电机轴一圈，确认 `read_raw_count()` 在 `0 ~ 32767` 连续单调变化且 `valid == true`（CRC-8 零丢包）。
-4. **全自动六步自校准并落盘**：依次执行 `foc_app_start_offset_calib()` → `foc_app_start_motor_calib()`（自动同步冷态 `rs_nominal` 基准温度）→ `foc_app_start_encoder_calib()` → `foc_app_start_flux_calib()`（自动辨识永磁磁链 $\psi_f$ 与 $K_t$）→ 按需执行 `foc_app_start_inertia_calib()`（LQR/ADRC 自动整定）→ `foc_app_save_params()` 写入 A/B 乒乓 Flash。若电流环发散，将 `CDFOC_CSA_INVERT` 在 `1` 与 `0` 之间切换一次即可确认 CSA 采样极性。
+4. **全自动六步自校准并落盘**：依次执行 `cdfoc_v4_example_start_csa_offset_calib()`（启用 DRV8323RS 内部短接 CSA 精准测零偏并自动解除）→ `foc_app_start_motor_calib()`（自动同步冷态 `rs_nominal` 基准温度）→ `foc_app_start_encoder_calib()` → `foc_app_start_flux_calib()`（自动辨识永磁磁链 $\psi_f$ 与 $K_t$）→ 按需执行 `foc_app_start_anticog_calib()` / `foc_app_start_inertia_calib()`（LQR/ADRC 自动整定）→ `foc_app_save_params()` 将电机参数、增益及 256 点齿槽/64 点 INL 查表一并写入 A/B 乒乓 Flash。若电流环发散，将 `CDFOC_CSA_INVERT` 在 `1` 与 `0` 之间切换一次即可确认 CSA 采样极性。

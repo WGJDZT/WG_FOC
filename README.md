@@ -62,8 +62,8 @@
 ```mermaid
 flowchart TD
     subgraph APP_LAYER["应用与通信层"]
-        APP["app/motor_app + dual_motor + param_store<br/>单/双轴 180° 错相调度 / 五类自校准钩子 / CRC32 掉电参数表 v2"]
-        COMM["comm/kpcd_protocol + kpcd_regmap + can_mit + scope<br/>KPCD Rev4.4 / 机器人 CAN 8B MIT 协议 / VOFA+ 8 帧无锁 SPSC 队列"]
+        APP["app/motor_app + dual_motor + param_store<br/>单/双轴 180° 错相调度 / 六类自校准钩子 / CRC32 掉电参数表 v4（含齿槽+INL 表）"]
+        COMM["comm/kpcd_protocol + kpcd_regmap + can_mit + scope<br/>KPCD Rev4.4（动态改参/复位）/ CAN 8B MIT / VOFA+ 8 帧无锁队列"]
     end
 
     subgraph CTRL_PATH_LAYER["可插拔控制算法路径层（control/，编译期择一链接）"]
@@ -542,11 +542,12 @@ stateDiagram-v2
 | `FOC_ENABLE_FLYING_START` | `1` | 高速飞车无冲击启动（高阻态捕捉初速 + 反电动势积分预加载直切闭环） |
 | `FOC_ENABLE_HARMONIC_PR` | `1` | 自适应频率 6 次谐波准比例谐振（Quasi-PR / SOGI）电流脉动抑制器 |
 | `FOC_ENABLE_BLACKBOX` / `FOC_BLACKBOX_DEPTH` | `1` / `64U` | 故障黑匣子循环录波器（快环零浮点录制，致命故障前 75%+后 25% 冻结） |
-| `FOC_ENABLE_DECOUPLING` / `FOC_ENABLE_FIELD_WEAKENING` | `1` / `0` | 电流环交叉耦合+反电势前馈解耦 / 高速电压裕度弱磁拓速 |
+| `FOC_ENABLE_DECOUPLING` / `FOC_ENABLE_FIELD_WEAKENING` | `1` / `0` | 电流环交叉耦合+反电势前馈解耦 / 高速电压裕度弱磁拓速（含零软浮点 d 轴优先电流圆限幅） |
 | `FOC_ENABLE_MTPA` / `FOC_ENABLE_NOTCH` | `1` / `1` | 内置式 IPMSM 最大转矩电流比分配 / 2 级机械谐振陷波滤波器 |
 | `FOC_ENABLE_REGEN_LIMIT` / `FOC_ENABLE_THERMAL_DERATING` | `1` / `1` | 再生制动母线防过压主动限流 / 功率管与绕组温升软降额 |
 | `FOC_ENABLE_RS_TEMP_COMP` | `1` | 定子绕组铜阻 $R_s(T)$ 温度在线补偿（铜温度系数 `0.00393/°C`） |
 | `FOC_ENABLE_COMP` / `FOC_ENABLE_ENC_INL` | `1` / `1` | 死区/摩擦/齿槽补偿模块 / 64 点磁编单圈 INL 偏心修正表 |
+| `FOC_ENABLE_NV_LUTS` | `1` | 参数表 v4 持久化 256 点齿槽表 + 64 点编码器 INL 表（约 332 B，Flash 极小 MCU 可置 `0`） |
 | `FOC_ENABLE_SMO` / `FOC_ENABLE_FLUX_OBS` / `FOC_ENABLE_HFI` | `0` / `0` / `0` | 无感滑模 / 归一化非线性磁链 / 高频注入观测器（按需置 `1` 启用） |
 | `FOC_SPEED_EST_DIV` | `1U` | 快环全速域测速分频比（低端 MCU 设为 `2U`/`4U` 可降快环 ~20%~25% 负载） |
 | `FOC_ENABLE_SCOPE` / `FOC_SCOPE_RING_DEPTH` | `1` / `8U` | VOFA+ JustFloat 波形上报开关与无锁 SPSC 环形队列深度（2 的幂） |
@@ -559,7 +560,7 @@ stateDiagram-v2
 WG_FOC/
 ├── CMakeLists.txt                   # 顶层构建脚本（支持 -DFOC_USE_FLOAT 与 -DFOC_CTRL_PATH）
 ├── Doxyfile                         # Doxygen 一键离线中文 HTML API 参考手册生成配置（doxygen Doxyfile）
-├── foc_config.h                     # 全局编译期宏开关（精度、控制路径、电流环/电机模型、弱磁、陷波、谐波 PR、黑匣子、飞车启动等）
+├── foc_config.h                     # 全局编译期宏开关（精度、控制路径、电流环/电机模型、弱磁、陷波、谐波 PR、黑匣子、NV LUTs 等）
 ├── .clang-format                    # Linux 内核 C 代码风格配置
 │
 ├── core/                            # 【核心基础设施层】纯 C99，硬件无关且与具体控制算法解耦
@@ -577,7 +578,7 @@ WG_FOC/
 ├── control/                         # 【独立控制器与编译期可选控制路径层】
 │   ├── ctrl_path.h                  # 控制路径统一契约（电流/速度/位置/阻抗，编译期择一绑定，零虚函数开销）
 │   ├── pid.h / .c                   # 独立积木：离散 PID（条件钳位/回算抗饱和、微分低通、前馈）
-│   ├── current_loop.h / .c          # 独立积木：d/q 电流环（极零点自整定、解耦、飞车反电势预加载、d 轴优先动态圆限幅、可选弱磁）
+│   ├── current_loop.h / .c          # 独立积木：d/q 电流环（极零点自整定、解耦、飞车反电势预加载、d 轴优先电压圆与弱磁电流圆限幅）
 │   ├── notch.h / .c                 # 独立积木：2 级级联机械谐振抑制二阶陷波滤波器（DF-II 转置零浮点）
 │   ├── harmonic_pr.h / .c           # 独立积木：自适应频率 6 次谐波准比例谐振（Quasi-PR / SOGI）电流脉动抑制器（零浮点）
 │   ├── lqr.h / .c                   # 独立积木：LQR/LQI 状态反馈控制器（含离线双精度 2x2/3x3 DARE 求解器）
@@ -597,10 +598,10 @@ WG_FOC/
 │
 ├── calibration/                     # 【参数辨识与自校准层】
 │   ├── calib_offset.h / .c          # ADC 电流零偏自动校准（float 计数防 IQ20 溢出）
-│   ├── calib_motor.h / .c           # 相电阻 Rs、零压泄放与扣电阻压降的相电感 Ls 离线辨识
+│   ├── calib_motor.h / .c           # 相电阻 Rs、零压泄放/扣电阻压降相电感 Ls 与恒速稳态永磁磁链 psi_f 辨识
 │   ├── calib_encoder.h / .c         # 编码器/线性霍尔方向检测、极对数校验与双向圆平均消摩擦零偏对齐
 │   ├── calib_anticog.h / .c         # 正反转均值消摩擦的 256 点齿槽转矩自动标定
-│   └── calib_inertia.h / .c         # 正弦激励锁相解调机械转动惯量 J 与阻尼 B 辨识（直连 LQR DARE）
+│   └── calib_inertia.h / .c         # 正弦激励锁相解调机械转动惯量 J 与阻尼 B 辨识（直连 LQR DARE / ADRC b0）
 │
 ├── protection/                      # 【安全与故障保护层】
 │   ├── fault.h / .c                 # 32 位故障位图、锁存与清除管理（含三相断相/不平衡致命故障）
@@ -612,28 +613,28 @@ WG_FOC/
 │
 ├── bsp/                             # 【板级移植模板与实机支持包】
 │   ├── template/                    # 最小编译验证桩模板（bsp_board_cfg.h, bsp_*.c）
-│   ├── stm32g4/                     # STM32G4 (G431/G474) 通用参考 BSP（6x 互补 TIM1 PWM + ADC 注入 + SPI 磁编 + Hall 捕获）
-│   └── cdfoc_v4/                    # CDFOC v4.3.1 实机 BSP（DRV8323RS 3x PWM+nFAULT、TLE5014 DMA/直采、CDCTL01A 4帧环、DBG_TX、A/B Flash）
+│   ├── stm32g4/                     # STM32G4 通用参考 BSP（6x 互补 PWM + ADC 注入 + DWT 自动开启/微秒延时 + SPI 磁编 + Hall 捕获）
+│   └── cdfoc_v4/                    # CDFOC v4.3.1 实机 BSP + 上板完整工程（cdfoc_v4_app_example.h/.c、DRV8323RS CSA 短接校准/nFAULT、TLE5014、CDCTL01A、A/B Flash）
 │
 ├── comm/                            # 【通信与调试层】
 │   ├── comm_if.h                    # UART/RS-485/USB/CAN 传输抽象接口
-│   ├── kpcd_regmap.h / .c           # KPCD Rev4.4 寄存器表、Flash 稀疏默认表（省 1.2 KB RAM）与临界区双向同步
+│   ├── kpcd_regmap.h / .c           # KPCD Rev4.4 寄存器表、Flash 稀疏默认表、临界区双向同步与应答后总线改参/软复位延迟派发
 │   ├── kpcd_protocol.h / .c         # KPCD 帧重组、端口路由、错峰条件查找与超时看门狗
 │   ├── scope.h / .c                 # VOFA+ JustFloat 波形上报（快环零浮点 8 帧无锁 SPSC 环形队列、慢环批量发送）
 │   └── can_mit.h / .c               # 机器人关节 CAN 8 字节 MIT 运控协议编解码（使能/失能/设零/阻抗控制与状态回包）
 │
 ├── app/                             # 【应用集成层】
-│   ├── param_store.h / .c           # 带 CRC32 的掉电参数表 v3（支持 PID/LQR/ADRC b0_ms、Rs 参考温度与摩擦参数持久化）
-│   ├── motor_app.h / .c             # 单轴顶层装配入口（独立 scope_comm、六类自校准/磁链/惯量自整定与零 printf 黑匣子导出）
+│   ├── param_store.h / .c           # 带 CRC32 的掉电参数表 v4（PID/LQR/ADRC、Rs 参考温度、摩擦、256 点齿槽表与 64 点编码器 INL 表持久化）
+│   ├── motor_app.h / .c             # 单轴顶层装配入口（独立 scope_comm、六类自校准/磁链/惯量自整定、查找表冷启还原与零 printf 黑匣子导出）
 │   └── dual_motor.h / .c            # 双轴 FOC 错相 180° 同步调度、跨轴故障联动急停与总母线电流估算
 │
-├── .github/workflows/ci.yml         # GitHub Actions CI（9 任务：六矩阵构建/测试/零浮点 + 宏裁剪 + ARM M4F/M3 交叉编译与零软浮点 + clang-format）
+├── .github/workflows/ci.yml         # GitHub Actions CI（9 任务：六矩阵构建/测试/零浮点 + 宏裁剪 + ARM M4F/M3 交叉编译与弱磁零软浮点 + clang-format）
 │
 └── tests/                           # 【PC 仿真与单元测试】
     ├── sim_pmsm.h / .c              # RK4 PMSM 连续物理模型（含编码器与线性霍尔模拟）
-    ├── test_transform_svpwm.c       # 数学库、变换、SVPWM、PID、补偿、S/T 轨迹、模型包络、单电阻、MIT、谐波 PR、黑匣子与 CDFOC BSP/Flash 单测
+    ├── test_transform_svpwm.c       # 数学库、变换、SVPWM、弱磁电流圆、补偿、S/T 轨迹、单电阻、MIT、谐波 PR、黑匣子与 CDFOC 全链路/Flash v4 单测
     ├── test_closedloop.c            # 磁编 + 3路/2路线性霍尔完整三环闭环仿真测试
-    ├── test_kpcd_protocol.c         # KPCD Rev4.4 官方文档十六进制报文逐字节测试
+    ├── test_kpcd_protocol.c         # KPCD Rev4.4 官方文档十六进制报文与应答后改参/软复位时序逐字节测试
     └── test_sensorless_calib.c      # 无感磁链/SMO 切环 + Rs/Ls、永磁磁链 psi_f、编码器对齐、惯量 J 辨识 + 电压型 FOC + 飞车启动仿真
 ```
 
@@ -654,7 +655,7 @@ WG_FOC/
 | 端口 | 名称 | 核心功能 |
 | :---: | :--- | :--- |
 | `0x01` | 信息查询与查找 | 空包查询设备型号/序列号/版本；子命令 `0x10` 支持按地址段与字符串查找并静音非目标设备端口 `0x05` |
-| `0x05` | 寄存器读写 | 支持 `read (0x00)`、`read_dft (0x01)`、`write (0x20)`、`write_nr (0xA0)`，按真实字节偏移存取 |
+| `0x05` | 寄存器读写 | 支持 `read (0x00)`、`read_dft (0x01)`、`write (0x20)`、`write_nr (0xA0)`，写 `MAC`/`BAUD_RATE`/`DO_REBOOT` 时严格先发 ACK 再触发硬件钩子 |
 | `0x06` | 寄存器快速读写 | 单轴 `write` 与多轴组播 `write_multi`（`src_port bit4`），支持部分写入与无回复位（`bit3`） |
 | `0x08` | IAP 固件升级 | 支持 `erase (0x2F)`、`write (0x20)`、`write_nr (0xA0)`、`read (0x00)`、`cal_crc (0x10)` |
 | `0x09` | 调试打印上报 | `dbg_en != 0` 时主动向主机上报文本日志 |
@@ -668,7 +669,7 @@ WG_FOC/
 - **反馈帧（8B）**：`id[8] | pos[16] | vel[12] | torque[12] | temp_mos[8] | fault_low[8]`。
 
 ### 3. 实机板级支持包：[bsp/cdfoc_v4/](bsp/cdfoc_v4/README.md)（CDFOC v4.3.1 + TLE5014 + CDCTL01A）
-- **硬件规格**：`STM32G431CBUx` (170 MHz M4F) + `DRV8323RS` (ISR 安全寄存器 SPI3 Mode 1, **3x PWM 模式**，反序映射 `A=PA10/CH3, B=PA9/CH2, C=PA8/CH1`，`PB6 nFAULT` EXTI 微秒级封波联动) + 三相 `20 mΩ` 下桥电流采样（默认 `10 V/V` CSA）+ `75K/4.7K` 母线分压 + `10K` NTC + `TLE5014SP16` 15 位磁编（SPI1 寄存器直采 / DMA 零等待提前采样缓存 + SAE J1850 CRC-8）+ `CDCTL01A` CDBUS RS-485（SPI2 4 帧发送环 + 100~150 MHz PLL）+ `PB10 DBG_TX` 独立 VOFA+/黑匣子诊断口 + STM32G431 末两页 **A/B 双页乒乓防掉电写坏 Flash 存储**。
+- **硬件规格**：`STM32G431CBUx` (170 MHz M4F，自动开启 `DWT->CYCCNT` 与微秒延时) + `DRV8323RS` (ISR 安全寄存器 SPI3 Mode 1, **3x PWM 模式**，反序映射 `A=PA10/CH3, B=PA9/CH2, C=PA8/CH1`，支持 `0x06 CSA_CAL` 内部短接高精度零偏校准与 `PB6 nFAULT` EXTI 微秒级封波联动) + 三相 `20 mΩ` 下桥电流采样（默认 `10 V/V` CSA）+ `75K/4.7K` 母线分压 + `10K` NTC + `TLE5014SP16` 15 位磁编（SPI1 寄存器直采 / DMA 零等待提前采样缓存 + SAE J1850 CRC-8）+ `CDCTL01A` CDBUS RS-485（SPI2 4 帧发送环 + 100~150 MHz PLL + KPCD 动态改 MAC/波特率/安全封波软复位联动）+ `PB10 DBG_TX` 独立 VOFA+/黑匣子诊断口 + STM32G431 末两页 **A/B 双页乒乓防掉电写坏 Flash 存储（完整落盘参数表 v4 含 256 点齿槽 + 64 点 INL 表）**，并附带开箱即用上板完整工程 [cdfoc_v4_app_example.c](bsp/cdfoc_v4/cdfoc_v4_app_example.c)。
 - **推荐构建路径**：`FOC_USE_FLOAT=1` + `FOC_ENABLE_CURRENT_LOOP=1` + 任意一条控制路径（`CASCADE_PID` / `HYBRID_LQR` / `ADRC`）。
 
 ---
@@ -706,13 +707,13 @@ doxygen Doxyfile
 
 ### ① 静态内存与真实 ARM Cortex-M Flash 占用基线
 
-以下同时给出核心结构体 RAM 占用（64 位主机实测，32 位 ARM 上再少约 200~300 B；若小 RAM 芯片关闭 `FOC_ENABLE_BLACKBOX=0`，`foc_motor_t` 立即缩减约 2 KB 至 `~1.1 KB`）以及 `arm-none-eabi-gcc 13.2.1 -O2` 实测真实 **ARM Cortex-M4F（全框架 + CDFOC v4.3.1 BSP）** 与 **Cortex-M3（IQ20 零软浮点核心热路径）** `.text` Flash 体积：
+以下同时给出核心结构体 RAM 占用（64 位主机实测，32 位 ARM 上再少约 200~300 B；若小 RAM/Flash 芯片关闭 `FOC_ENABLE_BLACKBOX=0` 与 `FOC_ENABLE_NV_LUTS=0`，`foc_motor_t` 立即缩减约 2 KB 至 `~1.1 KB`，`foc_nv_params_t` 从 `432 B` 缩减至 `100 B`）以及 `arm-none-eabi-gcc 13.2.1 -O2` 实测真实 **ARM Cortex-M4F（全框架 + CDFOC v4.3.1 BSP + 上板示例工程）** 与 **Cortex-M3（IQ20 含弱磁零软浮点核心热路径）** `.text` Flash 体积：
 
-| 编译配置 | `foc_ctrl_path_t` | `foc_motor_t`（含黑匣子） | `foc_app_t`（含协议/校准/波形） | `foc_nv_params_t`（参数表 v3） | Cortex-M4F 全量 Flash | Cortex-M3 IQ20 核心 Flash |
+| 编译配置 | `foc_ctrl_path_t` | `foc_motor_t`（含黑匣子） | `foc_app_t`（含协议/校准/波形） | `foc_nv_params_t`（v4 含查表） | Cortex-M4F 全量 Flash | Cortex-M3 IQ20 核心 Flash |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`CASCADE_PID`** | 268 B | 3264 B | 8608 B | 100 B | **51.3 KB** | **27.5 KB**（零软浮点） |
-| **`HYBRID_LQR`** | 232 B | 3224 B | 8568 B | 100 B | **55.1 KB** | **31.4 KB**（零软浮点） |
-| **`ADRC`** | 252 B | 3248 B | 8592 B | 100 B | **52.0 KB** | **28.9 KB**（零软浮点） |
+| **`CASCADE_PID`** | 268 B | 3264 B | 8960 B | 432 B（关 LUT 100 B） | **51.5 KB** | **27.4 KB**（零软浮点） |
+| **`HYBRID_LQR`** | 232 B | 3224 B | 8920 B | 432 B（关 LUT 100 B） | **55.1 KB** | **31.1 KB**（零软浮点） |
+| **`ADRC`** | 252 B | 3248 B | 8944 B | 432 B（关 LUT 100 B） | **52.2 KB** | **28.7 KB**（零软浮点） |
 
 ### ② 典型 MCU 中断耗时与负载参考（基于 `-O2` 实测指令量与周期模型，按 20 kHz 快环 = `50 µs`、1 kHz 中环 = `1000 µs`）
 

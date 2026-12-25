@@ -86,7 +86,7 @@ jobs:
             -DFOC_USE_FLOAT=OFF \
             -DFOC_CTRL_PATH=HYBRID_LQR \
             -DFOC_BUILD_TESTS=OFF \
-            -DCMAKE_C_FLAGS="-O2 -DFOC_ENABLE_SMO=1 -DFOC_ENABLE_FLUX_OBS=1 -DFOC_ENABLE_HFI=1 -DFOC_ENABLE_FIELD_WEAKENING=1 -DFOC_ENABLE_CURRENT_LOOP=0 -DFOC_ENABLE_SINGLE_SHUNT=0 -DFOC_ENABLE_CAN_MIT=0 -DFOC_ENABLE_FLYING_START=0 -DFOC_ENABLE_HARMONIC_PR=0 -DFOC_ENABLE_BLACKBOX=0 -DFOC_ENABLE_COMP=0 -DFOC_ENABLE_SCOPE=0 -DFOC_ENABLE_NOTCH=0 -DFOC_ENABLE_MTPA=0 -DFOC_ENABLE_REGEN_LIMIT=0 -DFOC_ENABLE_THERMAL_DERATING=0 -DFOC_ENABLE_RS_TEMP_COMP=0 -DFOC_ENABLE_ENC_INL=0 -DFOC_SPEED_EST_DIV=4U -Werror"
+            -DCMAKE_C_FLAGS="-O2 -DFOC_ENABLE_SMO=1 -DFOC_ENABLE_FLUX_OBS=1 -DFOC_ENABLE_HFI=1 -DFOC_ENABLE_FIELD_WEAKENING=1 -DFOC_ENABLE_CURRENT_LOOP=0 -DFOC_ENABLE_SINGLE_SHUNT=0 -DFOC_ENABLE_CAN_MIT=0 -DFOC_ENABLE_FLYING_START=0 -DFOC_ENABLE_HARMONIC_PR=0 -DFOC_ENABLE_BLACKBOX=0 -DFOC_ENABLE_COMP=0 -DFOC_ENABLE_SCOPE=0 -DFOC_ENABLE_NOTCH=0 -DFOC_ENABLE_MTPA=0 -DFOC_ENABLE_REGEN_LIMIT=0 -DFOC_ENABLE_THERMAL_DERATING=0 -DFOC_ENABLE_RS_TEMP_COMP=0 -DFOC_ENABLE_ENC_INL=0 -DFOC_ENABLE_NV_LUTS=0 -DFOC_SPEED_EST_DIV=4U -Werror"
           cmake --build build_all -j
 
       - name: Build field weakening enabled (float + cascade PID) + STM32G4 BSP syntax check
@@ -105,6 +105,8 @@ jobs:
           gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -I. -Ibsp/cdfoc_v4 -DFOC_USE_FLOAT=0 -DFOC_ENABLE_CURRENT_LOOP=1 -DFOC_CTRL_PATH=2 -c bsp/cdfoc_v4/bsp_cdfoc_v4_cdbus.c -o /tmp/cdfoc_cdbus_q.o
           gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -I. -Ibsp/cdfoc_v4 -DFOC_USE_FLOAT=1 -DFOC_ENABLE_CURRENT_LOOP=1 -DFOC_CTRL_PATH=1 -c bsp/cdfoc_v4/bsp_cdfoc_v4_flash.c -o /tmp/cdfoc_flash_f.o
           gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -I. -Ibsp/cdfoc_v4 -DFOC_USE_FLOAT=0 -DFOC_ENABLE_CURRENT_LOOP=1 -DFOC_CTRL_PATH=2 -c bsp/cdfoc_v4/bsp_cdfoc_v4_flash.c -o /tmp/cdfoc_flash_q.o
+          gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -I. -Ibsp/cdfoc_v4 -DFOC_USE_FLOAT=1 -DFOC_ENABLE_CURRENT_LOOP=1 -DFOC_CTRL_PATH=1 -c bsp/cdfoc_v4/cdfoc_v4_app_example.c -o /tmp/cdfoc_ex_f.o
+          gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -I. -Ibsp/cdfoc_v4 -DFOC_USE_FLOAT=0 -DFOC_ENABLE_CURRENT_LOOP=1 -DFOC_CTRL_PATH=2 -c bsp/cdfoc_v4/cdfoc_v4_app_example.c -o /tmp/cdfoc_ex_q.o
 
   arm-cortex-m:
     name: ARM Cortex-M4F (Hard-FP) & Cortex-M3 (IQ20 Zero-SoftFP)
@@ -119,7 +121,7 @@ jobs:
       - name: Cross-compile Cortex-M4F (Float + CDFOC v4.3.1 BSP) & report Flash/RAM size
         run: |
           set -e
-          COMMON_SRCS="core/math_util.c core/transform.c core/svpwm.c core/comp.c core/traj.c core/fsm.c core/motor_model.c core/single_shunt.c core/controller.c control/notch.c control/harmonic_pr.c control/pid.c control/current_loop.c observer/speed_est.c observer/encoder.c observer/hall.c observer/linear_hall.c observer/obs_smo.c observer/obs_flux.c observer/obs_hfi.c observer/sensor_redundancy.c calibration/calib_offset.c calibration/calib_motor.c calibration/calib_encoder.c calibration/calib_anticog.c calibration/calib_inertia.c protection/fault.c protection/monitor.c protection/blackbox.c comm/kpcd_regmap.c comm/kpcd_protocol.c comm/scope.c comm/can_mit.c app/param_store.c app/motor_app.c app/dual_motor.c bsp/cdfoc_v4/bsp_cdfoc_v4_foc.c bsp/cdfoc_v4/bsp_cdfoc_v4_cdbus.c bsp/cdfoc_v4/bsp_cdfoc_v4_flash.c"
+          COMMON_SRCS="core/math_util.c core/transform.c core/svpwm.c core/comp.c core/traj.c core/fsm.c core/motor_model.c core/single_shunt.c core/controller.c control/notch.c control/harmonic_pr.c control/pid.c control/current_loop.c observer/speed_est.c observer/encoder.c observer/hall.c observer/linear_hall.c observer/obs_smo.c observer/obs_flux.c observer/obs_hfi.c observer/sensor_redundancy.c calibration/calib_offset.c calibration/calib_motor.c calibration/calib_encoder.c calibration/calib_anticog.c calibration/calib_inertia.c protection/fault.c protection/monitor.c protection/blackbox.c comm/kpcd_regmap.c comm/kpcd_protocol.c comm/scope.c comm/can_mit.c app/param_store.c app/motor_app.c app/dual_motor.c bsp/cdfoc_v4/bsp_cdfoc_v4_foc.c bsp/cdfoc_v4/bsp_cdfoc_v4_cdbus.c bsp/cdfoc_v4/bsp_cdfoc_v4_flash.c bsp/cdfoc_v4/cdfoc_v4_app_example.c"
           for entry in "1:CASCADE_PID:control/path_cascade_pid.c" "2:HYBRID_LQR:control/lqr.c control/path_hybrid_lqr.c" "3:ADRC:control/adrc.c control/path_adrc.c"; do
             id="${entry%%:*}"
             rest="${entry#*:}"
@@ -157,7 +159,7 @@ jobs:
               obj="$outdir/$(echo "$src" | tr '/' '_').o"
               arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb \
                 -O2 -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion -Werror \
-                -I. -DFOC_USE_FLOAT=0 -DFOC_CTRL_PATH=$id \
+                -I. -DFOC_USE_FLOAT=0 -DFOC_ENABLE_FIELD_WEAKENING=1 -DFOC_CTRL_PATH=$id \
                 -c "$src" -o "$obj"
               objs="$objs $obj"
             done
@@ -168,6 +170,10 @@ jobs:
                 exit 1
               fi
             done
+            if arm-none-eabi-objdump -dr --disassemble=foc_current_loop_step "$outdir/control_current_loop.c.o" | grep -E "$SOFTFP_RE"; then
+              echo "ERROR: Unexpected soft-FP helper call in foc_current_loop_step (FW=1, $name)"
+              exit 1
+            fi
             echo "=== Cortex-M3 (IQ20 Fixed-Point) Hot-Path Size Summary: $name ==="
             arm-none-eabi-size -t $objs | tail -n 1
           done
