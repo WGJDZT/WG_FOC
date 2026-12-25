@@ -18,21 +18,29 @@
 extern SPI_HandleTypeDef hspi2; /* CDCTL01A (SPI2, Mode 0, 8-bit) */
 #endif
 
-/* 内部接收字节环与待发帧缓冲（单帧最大 3 字节头 + 253 载荷 + 2 字节 CRC = 258 B） */
+/* 内部接收字节环与多帧发送环（单帧最大 3 字节头 + 253 载荷 = 256 B） */
 #define CDFOC_CDBUS_RX_RING_SIZE (512U) /* 2 的幂，便于无分支掩码回绕 */
 #define CDFOC_CDBUS_RX_RING_MASK (CDFOC_CDBUS_RX_RING_SIZE - 1U)
 #define CDFOC_CDBUS_MAX_WIRE_FRAME (3U + CDFOC_CDCTL_MAX_PAYLOAD)
+#define CDFOC_CDBUS_TX_QUEUE_MASK (CDFOC_CDBUS_TX_QUEUE_DEPTH - 1U)
+#define CDFOC_CDBUS_MAX_BURST_RX (4U) /* 单次 poll 最多连续搬运帧数，防止高负载饿死主循环 */
+
+typedef struct {
+	uint8_t data[CDFOC_CDBUS_MAX_WIRE_FRAME];
+	uint16_t len;
+} cdfoc_cdbus_tx_slot_t;
 
 static bsp_cdfoc_cdctl_stats_t s_stats;
 static volatile bool s_exti_pending = false;
-static bool s_tx_pending = false;
+static volatile bool s_spi_dma_busy = false;
 
 static uint8_t s_rx_ring[CDFOC_CDBUS_RX_RING_SIZE];
 static size_t s_rx_head = 0U;
 static size_t s_rx_tail = 0U;
 
-static uint8_t s_tx_frame[CDFOC_CDBUS_MAX_WIRE_FRAME];
-static size_t s_tx_len = 0U;
+static cdfoc_cdbus_tx_slot_t s_tx_ring[CDFOC_CDBUS_TX_QUEUE_DEPTH];
+static size_t s_tx_head = 0U;
+static size_t s_tx_tail = 0U;
 
 /* ==================== 1. 整数辅助与底层 SPI2 寄存器访问 ==================== */
 
@@ -416,8 +424,9 @@ foc_err_t bsp_cdfoc_cdctl_init(const bsp_cdfoc_cdctl_cfg_t *cfg)
 	memset(&s_stats, 0, sizeof(s_stats));
 	s_rx_head = 0U;
 	s_rx_tail = 0U;
-	s_tx_len = 0U;
-	s_tx_pending = false;
+	s_tx_head = 0U;
+	s_tx_tail = 0U;
+	s_spi_dma_busy = false;
 	s_exti_pending = false;
 
 #ifdef WG_FOC_USE_STM32G4_HAL
@@ -545,7 +554,38 @@ size_t bsp_cdfoc_cdctl_strip_tx_crc(const uint8_t *kpcd_frame, size_t kpcd_len, 
 	return wire_len;
 }
 
-/* ==================== 6. 收发轮询、中断钩子与 foc_comm_if_t 适配 ==================== */
+/* ==================== 6. 多帧发送环、收发轮询与 foc_comm_if_t 适配 ==================== */
+
+/**
+ * tx_ring_count() - 计算当前待发送帧环形队列中的积压帧数
+ *
+ * Return: 积压帧数 [0, CDFOC_CDBUS_TX_QUEUE_DEPTH - 1]
+ */
+static size_t tx_ring_count(void)
+{
+	return (s_tx_head - s_tx_tail) & CDFOC_CDBUS_TX_QUEUE_MASK;
+}
+
+/**
+ * tx_ring_push() - 将剥离 CRC 后的 CDBUS 载荷帧压入多帧发送环
+ * @wire: 无 CRC 帧字节指针（3 字节头 + payload）
+ * @wire_len: 帧总字节数
+ *
+ * Return: true 表示成功入队，false 表示发送环满（同时递增 tx_drop_cnt）
+ */
+static bool tx_ring_push(const uint8_t *wire, size_t wire_len)
+{
+	size_t next = (s_tx_head + 1U) & CDFOC_CDBUS_TX_QUEUE_MASK;
+
+	if (next == s_tx_tail || wire_len > CDFOC_CDBUS_MAX_WIRE_FRAME) {
+		s_stats.tx_drop_cnt++;
+		return false;
+	}
+	memcpy(s_tx_ring[s_tx_head].data, wire, wire_len);
+	s_tx_ring[s_tx_head].len = (uint16_t)wire_len;
+	s_tx_head = next;
+	return true;
+}
 
 /**
  * bsp_cdfoc_cdctl_on_exti() - 供 PC6 (CD_INT) 下降沿外部中断置位待处理标志
@@ -556,61 +596,112 @@ void bsp_cdfoc_cdctl_on_exti(void)
 }
 
 /**
- * bsp_cdfoc_cdctl_poll() - 轮询 CDCTL01A 状态标志，搬运 RX FIFO 与触发挂起 TX 帧
+ * bsp_cdfoc_cdctl_is_irq_pending() - 查询是否存在未消费的 PC6 (CD_INT) 中断事件
  *
- * 建议在主循环 slow_loop 前调用；也可在检测到 PC6 (CD_INT) 拉低后调用。
+ * Return: true 表示有待处理中断事件
+ */
+bool bsp_cdfoc_cdctl_is_irq_pending(void)
+{
+	return s_exti_pending;
+}
+
+/**
+ * bsp_cdfoc_cdctl_tx_pending_count() - 查询发送环形队列中尚未送入硬件的积压帧数
+ *
+ * Return: 积压帧数
+ */
+size_t bsp_cdfoc_cdctl_tx_pending_count(void)
+{
+	return tx_ring_count();
+}
+
+/**
+ * bsp_cdfoc_cdctl_on_spi_dma_cplt() - SPI2 异步 DMA 传输完成回调，释放片选并清除忙标志
+ */
+void bsp_cdfoc_cdctl_on_spi_dma_cplt(void)
+{
+#ifdef WG_FOC_USE_STM32G4_HAL
+	HAL_GPIO_WritePin(CD_CS_GPIO_Port, CD_CS_Pin, GPIO_PIN_SET);
+#endif
+	s_spi_dma_busy = false;
+}
+
+/**
+ * bsp_cdfoc_cdctl_poll() - 轮询 CDCTL01A 状态标志，突发搬运 RX FIFO 与顺序派发多帧 TX 队列
+ *
+ * 建议在主循环 slow_loop 前调用；也可在检测到 bsp_cdfoc_cdctl_is_irq_pending() 为 true 时调用。
  */
 void bsp_cdfoc_cdctl_poll(void)
 {
-	uint8_t flags = cdctl_reg_read(CDCTL_REG_INT_FLAG);
+	uint8_t flags;
+	uint8_t burst;
+
+	if (s_spi_dma_busy)
+		return;
 
 	s_exti_pending = false;
 
-	if ((flags & CDCTL_BIT_FLAG_RX_LOST) != 0U)
-		s_stats.rx_lost_cnt++;
-	if ((flags & CDCTL_BIT_FLAG_RX_ERROR) != 0U)
-		s_stats.rx_error_cnt++;
-	if ((flags & CDCTL_BIT_FLAG_RX_BREAK) != 0U)
-		s_stats.rx_break_cnt++;
-	if ((flags & CDCTL_BIT_FLAG_TX_CD) != 0U)
-		s_stats.tx_cd_cnt++;
-	if ((flags & CDCTL_BIT_FLAG_TX_ERROR) != 0U)
-		s_stats.tx_error_cnt++;
+	/* 1. 突发搬运 RX FIFO（单次最多 CDFOC_CDBUS_MAX_BURST_RX 帧，兼顾 1~5 Mbps
+	 * 吞吐与主循环实时性） */
+	for (burst = 0U; burst < CDFOC_CDBUS_MAX_BURST_RX; burst++) {
+		flags = cdctl_reg_read(CDCTL_REG_INT_FLAG);
 
-	/* 1. 处理已通过硬件 CRC 与地址滤波的接收帧 */
-	if ((flags & CDCTL_BIT_FLAG_RX_PENDING) != 0U) {
-		uint8_t raw[CDFOC_CDBUS_MAX_WIRE_FRAME];
-		uint8_t kpcd[CDFOC_CDBUS_MAX_WIRE_FRAME + 2U];
-
-		if (cdctl_fifo_read(raw, 3U) == FOC_OK && raw[2] <= CDFOC_CDCTL_MAX_PAYLOAD) {
-			size_t body_len = (size_t)raw[2] + 3U;
-
-			if (raw[2] == 0U || cdctl_fifo_read(raw + 3U, raw[2]) == FOC_OK) {
-				size_t kpcd_len = bsp_cdfoc_cdctl_pack_rx_with_crc(
-				    raw, body_len, kpcd, sizeof(kpcd));
-
-				if (kpcd_len > 0U) {
-					rx_ring_push(kpcd, kpcd_len);
-					s_stats.rx_cnt++;
-				}
-			}
-		} else {
-			s_stats.rx_len_err_cnt++;
+		if (burst == 0U) {
+			if ((flags & CDCTL_BIT_FLAG_RX_LOST) != 0U)
+				s_stats.rx_lost_cnt++;
+			if ((flags & CDCTL_BIT_FLAG_RX_ERROR) != 0U)
+				s_stats.rx_error_cnt++;
+			if ((flags & CDCTL_BIT_FLAG_RX_BREAK) != 0U)
+				s_stats.rx_break_cnt++;
+			if ((flags & CDCTL_BIT_FLAG_TX_CD) != 0U)
+				s_stats.tx_cd_cnt++;
+			if ((flags & CDCTL_BIT_FLAG_TX_ERROR) != 0U)
+				s_stats.tx_error_cnt++;
 		}
-		/* 释放当前 RX 页并复位读指针 */
-		cdctl_reg_write(CDCTL_REG_RX_CTRL,
-				(uint8_t)(CDCTL_BIT_RX_CLR_PENDING | CDCTL_BIT_RX_RST_POINTER));
+
+		if ((flags & CDCTL_BIT_FLAG_RX_PENDING) == 0U)
+			break;
+
+		{
+			uint8_t raw[CDFOC_CDBUS_MAX_WIRE_FRAME];
+			uint8_t kpcd[CDFOC_CDBUS_MAX_WIRE_FRAME + 2U];
+
+			if (cdctl_fifo_read(raw, 3U) == FOC_OK &&
+			    raw[2] <= CDFOC_CDCTL_MAX_PAYLOAD) {
+				size_t body_len = (size_t)raw[2] + 3U;
+
+				if (raw[2] == 0U || cdctl_fifo_read(raw + 3U, raw[2]) == FOC_OK) {
+					size_t kpcd_len = bsp_cdfoc_cdctl_pack_rx_with_crc(
+					    raw, body_len, kpcd, sizeof(kpcd));
+
+					if (kpcd_len > 0U) {
+						rx_ring_push(kpcd, kpcd_len);
+						s_stats.rx_cnt++;
+					}
+				}
+			} else {
+				s_stats.rx_len_err_cnt++;
+			}
+			/* 释放当前 RX 页并复位读指针 */
+			cdctl_reg_write(CDCTL_REG_RX_CTRL, (uint8_t)(CDCTL_BIT_RX_CLR_PENDING |
+								     CDCTL_BIT_RX_RST_POINTER));
+		}
 	}
 
-	/* 2. 若上一帧发送挂起且当前 TX 硬件缓冲已空闲，则立即写入并启动发送 */
-	if (s_tx_pending && (flags & CDCTL_BIT_FLAG_TX_BUF_CLEAN) != 0U) {
-		if (cdctl_fifo_write(s_tx_frame, s_tx_len) == FOC_OK) {
-			cdctl_reg_write(CDCTL_REG_TX_CTRL,
-					(uint8_t)(CDCTL_BIT_TX_START | CDCTL_BIT_TX_RST_POINTER));
-			s_stats.tx_cnt++;
+	/* 2. 若多帧发送环非空且硬件 TX 缓冲空闲，则弹出队首帧送入 TX FIFO 并启动发送 */
+	if (s_tx_tail != s_tx_head) {
+		flags = cdctl_reg_read(CDCTL_REG_INT_FLAG);
+		if ((flags & CDCTL_BIT_FLAG_TX_BUF_CLEAN) != 0U) {
+			const cdfoc_cdbus_tx_slot_t *slot = &s_tx_ring[s_tx_tail];
+
+			if (cdctl_fifo_write(slot->data, slot->len) == FOC_OK) {
+				cdctl_reg_write(
+				    CDCTL_REG_TX_CTRL,
+				    (uint8_t)(CDCTL_BIT_TX_START | CDCTL_BIT_TX_RST_POINTER));
+				s_stats.tx_cnt++;
+			}
+			s_tx_tail = (s_tx_tail + 1U) & CDFOC_CDBUS_TX_QUEUE_MASK;
 		}
-		s_tx_pending = false;
-		s_tx_len = 0U;
 	}
 }
 
@@ -626,41 +717,38 @@ void bsp_cdfoc_cdctl_get_stats(bsp_cdfoc_cdctl_stats_t *out)
 }
 
 /**
- * cdbus_comm_send() - foc_comm_if_t 发送回调：剥离 KPCD 尾部 CRC 并送入 CDCTL01A TX FIFO
+ * cdbus_comm_send() - foc_comm_if_t 发送回调：剥离 KPCD 尾部 CRC 并压入多帧 TX 队列或直发
  * @ctx: 通信上下文指针（未使用，可为 NULL）
  * @data: 上层 kpcd_protocol 发送的完整帧字节指针
  * @len: 帧总字节数（3 + payload_len + 2）
  *
- * Return: 成功受理则返回 len，格式非法或发送缓冲忙则返回 0
+ * Return: 成功受理则返回 len，格式非法或发送环满则返回 0
  */
 static size_t cdbus_comm_send(void *ctx, const uint8_t *data, size_t len)
 {
 	uint8_t wire[CDFOC_CDBUS_MAX_WIRE_FRAME];
 	size_t wire_len;
-	uint8_t flags;
 
 	(void)ctx;
 	wire_len = bsp_cdfoc_cdctl_strip_tx_crc(data, len, wire, sizeof(wire));
 	if (wire_len == 0U)
 		return 0U;
 
-	flags = cdctl_reg_read(CDCTL_REG_INT_FLAG);
-	if (!s_tx_pending && (flags & CDCTL_BIT_FLAG_TX_BUF_CLEAN) != 0U) {
-		if (cdctl_fifo_write(wire, wire_len) != FOC_OK)
-			return 0U;
-		cdctl_reg_write(CDCTL_REG_TX_CTRL,
-				(uint8_t)(CDCTL_BIT_TX_START | CDCTL_BIT_TX_RST_POINTER));
-		s_stats.tx_cnt++;
-		return len;
+	/* 仅在发送环为空、无 DMA 占用且硬件 TX 空闲时直发；否则按 FIFO 顺序入队保序 */
+	if (!s_spi_dma_busy && s_tx_tail == s_tx_head) {
+		uint8_t flags = cdctl_reg_read(CDCTL_REG_INT_FLAG);
+
+		if ((flags & CDCTL_BIT_FLAG_TX_BUF_CLEAN) != 0U) {
+			if (cdctl_fifo_write(wire, wire_len) != FOC_OK)
+				return 0U;
+			cdctl_reg_write(CDCTL_REG_TX_CTRL,
+					(uint8_t)(CDCTL_BIT_TX_START | CDCTL_BIT_TX_RST_POINTER));
+			s_stats.tx_cnt++;
+			return len;
+		}
 	}
 
-	if (!s_tx_pending) {
-		memcpy(s_tx_frame, wire, wire_len);
-		s_tx_len = wire_len;
-		s_tx_pending = true;
-		return len;
-	}
-	return 0U;
+	return tx_ring_push(wire, wire_len) ? len : 0U;
 }
 
 /**

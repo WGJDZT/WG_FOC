@@ -117,6 +117,7 @@ if(FOC_BUILD_BSP_TEMPLATE)
     add_library(wg_foc_bsp_cdfoc_v4 STATIC
         bsp/cdfoc_v4/bsp_cdfoc_v4_foc.c
         bsp/cdfoc_v4/bsp_cdfoc_v4_cdbus.c
+        bsp/cdfoc_v4/bsp_cdfoc_v4_flash.c
     )
     target_include_directories(wg_foc_bsp_cdfoc_v4 PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/bsp/cdfoc_v4

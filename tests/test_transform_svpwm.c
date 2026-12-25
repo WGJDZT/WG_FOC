@@ -758,6 +758,83 @@ static void test_bsp_cdfoc_v4(void)
 			fprintf(stderr, "FAIL: CDFOC v4.3.1 CDBUS comm 接口绑定或发送失败\n");
 			g_failures++;
 		}
+		if (hw.scope_comm.ops == NULL || hw.scope_comm.ops == hw.comm.ops) {
+			fprintf(stderr,
+				"FAIL: CDFOC v4.3.1 独立 DBG_TX scope_comm 未与 CDBUS 隔离\n");
+			g_failures++;
+		}
+		bsp_cdfoc_cdctl_on_exti();
+		if (!bsp_cdfoc_cdctl_is_irq_pending()) {
+			fprintf(stderr, "FAIL: CDCTL01A EXTI 标志未置位\n");
+			g_failures++;
+		}
+		bsp_cdfoc_cdctl_poll();
+		if (bsp_cdfoc_cdctl_is_irq_pending()) {
+			fprintf(stderr, "FAIL: CDCTL01A poll 后未清除 EXTI 标志\n");
+			g_failures++;
+		}
+	}
+
+	/* 5. TLE5014 DMA 零等待缓存模式（正确帧刷新角度，错帧标记无效） */
+	{
+		uint8_t msg2[4] = {0x80U, 0x01U, 0x23U, 0x45U};
+		uint8_t crc2 = bsp_cdfoc_v4_tle5014_crc8(msg2, sizeof(msg2));
+		uint32_t raw_cnt = 0U;
+		bool raw_ok = false;
+
+		bsp_cdfoc_v4_tle5014_set_dma_mode(true);
+		bsp_cdfoc_v4_tle5014_feed_dma_words(0x2345U, (uint16_t)crc2);
+		(void)hw.hal_encoder.ops->read_raw_count(hw.hal_encoder.ctx, &raw_cnt, &raw_ok);
+		if (!raw_ok || raw_cnt != (0x2345U & CDFOC_TLE5014_ANGLE_MASK)) {
+			fprintf(stderr, "FAIL: TLE5014 DMA 缓存读取错误 (raw=%lu, ok=%d)\n",
+				(unsigned long)raw_cnt, (int)raw_ok);
+			g_failures++;
+		}
+		bsp_cdfoc_v4_tle5014_feed_dma_words(0x2345U, (uint16_t)(crc2 ^ 0xFFU));
+		(void)hw.hal_encoder.ops->read_raw_count(hw.hal_encoder.ctx, &raw_cnt, &raw_ok);
+		if (raw_ok) {
+			fprintf(stderr, "FAIL: TLE5014 DMA 缓存未拦截损坏安全字\n");
+			g_failures++;
+		}
+		bsp_cdfoc_v4_tle5014_set_dma_mode(false);
+	}
+
+	/* 6. DRV8323RS PB6 nFAULT EXTI 中断联动 FOC_FAULT_DRV_FAULT */
+	bsp_cdfoc_v4_on_drv_fault_exti(&app.motor);
+	if ((foc_fault_get_latched(&app.motor.fault) & FOC_FAULT_DRV_FAULT) == 0UL) {
+		fprintf(stderr, "FAIL: DRV8323RS nFAULT EXTI 未触发 FOC_FAULT_DRV_FAULT\n");
+		g_failures++;
+	}
+
+	/* 7. STM32G431 内部 Flash A/B 双页乒乓写与掉电写坏自动回退 */
+	{
+		foc_nv_params_t p1, p2, loaded;
+		uint32_t seq = 0UL;
+
+		bsp_cdfoc_v4_flash_sim_reset();
+		foc_param_set_defaults(&p1);
+		p1.rs = 0.345f;
+		if (foc_param_save(&hw.nv_storage, &p1) != FOC_OK ||
+		    bsp_cdfoc_v4_flash_active_slot(&seq) != 0U || seq != 1UL) {
+			fprintf(stderr, "FAIL: Flash A 槽首次乒乓写入失败\n");
+			g_failures++;
+		}
+		p2 = p1;
+		p2.rs = 0.678f;
+		if (foc_param_save(&hw.nv_storage, &p2) != FOC_OK ||
+		    bsp_cdfoc_v4_flash_active_slot(&seq) != 1U || seq != 2UL) {
+			fprintf(stderr, "FAIL: Flash B 槽乒乓切换写入失败\n");
+			g_failures++;
+		}
+		/* 模拟 B 槽写入瞬间断电损坏 -> 必须无缝回退至 A 槽历史有效配置 p1 */
+		bsp_cdfoc_v4_flash_sim_corrupt_slot(1U);
+		if (foc_param_load(&hw.nv_storage, &loaded) != FOC_OK) {
+			fprintf(stderr, "FAIL: Flash B 槽损坏后回退读取 A 槽失败\n");
+			g_failures++;
+		} else {
+			check_near(loaded.rs, 0.345f, 1e-4f, "Flash A/B 乒乓掉电回退旧有效页");
+		}
+		bsp_cdfoc_v4_flash_sim_reset();
 	}
 #endif
 }

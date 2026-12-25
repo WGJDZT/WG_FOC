@@ -240,6 +240,50 @@ foc_err_t bsp_cdfoc_v4_drv8323_clear_fault(void)
 	return drv8323_write_reg(CDFOC_DRV_REG_DRV_CTRL, drv_ctrl);
 }
 
+/**
+ * bsp_cdfoc_v4_on_drv_fault_exti() - PB6 (DRV_FAULT) 下降沿外部中断即时封波并上报预驱故障
+ * @motor: 关联的 FOC 电机控制器实例指针（可为 NULL，仍立即硬件封锁 TIM1 MOE）
+ *
+ * 零 SPI 阻塞、微秒级响应：立即硬件拉低 TIM1 MOE 保护功率管，同时向 fault 管理器锁存
+ * FOC_FAULT_DRV_FAULT，具体寄存器故障位（VDS/GDF/UVLO/OTSD）留待慢环调用
+ * bsp_cdfoc_v4_poll_drv_fault() 读取上报。
+ */
+void bsp_cdfoc_v4_on_drv_fault_exti(foc_motor_t *motor)
+{
+#ifdef WG_FOC_USE_STM32G4_HAL
+	__HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(&htim1);
+#endif
+	if (motor != NULL)
+		foc_fault_raise(&motor->fault, FOC_FAULT_DRV_FAULT);
+}
+
+/**
+ * bsp_cdfoc_v4_poll_drv_fault() - 轮询 PB6 nFAULT 与 DRV8323RS 故障寄存器并自动联动控制器故障位
+ * @motor: 关联的 FOC 电机控制器实例指针（可为 NULL）
+ * @out: 可选输出 DRV8323RS 故障快照指针（可为 NULL）
+ *
+ * Return: true 表示检测到预驱硬件故障并已上报，false 表示功率级正常
+ */
+bool bsp_cdfoc_v4_poll_drv_fault(foc_motor_t *motor, bsp_cdfoc_drv_fault_t *out)
+{
+	bsp_cdfoc_drv_fault_t snap;
+	bool faulted;
+
+	if (bsp_cdfoc_v4_drv8323_read_fault(&snap) != FOC_OK)
+		return false;
+
+	if (out != NULL)
+		*out = snap;
+
+	faulted = snap.nfault_active || (snap.fault_stat1 != 0U);
+	if (faulted) {
+		if (motor != NULL)
+			foc_fault_raise(&motor->fault, FOC_FAULT_DRV_FAULT);
+		bsp_cdfoc_v4_set_leds(false, true);
+	}
+	return faulted;
+}
+
 /* ==================== 2. TIM1 三相 3x PWM 驱动 ==================== */
 
 /**
@@ -1008,6 +1052,7 @@ foc_err_t bsp_cdfoc_v4_init_hw(foc_app_hw_t *hw)
 	hw->hal_time = bsp_cdfoc_v4_time_hal();
 	hw->comm = bsp_cdfoc_v4_cdbus_comm();
 	hw->scope_comm = bsp_cdfoc_v4_dbg_uart_comm();
+	hw->nv_storage = bsp_cdfoc_v4_flash_storage();
 	hw->elec_sensor_type = FOC_ELEC_SENSOR_ENCODER;
 	hw->fast_loop_hz = CDFOC_PWM_FREQ_HZ;
 	hw->medium_loop_hz = CDFOC_MEDIUM_LOOP_HZ;

@@ -120,10 +120,16 @@ typedef struct {
 	uint8_t tx_pre_len;	/* 发送前导码位宽（默认 1） */
 } bsp_cdfoc_cdctl_cfg_t;
 
+/* 多帧发送环形队列深度（必须为 2 的幂，默认 4 帧，防止突发电文丢帧） */
+#ifndef CDFOC_CDBUS_TX_QUEUE_DEPTH
+#define CDFOC_CDBUS_TX_QUEUE_DEPTH (4U)
+#endif
+
 typedef struct {
 	uint32_t sysclk_hz;	 /* 当前 CDCTL01A 系统时钟 (Hz) */
 	uint32_t rx_cnt;	 /* 成功接收帧计数 */
 	uint32_t tx_cnt;	 /* 成功发送帧计数 */
+	uint32_t tx_drop_cnt;	 /* TX 多帧发送环满溢出丢帧计数 */
 	uint32_t rx_lost_cnt;	 /* RX FIFO 溢出丢帧计数 */
 	uint32_t rx_error_cnt;	 /* RX 硬件 CRC/帧错误计数 */
 	uint32_t rx_break_cnt;	 /* RX Break 字符计数 */
@@ -150,8 +156,11 @@ foc_err_t bsp_cdfoc_cdctl_set_baud(uint32_t baud_l, uint32_t baud_h);
 /* 慢环轮询或中断服务：收发 FIFO 搬运与状态统计更新 */
 void bsp_cdfoc_cdctl_poll(void);
 
-/* 供 PC6 (CD_INT) 下降沿外部中断回调置位中断待处理标志 */
+/* PC6 (CD_INT) 下降沿外部中断置位、挂起查询、待发帧数与可选 SPI2 DMA 完成回调 */
 void bsp_cdfoc_cdctl_on_exti(void);
+bool bsp_cdfoc_cdctl_is_irq_pending(void);
+size_t bsp_cdfoc_cdctl_tx_pending_count(void);
+void bsp_cdfoc_cdctl_on_spi_dma_cplt(void);
 
 /* 读取 CDCTL01A 运行时钟与收发错误统计快照 */
 void bsp_cdfoc_cdctl_get_stats(bsp_cdfoc_cdctl_stats_t *out);

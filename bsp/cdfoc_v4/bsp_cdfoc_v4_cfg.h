@@ -23,6 +23,7 @@
 
 #include "app/motor_app.h"
 #include "bsp_cdfoc_v4_cdbus.h"
+#include "bsp_cdfoc_v4_flash.h"
 #include "foc_config.h"
 #include "hal/hal_adc.h"
 #include "hal/hal_encoder.h"
@@ -163,10 +164,12 @@ foc_comm_if_t bsp_cdfoc_v4_dbg_uart_comm(void);
  */
 foc_err_t bsp_cdfoc_v4_init_hw(foc_app_hw_t *hw);
 
-/* DRV8323RS 驱动芯片初始化（使能 PA15、配置 3x PWM 与 CSA 增益）、故障读取与清错 */
+/* DRV8323RS 驱动芯片初始化（使能 PA15、配置 3x PWM 与 CSA 增益）、故障读取、清错与控制器联动 */
 foc_err_t bsp_cdfoc_v4_drv8323_init(void);
 foc_err_t bsp_cdfoc_v4_drv8323_read_fault(bsp_cdfoc_drv_fault_t *out);
 foc_err_t bsp_cdfoc_v4_drv8323_clear_fault(void);
+void bsp_cdfoc_v4_on_drv_fault_exti(foc_motor_t *motor);
+bool bsp_cdfoc_v4_poll_drv_fault(foc_motor_t *motor, bsp_cdfoc_drv_fault_t *out);
 
 /* TLE5014 安全字 SAE J1850 CRC-8 计算、帧校验与 DMA 零等待提前采样接口 */
 uint8_t bsp_cdfoc_v4_tle5014_crc8(const uint8_t *data, size_t len);
