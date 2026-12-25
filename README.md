@@ -613,7 +613,7 @@ WG_FOC/
 ├── bsp/                             # 【板级移植模板与实机支持包】
 │   ├── template/                    # 最小编译验证桩模板（bsp_board_cfg.h, bsp_*.c）
 │   ├── stm32g4/                     # STM32G4 (G431/G474) 通用参考 BSP（6x 互补 TIM1 PWM + ADC 注入 + SPI 磁编 + Hall 捕获）
-│   └── cdfoc_v4/                    # CDFOC v4.3.1 实机 BSP（STM32G431 + DRV8323RS 3x PWM + TLE5014 15 位磁编 + CDCTL01A CDBUS）
+│   └── cdfoc_v4/                    # CDFOC v4.3.1 实机 BSP（DRV8323RS 3x PWM+nFAULT、TLE5014 DMA/直采、CDCTL01A 4帧环、DBG_TX、A/B Flash）
 │
 ├── comm/                            # 【通信与调试层】
 │   ├── comm_if.h                    # UART/RS-485/USB/CAN 传输抽象接口
@@ -623,18 +623,18 @@ WG_FOC/
 │   └── can_mit.h / .c               # 机器人关节 CAN 8 字节 MIT 运控协议编解码（使能/失能/设零/阻抗控制与状态回包）
 │
 ├── app/                             # 【应用集成层】
-│   ├── param_store.h / .c           # 带 CRC32 的掉电参数表 v2（支持控制路径 ID 校验、LQR 与摩擦参数持久化）
-│   ├── motor_app.h / .c             # 单轴顶层装配入口（电角度源切换、1.5 拍相位超前、掉电参数还原与四类校准）
+│   ├── param_store.h / .c           # 带 CRC32 的掉电参数表 v3（支持 PID/LQR/ADRC b0_ms、Rs 参考温度与摩擦参数持久化）
+│   ├── motor_app.h / .c             # 单轴顶层装配入口（独立 scope_comm、六类自校准/磁链/惯量自整定与零 printf 黑匣子导出）
 │   └── dual_motor.h / .c            # 双轴 FOC 错相 180° 同步调度、跨轴故障联动急停与总母线电流估算
 │
-├── .github/workflows/ci.yml         # GitHub Actions CI（8 任务：六矩阵构建/测试/零浮点断言 + 宏裁剪 + BSP 校验 + clang-format）
+├── .github/workflows/ci.yml         # GitHub Actions CI（9 任务：六矩阵构建/测试/零浮点 + 宏裁剪 + ARM M4F/M3 交叉编译与零软浮点 + clang-format）
 │
 └── tests/                           # 【PC 仿真与单元测试】
     ├── sim_pmsm.h / .c              # RK4 PMSM 连续物理模型（含编码器与线性霍尔模拟）
-    ├── test_transform_svpwm.c       # 数学库、变换、SVPWM、PID、补偿、S/T 轨迹、模型包络、单电阻、MIT、谐波 PR、黑匣子与 CDFOC BSP 单测
+    ├── test_transform_svpwm.c       # 数学库、变换、SVPWM、PID、补偿、S/T 轨迹、模型包络、单电阻、MIT、谐波 PR、黑匣子与 CDFOC BSP/Flash 单测
     ├── test_closedloop.c            # 磁编 + 3路/2路线性霍尔完整三环闭环仿真测试
     ├── test_kpcd_protocol.c         # KPCD Rev4.4 官方文档十六进制报文逐字节测试
-    └── test_sensorless_calib.c      # 无感磁链/SMO 启动切环抗扰 + 离线 Rs/Ls、编码器对齐、惯量 J 辨识 + 无电流采样电压型 FOC 闭环仿真
+    └── test_sensorless_calib.c      # 无感磁链/SMO 切环 + Rs/Ls、永磁磁链 psi_f、编码器对齐、惯量 J 辨识 + 电压型 FOC + 飞车启动仿真
 ```
 
 ---
@@ -668,7 +668,7 @@ WG_FOC/
 - **反馈帧（8B）**：`id[8] | pos[16] | vel[12] | torque[12] | temp_mos[8] | fault_low[8]`。
 
 ### 3. 实机板级支持包：[bsp/cdfoc_v4/](bsp/cdfoc_v4/README.md)（CDFOC v4.3.1 + TLE5014 + CDCTL01A）
-- **硬件规格**：`STM32G431CBUx` (170 MHz M4F) + `DRV8323RS` (SPI3 Mode 1, **3x PWM 模式**，反序映射 `A=PA10/CH3, B=PA9/CH2, C=PA8/CH1`) + 三相 `20 mΩ` 下桥电流采样（默认 `10 V/V` CSA）+ `75K/4.7K` 母线分压 + `10K` NTC + `TLE5014SP16` 15 位磁编（SPI1 三线 SSC + SAE J1850 CRC-8）+ `CDCTL01A` CDBUS RS-485（SPI2 + 100~150 MHz PLL 自动求解，一键直连 KPCD）。
+- **硬件规格**：`STM32G431CBUx` (170 MHz M4F) + `DRV8323RS` (ISR 安全寄存器 SPI3 Mode 1, **3x PWM 模式**，反序映射 `A=PA10/CH3, B=PA9/CH2, C=PA8/CH1`，`PB6 nFAULT` EXTI 微秒级封波联动) + 三相 `20 mΩ` 下桥电流采样（默认 `10 V/V` CSA）+ `75K/4.7K` 母线分压 + `10K` NTC + `TLE5014SP16` 15 位磁编（SPI1 寄存器直采 / DMA 零等待提前采样缓存 + SAE J1850 CRC-8）+ `CDCTL01A` CDBUS RS-485（SPI2 4 帧发送环 + 100~150 MHz PLL）+ `PB10 DBG_TX` 独立 VOFA+/黑匣子诊断口 + STM32G431 末两页 **A/B 双页乒乓防掉电写坏 Flash 存储**。
 - **推荐构建路径**：`FOC_USE_FLOAT=1` + `FOC_ENABLE_CURRENT_LOOP=1` + 任意一条控制路径（`CASCADE_PID` / `HYBRID_LQR` / `ADRC`）。
 
 ---
@@ -704,15 +704,15 @@ doxygen Doxyfile
 
 ## 静态内存占用基线（RAM）与 MCU 算力评估
 
-### ① 静态内存占用基线（64 位主机实测，32 位 ARM Cortex-M 上总 RAM 还将减少约 200~300 B）
+### ① 静态内存与真实 ARM Cortex-M Flash 占用基线
 
-以下为默认开启全部有感模块、64 点编码器 INL 表、256 点齿槽补偿表、2 级陷波器、d/q 轴 6 次谐波 Quasi-PR、电机稳态模型、$R_s$ 铜阻温补、温升软降额、64 帧故障黑匣子录波器、KPCD 协议与 VOFA+ 8 帧无锁 SPSC 波形队列时的核心结构体占用（若小 RAM MCU 关闭 `FOC_ENABLE_BLACKBOX=0`，`foc_motor_t` 可立即缩减约 2 KB 至 `~1.1 KB`）：
+以下同时给出核心结构体 RAM 占用（64 位主机实测，32 位 ARM 上再少约 200~300 B；若小 RAM 芯片关闭 `FOC_ENABLE_BLACKBOX=0`，`foc_motor_t` 立即缩减约 2 KB 至 `~1.1 KB`）以及 `arm-none-eabi-gcc 13.2.1 -O2` 实测真实 **ARM Cortex-M4F（全框架 + CDFOC v4.3.1 BSP）** 与 **Cortex-M3（IQ20 零软浮点核心热路径）** `.text` Flash 体积：
 
-| 编译配置 | `foc_ctrl_path_t` | `foc_motor_t`（纯核控含黑匣子） | `foc_app_t`（含协议/校准/波形） | `foc_nv_params_t`（Flash 参数表 v2） |
-| :--- | :---: | :---: | :---: | :---: |
-| **`CASCADE_PID`（浮点 / IQ20 定点）** | 268 B | 3264 B | 8472 B | 92 B |
-| **`HYBRID_LQR`（浮点 / IQ20 定点）** | 232 B | 3224 B | 8432 B | 92 B |
-| **`ADRC`（浮点 / IQ20 定点）** | 252 B | 3248 B | 8456 B | 92 B |
+| 编译配置 | `foc_ctrl_path_t` | `foc_motor_t`（含黑匣子） | `foc_app_t`（含协议/校准/波形） | `foc_nv_params_t`（参数表 v3） | Cortex-M4F 全量 Flash | Cortex-M3 IQ20 核心 Flash |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`CASCADE_PID`** | 268 B | 3264 B | 8608 B | 100 B | **51.3 KB** | **27.5 KB**（零软浮点） |
+| **`HYBRID_LQR`** | 232 B | 3224 B | 8568 B | 100 B | **55.1 KB** | **31.4 KB**（零软浮点） |
+| **`ADRC`** | 252 B | 3248 B | 8592 B | 100 B | **52.0 KB** | **28.9 KB**（零软浮点） |
 
 ### ② 典型 MCU 中断耗时与负载参考（基于 `-O2` 实测指令量与周期模型，按 20 kHz 快环 = `50 µs`、1 kHz 中环 = `1000 µs`）
 
