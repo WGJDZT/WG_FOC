@@ -123,7 +123,7 @@ extern "C" {
 #define KPCD_STATE_TP_PROFILE (5U) /* 梯形速度规划位置模式 */
 #define KPCD_STATE_IMPEDANCE (6U)  /* 阻抗（混合）控制模式 */
 
-/* 可选平台回调钩子：IAP Flash 操作、配置保存、系统重启与编码器校准 */
+/* 可选平台回调钩子：IAP Flash 操作、配置保存、系统重启、总线参数动态更新与编码器校准 */
 typedef struct {
 	void *ctx;
 	foc_err_t (*flash_erase)(void *ctx, uint32_t addr, uint32_t len);
@@ -132,6 +132,7 @@ typedef struct {
 	void (*on_save_conf)(void *ctx);
 	void (*on_reboot)(void *ctx, uint8_t mode);
 	void (*on_encoder_cali)(void *ctx);
+	void (*on_bus_cfg_changed)(void *ctx, uint8_t mac, uint32_t baud_rate);
 } kpcd_hooks_t;
 
 /* 寄存器表上下文（无冗余 reg_dft 镜像，节省 1.2 KB RAM） */
@@ -141,6 +142,9 @@ typedef struct {
 	foc_encoder_t *encoder; /* 可选磁编句柄（用于 bias_encoder 实时写入） */
 	foc_linear_hall_t *linear_hall; /* 可选线性霍尔句柄（用于 hall_* 寄存器联动） */
 	const kpcd_hooks_t *hooks;
+	bool defer_post_ack; /* true 时将总线改参/重启回调延后至写应答发出后执行 */
+	bool pending_bus_cfg;	/* 存在待派发的 MAC/波特率硬件生效事件 */
+	uint8_t pending_reboot; /* 存在待派发的软复位模式（0 表示无） */
 } kpcd_regmap_t;
 
 /* 小端编解码公共辅助函数 */
@@ -170,6 +174,9 @@ void kpcd_regmap_sync_config_from_motor(kpcd_regmap_t *rm);
 
 /* 将上位机写入的寄存器变更生效到控制器与平台钩子 */
 void kpcd_regmap_apply_write(kpcd_regmap_t *rm, uint16_t offset, size_t len);
+
+/* 在写寄存器应答帧发出后派发被延迟的 MAC/波特率切换与软复位回调 */
+void kpcd_regmap_flush_deferred(kpcd_regmap_t *rm);
 
 #ifdef __cplusplus
 }

@@ -685,6 +685,7 @@ static void test_fault_blackbox_freeze(void)
 
 #ifdef WG_FOC_TEST_CDFOC_V4
 #include "bsp/cdfoc_v4/bsp_cdfoc_v4_cfg.h"
+#include "bsp/cdfoc_v4/cdfoc_v4_app_example.h"
 #endif
 
 /**
@@ -927,6 +928,79 @@ static void test_bsp_cdfoc_v4(void)
 		}
 	}
 #endif
+	/* 9. 上板完整参考工程：初始化、带 CSA 短接的零偏自校准与 KPCD 动态 MAC/波特率/软复位钩子 */
+	{
+		foc_app_t *ex;
+		uint32_t baud_l = 0UL, baud_h = 0UL;
+		uint8_t rbt_mode = 0U;
+		uint8_t req_bus[15] = {0x00, 0xfe, 0x0a, 0x40, 0x05, 0x20, 0x0f, 0x00,
+				       0x21, 0x40, 0x42, 0x0f, 0x00, 0x00, 0x00}; /* MAC=0x21, 1M */
+		uint8_t req_rbt[11] = {0x00, 0x21, 0x06, 0x40, 0x05, 0x20,
+				       0x05, 0x00, 0x01, 0x00, 0x00}; /* DO_REBOOT=1 */
+		uint16_t crc_b = kpcd_crc16(req_bus, 13U);
+		uint16_t crc_r = kpcd_crc16(req_rbt, 9U);
+		uint32_t k;
+
+		req_bus[13] = (uint8_t)(crc_b & 0xFFU);
+		req_bus[14] = (uint8_t)(crc_b >> 8U);
+		req_rbt[9] = (uint8_t)(crc_r & 0xFFU);
+		req_rbt[10] = (uint8_t)(crc_r >> 8U);
+
+		bsp_cdfoc_v4_sim_reboot_reset();
+		if (cdfoc_v4_example_init() != FOC_OK) {
+			fprintf(stderr, "FAIL: cdfoc_v4_example_init() 初始化失败\n");
+			g_failures++;
+		}
+		ex = cdfoc_v4_example_get_app();
+		if (cdfoc_v4_example_start_csa_offset_calib() != FOC_OK ||
+		    !bsp_cdfoc_v4_drv8323_is_csa_cal_enabled()) {
+			fprintf(stderr, "FAIL: 上板示例 CSA 短接零偏校准启动失败\n");
+			g_failures++;
+		}
+		/* 即使中环尚未切入 CALIB_OFFSET，慢环也绝不得提前关闭 CSA 短接 */
+		cdfoc_v4_example_slow_loop();
+		if (!bsp_cdfoc_v4_drv8323_is_csa_cal_enabled()) {
+			fprintf(stderr, "FAIL: 慢环在中环切入 CALIB_OFFSET 前误关 CSA 短接\n");
+			g_failures++;
+		}
+		/* 1) 中环切入 CALIB_OFFSET -> 2) 推进快环完成零偏采样 -> 3) 中环退回 IDLE -> 4)
+		 * 慢环自动解短接 */
+		cdfoc_v4_example_medium_isr();
+		for (k = 0U; k < 2100U; k++)
+			cdfoc_v4_example_fast_isr();
+		cdfoc_v4_example_medium_isr();
+		cdfoc_v4_example_slow_loop();
+		if (bsp_cdfoc_v4_drv8323_is_csa_cal_enabled() ||
+		    ex->motor.fsm.state == FOC_STATE_CALIB_OFFSET) {
+			fprintf(stderr, "FAIL: 零偏校准完成后慢环未自动退出 CSA 短接模式\n");
+			g_failures++;
+		}
+
+		/* 经 KPCD 写 MAC=0x21 + BAUD=1000000 -> 自动同步至 CDCTL01A 硬件滤波器与分频 */
+		foc_protocol_feed_bytes(&ex->proto, req_bus, sizeof(req_bus));
+		bsp_cdfoc_cdctl_get_baud(&baud_l, &baud_h);
+		if (bsp_cdfoc_cdctl_get_mac() != 0x21U || baud_l != 1000000UL ||
+		    baud_h != 1000000UL) {
+			fprintf(stderr,
+				"FAIL: KPCD 改参未同步到 CDCTL01A (mac=0x%02x, baud=%lu/%lu)\n",
+				(unsigned)bsp_cdfoc_cdctl_get_mac(), (unsigned long)baud_l,
+				(unsigned long)baud_h);
+			g_failures++;
+		}
+
+		/* 经 KPCD 写 DO_REBOOT=1 -> 立即硬件封波、请求 IDLE 并触发板级软复位钩子 */
+		(void)foc_enable(&ex->motor);
+		cdfoc_v4_example_medium_isr();
+		foc_protocol_feed_bytes(&ex->proto, req_rbt, sizeof(req_rbt));
+		if (bsp_cdfoc_v4_sim_reboot_count(&rbt_mode) != 1UL || rbt_mode != 1U ||
+		    ex->motor.pwm_enabled || ex->motor.fsm.requested_state != FOC_STATE_IDLE) {
+			fprintf(stderr, "FAIL: KPCD DO_REBOOT 未安全关波并触发软复位钩子\n");
+			g_failures++;
+		}
+		cdfoc_v4_example_on_cdbus_irq();
+		cdfoc_v4_example_on_drv_fault_irq();
+		cdfoc_v4_example_slow_loop();
+	}
 #endif
 }
 

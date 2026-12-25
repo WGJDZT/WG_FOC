@@ -168,6 +168,16 @@ foc_comm_if_t bsp_cdfoc_v4_dbg_uart_comm(void);
  */
 foc_err_t bsp_cdfoc_v4_init_hw(foc_app_hw_t *hw);
 
+/* 为已初始化的 foc_app_t 挂载 CDFOC v4.3.1 板级 KPCD 钩子（动态 MAC/波特率直连 CDCTL01A + 软复位）
+ */
+void bsp_cdfoc_v4_bind_kpcd_hooks(foc_app_t *app);
+
+#ifndef WG_FOC_USE_STM32G4_HAL
+/* 仅用于 PC 端离线单元测试：查询并复位模拟软重启触发次数与模式 */
+uint32_t bsp_cdfoc_v4_sim_reboot_count(uint8_t *last_mode_out);
+void bsp_cdfoc_v4_sim_reboot_reset(void);
+#endif
+
 /* DRV8323RS 驱动芯片初始化、内部短接 CSA 零偏校准控制、故障读取、清错与控制器联动 */
 foc_err_t bsp_cdfoc_v4_drv8323_init(void);
 foc_err_t bsp_cdfoc_v4_drv8323_set_csa_cal(bool enable);

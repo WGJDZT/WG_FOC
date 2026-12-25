@@ -150,8 +150,12 @@ bsp_cdfoc_cdctl_pll_t bsp_cdfoc_cdctl_pll_cal(uint32_t input_hz, uint32_t target
 /* 初始化 CDCTL01A（软复位、版本校验、PLL 倍频、滤波器与波特率配置） */
 foc_err_t bsp_cdfoc_cdctl_init(const bsp_cdfoc_cdctl_cfg_t *cfg);
 
-/* 动态更新低速/高速波特率分频寄存器 */
+/* 动态更新本机单播 MAC 滤波器、低速/高速波特率与等待 TX 空闲 */
+foc_err_t bsp_cdfoc_cdctl_set_mac(uint8_t mac);
+uint8_t bsp_cdfoc_cdctl_get_mac(void);
 foc_err_t bsp_cdfoc_cdctl_set_baud(uint32_t baud_l, uint32_t baud_h);
+void bsp_cdfoc_cdctl_get_baud(uint32_t *baud_l, uint32_t *baud_h);
+foc_err_t bsp_cdfoc_cdctl_wait_tx_idle(uint32_t max_retry);
 
 /* 慢环轮询或中断服务：收发 FIFO 搬运与状态统计更新 */
 void bsp_cdfoc_cdctl_poll(void);

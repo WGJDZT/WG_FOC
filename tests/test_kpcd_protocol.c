@@ -131,25 +131,69 @@ static void check_bytes(const uint8_t *actual, size_t act_len, const uint8_t *ex
 	}
 }
 
+typedef struct {
+	mock_comm_t *comm;
+	uint32_t bus_cb_cnt;
+	uint8_t last_mac;
+	uint32_t last_baud;
+	size_t ack_len_at_bus_cb;
+	uint32_t reboot_cb_cnt;
+	uint8_t last_reboot_mode;
+	size_t ack_len_at_reboot_cb;
+} mock_sys_hook_ctx_t;
+
 /**
- * main() - KPCD Rev4.4 协议逐字节单元测试入口，校验信息查询、寄存器、快通道、静音与 IAP 向量
+ * mock_on_bus_cfg_changed() - 记录总线改参回调触发时刻已发出的应答字节数与新 MAC/波特率
+ * @ctx: mock_sys_hook_ctx_t 结构体指针
+ * @mac: 新单播 MAC 地址
+ * @baud_rate: 新波特率（bps）
+ */
+static void mock_on_bus_cfg_changed(void *ctx, uint8_t mac, uint32_t baud_rate)
+{
+	mock_sys_hook_ctx_t *h = (mock_sys_hook_ctx_t *)ctx;
+
+	h->bus_cb_cnt++;
+	h->last_mac = mac;
+	h->last_baud = baud_rate;
+	h->ack_len_at_bus_cb = h->comm->tx_len;
+}
+
+/**
+ * mock_on_reboot() - 记录软复位回调触发时刻已发出的应答字节数与重启模式
+ * @ctx: mock_sys_hook_ctx_t 结构体指针
+ * @mode: 重启模式（1=Bootloader, 2=APP）
+ */
+static void mock_on_reboot(void *ctx, uint8_t mode)
+{
+	mock_sys_hook_ctx_t *h = (mock_sys_hook_ctx_t *)ctx;
+
+	h->reboot_cb_cnt++;
+	h->last_reboot_mode = mode;
+	h->ack_len_at_reboot_cb = h->comm->tx_len;
+}
+
+/**
+ * main() - KPCD Rev4.4 协议逐字节单元测试入口，校验信息查询、寄存器、快通道、静音、IAP
+ * 与总线改参/复位时序
  *
  * Return: 全部测试向量通过返回 EXIT_SUCCESS，存在失败返回 EXIT_FAILURE
  */
 int main(void)
 {
 	mock_comm_t comm_ctx = {0};
+	mock_sys_hook_ctx_t sys_ctx = {.comm = &comm_ctx};
 	foc_comm_if_t comm = {.ctx = &comm_ctx, .ops = &k_mock_comm_ops};
 	foc_motor_t motor;
 	foc_controller_cfg_t mcfg;
 	foc_protocol_t proto;
-	kpcd_hooks_t hooks = {.ctx = NULL,
+	kpcd_hooks_t hooks = {.ctx = &sys_ctx,
 			      .flash_erase = mock_flash_erase,
 			      .flash_write = mock_flash_write,
 			      .flash_read = mock_flash_read,
 			      .on_save_conf = NULL,
-			      .on_reboot = NULL,
-			      .on_encoder_cali = NULL};
+			      .on_reboot = mock_on_reboot,
+			      .on_encoder_cali = NULL,
+			      .on_bus_cfg_changed = mock_on_bus_cfg_changed};
 	const uint8_t req_info[] = {0x00, 0xfe, 0x02, 0x40, 0x01, 0x44, 0x28};
 	const uint8_t req_wr[] = {0x00, 0xfe, 0x09, 0x40, 0x05, 0x20, 0x24,
 				  0x01, 0x04, 0x03, 0x02, 0x01, 0x59, 0x4c};
@@ -272,6 +316,50 @@ int main(void)
 	foc_protocol_feed_bytes(&proto, req_iap_crc, sizeof(req_iap_crc));
 	check_bytes(comm_ctx.tx_buf, comm_ctx.tx_len, exp_iap_crc, sizeof(exp_iap_crc),
 		    "3.4.4 IAP CRC 校验");
+
+	/* 7. 写 MAC (0x000F) + BAUD_RATE (0x0010..0x0013)：先以旧地址 0xFE 发 ACK，再触发改参回调
+	 */
+	{
+		/* 连续写入 5 字节：MAC=0x12, BAUD_RATE=2000000 (0x001E8480 LE) */
+		uint8_t req_bus[15] = {0x00, 0xfe, 0x0a, 0x40, 0x05, 0x20, 0x0f, 0x00,
+				       0x12, 0x80, 0x84, 0x1e, 0x00, 0x00, 0x00};
+		uint16_t bcrc = kpcd_crc16(req_bus, 13U);
+
+		req_bus[13] = (uint8_t)(bcrc & 0xFFU);
+		req_bus[14] = (uint8_t)(bcrc >> 8U);
+		comm_ctx.tx_len = 0U;
+		foc_protocol_feed_bytes(&proto, req_bus, sizeof(req_bus));
+		check_bytes(comm_ctx.tx_buf, comm_ctx.tx_len, exp_wr, sizeof(exp_wr),
+			    "写 MAC/BAUD 应先以旧地址返回 ACK");
+		if (sys_ctx.bus_cb_cnt != 1UL || sys_ctx.last_mac != 0x12U ||
+		    sys_ctx.last_baud != 2000000UL || sys_ctx.ack_len_at_bus_cb != sizeof(exp_wr) ||
+		    proto.mac != 0x12U) {
+			fprintf(stderr,
+				"FAIL: on_bus_cfg_changed 触发时序或参数异常 (cnt=%lu, mac=0x%02x, "
+				"baud=%lu, ack=%zu)\n",
+				(unsigned long)sys_ctx.bus_cb_cnt, (unsigned)sys_ctx.last_mac,
+				(unsigned long)sys_ctx.last_baud, sys_ctx.ack_len_at_bus_cb);
+			g_failures++;
+		}
+	}
+
+	/* 8. 新地址 0x12 下写 DO_REBOOT (0x0005)=2：须先发 ACK 再触发 on_reboot */
+	{
+		uint8_t req_rbt[11] = {0x00, 0x12, 0x06, 0x40, 0x05, 0x20,
+				       0x05, 0x00, 0x02, 0x00, 0x00};
+		uint16_t rcrc = kpcd_crc16(req_rbt, 9U);
+
+		req_rbt[9] = (uint8_t)(rcrc & 0xFFU);
+		req_rbt[10] = (uint8_t)(rcrc >> 8U);
+		comm_ctx.tx_len = 0U;
+		foc_protocol_feed_bytes(&proto, req_rbt, sizeof(req_rbt));
+		if (comm_ctx.tx_len != 8U || comm_ctx.tx_buf[0] != 0x12U ||
+		    sys_ctx.reboot_cb_cnt != 1UL || sys_ctx.last_reboot_mode != 2U ||
+		    sys_ctx.ack_len_at_reboot_cb != 8U) {
+			fprintf(stderr, "FAIL: on_reboot 应答后延迟触发验证失败\n");
+			g_failures++;
+		}
+	}
 
 	if (g_failures == 0) {
 		printf("PASS: test_kpcd_protocol [FOC_USE_FLOAT=%d] (all PDF Rev4.4 vectors "

@@ -177,6 +177,7 @@ static void handle_port_reg(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port
 		size_t wlen = payload_len - 3U;
 		uint8_t err = 0U;
 
+		p->regmap.defer_post_ack = (subcmd == KPCD_REG_CMD_WRITE);
 		if ((uint32_t)offset + wlen > KPCD_REG_MEM_SIZE) {
 			err = 1U;
 		} else if (wlen > 0U) {
@@ -187,8 +188,10 @@ static void handle_port_reg(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port
 			resp[0] = kpcd_build_ret8(p, err);
 			kpcd_send_frame(p, src_mac, KPCD_PORT_REG, src_port, resp, 1U);
 		}
-		/* 写入完成后再切换新单播地址，确保本次写应答仍以旧地址返回给主机 */
+		/* 应答发出后再切换新单播地址并生效硬件波特率/软复位，避免改参或重启吞掉 ACK */
 		p->mac = p->regmap.mem[KPCD_REG_MAC];
+		p->regmap.defer_post_ack = false;
+		kpcd_regmap_flush_deferred(&p->regmap);
 	}
 }
 

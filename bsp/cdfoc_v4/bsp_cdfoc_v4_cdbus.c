@@ -31,6 +31,9 @@ typedef struct {
 } cdfoc_cdbus_tx_slot_t;
 
 static bsp_cdfoc_cdctl_stats_t s_stats;
+static uint8_t s_active_mac = CDFOC_CDCTL_DEFAULT_MAC;
+static uint32_t s_active_baud_l = CDFOC_CDCTL_DEFAULT_BAUD_L;
+static uint32_t s_active_baud_h = CDFOC_CDCTL_DEFAULT_BAUD_H;
 static volatile bool s_exti_pending = false;
 static volatile bool s_spi_dma_busy = false;
 
@@ -363,6 +366,29 @@ static foc_err_t cdctl_wait_clk_ready(void)
 }
 
 /**
+ * bsp_cdfoc_cdctl_set_mac() - 动态更新 CDCTL01A 单播硬件地址滤波寄存器 (FILTER)
+ * @mac: 新本机单播 MAC 地址（0x00 ~ 0xFE）
+ *
+ * Return: FOC_OK 表示写入成功
+ */
+foc_err_t bsp_cdfoc_cdctl_set_mac(uint8_t mac)
+{
+	s_active_mac = mac;
+	cdctl_reg_write(CDCTL_REG_FILTER, mac);
+	return FOC_OK;
+}
+
+/**
+ * bsp_cdfoc_cdctl_get_mac() - 获取当前写入 CDCTL01A 硬件滤波器的单播 MAC 地址
+ *
+ * Return: 当前有效本机 MAC 地址
+ */
+uint8_t bsp_cdfoc_cdctl_get_mac(void)
+{
+	return s_active_mac;
+}
+
+/**
  * bsp_cdfoc_cdctl_set_baud() - 按当前 sysclk_hz 更新 CDCTL01A 低速与高速波特率分频寄存器
  * @baud_l: 仲裁段低速波特率（单位：bps）
  * @baud_h: 数据段高速波特率（单位：bps）
@@ -389,7 +415,46 @@ foc_err_t bsp_cdfoc_cdctl_set_baud(uint32_t baud_l, uint32_t baud_h)
 	cdctl_reg_write(CDCTL_REG_DIV_LS_H, (uint8_t)(div_l >> 8));
 	cdctl_reg_write(CDCTL_REG_DIV_HS_L, (uint8_t)(div_h & 0xFFU));
 	cdctl_reg_write(CDCTL_REG_DIV_HS_H, (uint8_t)(div_h >> 8));
+	s_active_baud_l = baud_l;
+	s_active_baud_h = baud_h;
 	return FOC_OK;
+}
+
+/**
+ * bsp_cdfoc_cdctl_get_baud() - 获取当前生效的 CDCTL01A 低速与高速波特率配置
+ * @baud_l: 输出仲裁段低速波特率指针（可为 NULL）
+ * @baud_h: 输出数据段高速波特率指针（可为 NULL）
+ */
+void bsp_cdfoc_cdctl_get_baud(uint32_t *baud_l, uint32_t *baud_h)
+{
+	if (baud_l != NULL)
+		*baud_l = s_active_baud_l;
+	if (baud_h != NULL)
+		*baud_h = s_active_baud_h;
+}
+
+/**
+ * bsp_cdfoc_cdctl_wait_tx_idle() - 排空发送环并有限次等待 CDCTL01A 硬件 TX 移位完成
+ * @max_retry: 最大轮询次数上限（防止总线卡死导致死循环，0 时使用默认值 2000）
+ *
+ * 供动态切波特率或软复位前调用，确保最后一条 KPCD 写应答 ACK 完整发送至 RS-485 总线。
+ *
+ * Return: FOC_OK 表示发送已全部完成，FOC_ERR_TIMEOUT 表示等待超时
+ */
+foc_err_t bsp_cdfoc_cdctl_wait_tx_idle(uint32_t max_retry)
+{
+	uint32_t limit = (max_retry > 0U) ? max_retry : 2000U;
+	uint32_t i;
+
+	for (i = 0U; i < limit; i++) {
+		if (s_tx_tail != s_tx_head)
+			bsp_cdfoc_cdctl_poll();
+		if (s_tx_tail == s_tx_head && !s_spi_dma_busy &&
+		    (cdctl_reg_read(CDCTL_REG_INT_FLAG) & CDCTL_BIT_FLAG_TX_BUF_CLEAN) != 0U) {
+			return FOC_OK;
+		}
+	}
+	return FOC_ERR_TIMEOUT;
 }
 
 /**
@@ -475,7 +540,7 @@ foc_err_t bsp_cdfoc_cdctl_init(const bsp_cdfoc_cdctl_cfg_t *cfg)
 		setting |= CDCTL_BIT_SETTING_FULL_DUPLEX;
 
 	cdctl_reg_write(CDCTL_REG_SETTING, setting);
-	cdctl_reg_write(CDCTL_REG_FILTER, local_cfg.mac);
+	(void)bsp_cdfoc_cdctl_set_mac(local_cfg.mac);
 	cdctl_reg_write(CDCTL_REG_FILTER_M0, local_cfg.filter_m[0]);
 	cdctl_reg_write(CDCTL_REG_FILTER_M1, local_cfg.filter_m[1]);
 	cdctl_reg_write(CDCTL_REG_IDLE_WAIT_LEN, local_cfg.idle_wait_len);

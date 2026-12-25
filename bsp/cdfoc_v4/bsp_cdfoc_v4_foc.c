@@ -1137,3 +1137,97 @@ foc_err_t bsp_cdfoc_v4_init_hw(foc_app_hw_t *hw)
 	hw->medium_loop_hz = CDFOC_MEDIUM_LOOP_HZ;
 	return FOC_OK;
 }
+
+/* ==================== 7. KPCD 总线动态改参与安全软复位钩子 ==================== */
+
+#ifndef WG_FOC_USE_STM32G4_HAL
+static uint32_t s_sim_reboot_cnt = 0UL;
+static uint8_t s_sim_reboot_mode = 0U;
+
+/**
+ * bsp_cdfoc_v4_sim_reboot_count() - PC 离线测试辅助：查询软复位钩子触发次数与最后一次模式码
+ * @last_mode_out: 输出最后一次重启模式指针（可为 NULL；1=Bootloader, 2=APP）
+ *
+ * Return: 累计触发软复位钩子的次数
+ */
+uint32_t bsp_cdfoc_v4_sim_reboot_count(uint8_t *last_mode_out)
+{
+	if (last_mode_out != NULL)
+		*last_mode_out = s_sim_reboot_mode;
+	return s_sim_reboot_cnt;
+}
+
+/**
+ * bsp_cdfoc_v4_sim_reboot_reset() - PC 离线测试辅助：清零模拟软复位统计计数
+ */
+void bsp_cdfoc_v4_sim_reboot_reset(void)
+{
+	s_sim_reboot_cnt = 0UL;
+	s_sim_reboot_mode = 0U;
+}
+#endif
+
+/**
+ * cdfoc_on_kpcd_bus_cfg_changed() - KPCD 修改 MAC/波特率后的板级回调，实时下发至 CDCTL01A
+ * @ctx: 顶层应用实例指针（foc_app_t *）
+ * @mac: 新单播地址（同步写入 CDCTL_REG_FILTER 硬件地址滤波器）
+ * @baud_rate: 新通信波特率（单位：bps，合法范围 9600 ~ 10 Mbps，同步更新 DIV_LS/DIV_HS）
+ */
+static void cdfoc_on_kpcd_bus_cfg_changed(void *ctx, uint8_t mac, uint32_t baud_rate)
+{
+	(void)ctx;
+	/* 先等待当前写寄存器应答帧完整移出 RS-485 总线，再切换硬件滤波与分频 */
+	(void)bsp_cdfoc_cdctl_wait_tx_idle(4000U);
+	(void)bsp_cdfoc_cdctl_set_mac(mac);
+	if (baud_rate >= 9600UL && baud_rate <= 10000000UL)
+		(void)bsp_cdfoc_cdctl_set_baud(baud_rate, baud_rate);
+}
+
+/**
+ * cdfoc_on_kpcd_reboot() - KPCD 写 do_reboot 寄存器的板级回调，先安全关波排空总线再软复位
+ * @ctx: 顶层应用实例指针（foc_app_t *，可为 NULL）
+ * @mode: 重启目标模式（1 = 进 Bootloader，2 = 重启进 APP）
+ */
+static void cdfoc_on_kpcd_reboot(void *ctx, uint8_t mode)
+{
+	foc_app_t *app = (foc_app_t *)ctx;
+
+	cdfoc_pwm_enable(NULL, false);
+	if (app != NULL) {
+		foc_disable(&app->motor);
+		app->motor.pwm_enabled = false;
+	}
+	(void)bsp_cdfoc_cdctl_wait_tx_idle(4000U);
+
+#ifdef WG_FOC_USE_STM32G4_HAL
+	/* 若集成双区 Bootloader，可在此处依据 mode==1 写入 RTC 备份寄存器标记后复位 */
+	(void)mode;
+	NVIC_SystemReset();
+#else
+	s_sim_reboot_cnt++;
+	s_sim_reboot_mode = mode;
+#endif
+}
+
+/**
+ * bsp_cdfoc_v4_bind_kpcd_hooks() - 为 foc_app_t 叠加 CDFOC v4.3.1 的 CDCTL01A 改参与软复位钩子
+ * @app: 已通过 foc_app_init() 完成装配的顶层应用实例指针（不可为空）
+ *
+ * 保留 foc_app_init() 原先绑定的 on_save_conf / on_encoder_cali 钩子，叠加挂载
+ * on_bus_cfg_changed（直连 CDCTL01A 硬件 MAC 滤波与波特率分频）和 on_reboot（安全封波 +
+ * NVIC_SystemReset）。
+ */
+void bsp_cdfoc_v4_bind_kpcd_hooks(foc_app_t *app)
+{
+	kpcd_hooks_t hooks;
+
+	if (app == NULL)
+		return;
+
+	hooks = app->proto.hooks;
+	if (hooks.ctx == NULL)
+		hooks.ctx = app;
+	hooks.on_bus_cfg_changed = cdfoc_on_kpcd_bus_cfg_changed;
+	hooks.on_reboot = cdfoc_on_kpcd_reboot;
+	foc_protocol_set_hooks(&app->proto, &hooks);
+}

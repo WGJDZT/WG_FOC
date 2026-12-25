@@ -503,8 +503,22 @@ static void apply_system_and_calib_regs(kpcd_regmap_t *rm, uint16_t offset, size
 		uint8_t mode = rm->mem[KPCD_REG_DO_REBOOT];
 
 		rm->mem[KPCD_REG_DO_REBOOT] = 0U;
-		if (rm->hooks != NULL && rm->hooks->on_reboot != NULL)
+		if (rm->defer_post_ack) {
+			rm->pending_reboot = mode;
+		} else if (rm->hooks != NULL && rm->hooks->on_reboot != NULL) {
 			rm->hooks->on_reboot(rm->hooks->ctx, mode);
+		}
+	}
+
+	/* 总线地址 (0x000F) 与波特率 (0x0010..0x0013) 硬件动态生效回调 */
+	if (range_overlaps(offset, len, KPCD_REG_MAC, 1U) ||
+	    range_overlaps(offset, len, KPCD_REG_BAUD_RATE, 4U)) {
+		if (rm->defer_post_ack) {
+			rm->pending_bus_cfg = true;
+		} else if (rm->hooks != NULL && rm->hooks->on_bus_cfg_changed != NULL) {
+			rm->hooks->on_bus_cfg_changed(rm->hooks->ctx, rm->mem[KPCD_REG_MAC],
+						      kpcd_rd_u32(&rm->mem[KPCD_REG_BAUD_RATE]));
+		}
 	}
 
 	/* 电角度零偏实时同步 (0x00F2 bias_encoder) */
@@ -882,4 +896,30 @@ void kpcd_regmap_apply_write(kpcd_regmap_t *rm, uint16_t offset, size_t len)
 	apply_protection_regs(rm, offset, len);
 	apply_pid_and_imp_regs(rm, offset, len);
 	apply_tp_state_and_targets(rm, offset, len);
+}
+
+/**
+ * kpcd_regmap_flush_deferred() - 派发写寄存器应答发出后延迟的总线改参（MAC/波特率）与软复位钩子
+ * @rm: KPCD 寄存器映射表结构体指针
+ */
+void kpcd_regmap_flush_deferred(kpcd_regmap_t *rm)
+{
+	if (rm == NULL)
+		return;
+
+	if (rm->pending_bus_cfg) {
+		rm->pending_bus_cfg = false;
+		if (rm->hooks != NULL && rm->hooks->on_bus_cfg_changed != NULL) {
+			rm->hooks->on_bus_cfg_changed(rm->hooks->ctx, rm->mem[KPCD_REG_MAC],
+						      kpcd_rd_u32(&rm->mem[KPCD_REG_BAUD_RATE]));
+		}
+	}
+
+	if (rm->pending_reboot != 0U) {
+		uint8_t mode = rm->pending_reboot;
+
+		rm->pending_reboot = 0U;
+		if (rm->hooks != NULL && rm->hooks->on_reboot != NULL)
+			rm->hooks->on_reboot(rm->hooks->ctx, mode);
+	}
 }
