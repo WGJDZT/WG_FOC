@@ -850,9 +850,61 @@ static void test_bsp_cdfoc_v4(void)
 		} else {
 			check_near(loaded.rs, 0.345f, 1e-4f, "Flash A/B 乒乓掉电回退旧有效页");
 			check_near(loaded.rs_temp_ref, 25.0f, 1e-3f,
-				   "参数表 v3 rs_temp_ref 默认值");
-			check_near(loaded.adrc_b0_ms, 1.0f, 1e-3f, "参数表 v3 adrc_b0_ms 默认值");
+				   "参数表 v4 rs_temp_ref 默认值");
+			check_near(loaded.adrc_b0_ms, 1.0f, 1e-3f, "参数表 v4 adrc_b0_ms 默认值");
 		}
+
+		/* 256 点齿槽表 + 64 点编码器 INL 表完整保存与冷启动自动还原验证 */
+#if FOC_ENABLE_NV_LUTS && FOC_ENABLE_COMP && FOC_ENABLE_ENC_INL
+		{
+			foc_app_t app_boot;
+			int8_t ac_lut[FOC_ANTICOG_LUT_SIZE];
+			int8_t inl_lut[FOC_ENC_INL_LUT_SIZE];
+			size_t i;
+
+			bsp_cdfoc_v4_flash_sim_reset();
+			for (i = 0U; i < sizeof(ac_lut); i++)
+				ac_lut[i] = (int8_t)((int32_t)(i % 200U) - 100);
+			for (i = 0U; i < sizeof(inl_lut); i++)
+				inl_lut[i] = (int8_t)((int32_t)(i * 3U % 120U) - 60);
+
+			foc_comp_anticog_set_table(&app.motor.comp.anticog, ac_lut, sizeof(ac_lut),
+						   FOC_R(0.45));
+			app.motor.comp.anticog.enabled = true;
+			foc_encoder_set_inl_table(&app.encoder, inl_lut, sizeof(inl_lut),
+						  FOC_R(0.012), true);
+
+			if (foc_app_save_params(&app) != FOC_OK) {
+				fprintf(stderr, "FAIL: 保存含齿槽与 INL 查找表参数 v4 失败\n");
+				g_failures++;
+			} else if (foc_app_init(&app_boot, &hw) != FOC_OK) {
+				fprintf(stderr, "FAIL: 冷启动加载含查找表参数 v4 失败\n");
+				g_failures++;
+			} else {
+				if (!app_boot.motor.comp.anticog.enabled ||
+				    memcmp(app_boot.motor.comp.anticog.lut, ac_lut,
+					   sizeof(ac_lut)) != 0 ||
+				    app_boot.proto.regmap.mem[KPCD_REG_ANTICOG_EN] != 1U ||
+				    kpcd_rd_u16(&app_boot.proto.regmap.mem[KPCD_REG_ANTICOG_CRC]) !=
+					app_boot.motor.comp.anticog.table_crc) {
+					fprintf(stderr,
+						"FAIL: 冷启动恢复 256 点齿槽表或 KPCD 同步失败\n");
+					g_failures++;
+				}
+				check_near(FOC_TO_FLOAT(app_boot.motor.comp.anticog.max_iq), 0.45f,
+					   1e-3f, "冷启动恢复齿槽 max_iq");
+				if (!app_boot.encoder.inl_enabled ||
+				    memcmp(app_boot.encoder.inl_lut, inl_lut, sizeof(inl_lut)) !=
+					0) {
+					fprintf(stderr,
+						"FAIL: 冷启动恢复 64 点编码器 INL 表失败\n");
+					g_failures++;
+				}
+				check_near(FOC_TO_FLOAT(app_boot.encoder.inl_max_err), 0.012f,
+					   1e-4f, "冷启动恢复编码器 INL max_err");
+			}
+		}
+#endif
 		bsp_cdfoc_v4_flash_sim_reset();
 	}
 

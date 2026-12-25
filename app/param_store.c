@@ -66,6 +66,12 @@ void foc_param_set_defaults(foc_nv_params_t *p)
 	p->fric_i_static = 0.0f;
 	p->fric_i_coulomb = 0.0f;
 	p->fric_k_viscous = 0.0f;
+#if FOC_ENABLE_NV_LUTS
+	p->anticog_enabled = 0U;
+	p->enc_inl_enabled = 0U;
+	p->anticog_max_iq = 0.0f;
+	p->enc_inl_max_err = 0.0f;
+#endif
 	p->crc32 = foc_param_calc_crc32(p);
 }
 

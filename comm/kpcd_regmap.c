@@ -452,6 +452,12 @@ void kpcd_regmap_sync_config_from_motor(kpcd_regmap_t *rm)
 		    (uint16_t)clamp_i16(FOC_TO_FLOAT(m->monitor.cfg.v_bus_max) * 10.0f));
 	kpcd_wr_u16(&rm->mem[KPCD_REG_TEMP_ERR],
 		    (uint16_t)clamp_i16(FOC_TO_FLOAT(m->monitor.cfg.temp_motor_max) * 10.0f));
+#if FOC_ENABLE_COMP
+	rm->mem[KPCD_REG_ANTICOG_EN] = m->comp.anticog.enabled ? 1U : 0U;
+	kpcd_wr_u16(&rm->mem[KPCD_REG_ANTICOG_MAX_IQ],
+		    (uint16_t)clamp_i16(FOC_TO_FLOAT(m->comp.anticog.max_iq) / cur_scale));
+	kpcd_wr_u16(&rm->mem[KPCD_REG_ANTICOG_CRC], m->comp.anticog.table_crc);
+#endif
 }
 
 /* ==================== 寄存器写入 -> 控制器实时生效 ==================== */

@@ -286,6 +286,24 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 					      FOC_FROM_FLOAT(app->params.fric_k_viscous),
 					      app->motor.comp.friction.speed_th);
 		}
+#if FOC_ENABLE_NV_LUTS
+		if (app->params.anticog_max_iq > 0.0f) {
+			foc_comp_anticog_set_table(&app->motor.comp.anticog,
+						   app->params.anticog_lut,
+						   sizeof(app->params.anticog_lut),
+						   FOC_FROM_FLOAT(app->params.anticog_max_iq));
+			app->motor.comp.anticog.enabled = (app->params.anticog_enabled != 0U);
+		}
+#endif
+#endif
+#if FOC_ENABLE_NV_LUTS && FOC_ENABLE_ENC_INL
+		if (hw->elec_sensor_type == FOC_ELEC_SENSOR_ENCODER &&
+		    app->params.enc_inl_max_err > 0.0f) {
+			foc_encoder_set_inl_table(&app->encoder, app->params.enc_inl_lut,
+						  sizeof(app->params.enc_inl_lut),
+						  FOC_FROM_FLOAT(app->params.enc_inl_max_err),
+						  app->params.enc_inl_enabled != 0U);
+		}
 #endif
 		if (app->motor.hal_adc.ops != NULL &&
 		    app->motor.hal_adc.ops->set_current_offsets != NULL) {
@@ -344,7 +362,7 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 }
 
 /**
- * foc_app_save_params() - 从控制器采集最新电机、传感器及环路增益参数并持久化至非易失存储
+ * foc_app_save_params() - 从控制器采集最新电机、传感器、环路增益与补偿查找表并持久化至非易失存储
  * @app: 顶层应用实例结构体指针
  *
  * Return: 保存成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG，否则返回底层存储写入错误码
@@ -393,6 +411,30 @@ foc_err_t foc_app_save_params(foc_app_t *app)
 	app->params.fric_i_static = FOC_TO_FLOAT(app->motor.comp.friction.i_static);
 	app->params.fric_i_coulomb = FOC_TO_FLOAT(app->motor.comp.friction.i_coulomb);
 	app->params.fric_k_viscous = FOC_TO_FLOAT(app->motor.comp.friction.k_viscous);
+#endif
+#if FOC_ENABLE_NV_LUTS
+#if FOC_ENABLE_COMP
+	app->params.anticog_enabled = app->motor.comp.anticog.enabled ? 1U : 0U;
+	app->params.anticog_max_iq = FOC_TO_FLOAT(app->motor.comp.anticog.max_iq);
+	memcpy(app->params.anticog_lut, app->motor.comp.anticog.lut,
+	       sizeof(app->params.anticog_lut));
+#else
+	app->params.anticog_enabled = 0U;
+	app->params.anticog_max_iq = 0.0f;
+	memset(app->params.anticog_lut, 0, sizeof(app->params.anticog_lut));
+#endif
+#if FOC_ENABLE_ENC_INL
+	if (app->elec_sensor_type == FOC_ELEC_SENSOR_ENCODER) {
+		app->params.enc_inl_enabled = app->encoder.inl_enabled ? 1U : 0U;
+		app->params.enc_inl_max_err = FOC_TO_FLOAT(app->encoder.inl_max_err);
+		memcpy(app->params.enc_inl_lut, app->encoder.inl_lut,
+		       sizeof(app->params.enc_inl_lut));
+	}
+#else
+	app->params.enc_inl_enabled = 0U;
+	app->params.enc_inl_max_err = 0.0f;
+	memset(app->params.enc_inl_lut, 0, sizeof(app->params.enc_inl_lut));
+#endif
 #endif
 	return foc_param_save(&app->nv_storage, &app->params);
 }

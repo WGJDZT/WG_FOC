@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 #define FOC_PARAM_MAGIC (0x57474643UL) /* 魔数 "WGFC" */
-#define FOC_PARAM_VERSION (3U)
+#define FOC_PARAM_VERSION (4U)
 
 typedef struct {
 	uint32_t magic;
@@ -51,6 +51,17 @@ typedef struct {
 	float fric_i_static;
 	float fric_i_coulomb;
 	float fric_k_viscous;
+
+#if FOC_ENABLE_NV_LUTS
+	/* 256 点齿槽转矩前馈表与 64 点编码器单圈非线性（INL）补偿表持久化 */
+	uint8_t anticog_enabled;
+	uint8_t enc_inl_enabled;
+	uint8_t lut_pad[2];
+	float anticog_max_iq;
+	float enc_inl_max_err;
+	int8_t anticog_lut[FOC_ANTICOG_LUT_SIZE];
+	int8_t enc_inl_lut[FOC_ENC_INL_LUT_SIZE];
+#endif
 
 	uint32_t crc32;
 } foc_nv_params_t;

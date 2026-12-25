@@ -182,6 +182,11 @@ extern "C" {
 #define FOC_ENC_INL_LUT_SIZE 64U
 #endif
 
+/* 非易失参数表持久化 256 点齿槽表与 64 点编码器 INL 表开关（约增 332 B，Flash 极小 MCU 可置 0） */
+#ifndef FOC_ENABLE_NV_LUTS
+#define FOC_ENABLE_NV_LUTS 1
+#endif
+
 /* 高速波形上报模块开关 */
 #ifndef FOC_ENABLE_SCOPE
 #define FOC_ENABLE_SCOPE 1
