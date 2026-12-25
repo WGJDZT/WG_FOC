@@ -140,15 +140,27 @@ typedef struct {
 	uint16_t vgs_stat2;   /* 寄存器 0x01 (VGS Status 2) 低 11 位 */
 } bsp_cdfoc_drv_fault_t;
 
+/* ISR 安全寄存器轮询超时周期计数（不依赖 SysTick/HAL_GetTick，杜绝高优先级中断死锁） */
+#ifndef CDFOC_SPI_POLL_TIMEOUT
+#define CDFOC_SPI_POLL_TIMEOUT (4000U)
+#endif
+
+/* 是否默认启用 TLE5014 SPI1 DMA 提前采样零等待缓存模式（0=寄存器直采, 1=DMA 零等待缓存） */
+#ifndef CDFOC_TLE5014_USE_DMA
+#define CDFOC_TLE5014_USE_DMA (0)
+#endif
+
 /* ==================== 7. BSP 导出接口 ==================== */
 
-/* 获取 CDFOC v4.3.1 各外设 HAL 句柄 */
+/* 获取 CDFOC v4.3.1 各外设 HAL 与专用调试串口句柄 */
 foc_hal_pwm_t bsp_cdfoc_v4_pwm_hal(void);
 foc_hal_adc_t bsp_cdfoc_v4_adc_hal(void);
 foc_hal_encoder_t bsp_cdfoc_v4_encoder_hal(void);
 foc_hal_time_t bsp_cdfoc_v4_time_hal(void);
+foc_comm_if_t bsp_cdfoc_v4_dbg_uart_comm(void);
 
-/* 一键填充 foc_app_hw_t（默认 20 kHz 快环、1 kHz 中环、TLE5014 磁编） */
+/* 一键填充 foc_app_hw_t（默认 20 kHz 快环、1 kHz 中环、TLE5014、CDBUS comm 与 DBG_TX scope_comm）
+ */
 foc_err_t bsp_cdfoc_v4_init_hw(foc_app_hw_t *hw);
 
 /* DRV8323RS 驱动芯片初始化（使能 PA15、配置 3x PWM 与 CSA 增益）、故障读取与清错 */
@@ -156,10 +168,14 @@ foc_err_t bsp_cdfoc_v4_drv8323_init(void);
 foc_err_t bsp_cdfoc_v4_drv8323_read_fault(bsp_cdfoc_drv_fault_t *out);
 foc_err_t bsp_cdfoc_v4_drv8323_clear_fault(void);
 
-/* TLE5014 安全字 SAE J1850 CRC-8 计算与帧校验 */
+/* TLE5014 安全字 SAE J1850 CRC-8 计算、帧校验与 DMA 零等待提前采样接口 */
 uint8_t bsp_cdfoc_v4_tle5014_crc8(const uint8_t *data, size_t len);
 bool bsp_cdfoc_v4_tle5014_verify_frame(uint16_t cmd_word, uint16_t angle_word,
 				       uint16_t safety_word);
+void bsp_cdfoc_v4_tle5014_set_dma_mode(bool enable);
+void bsp_cdfoc_v4_tle5014_dma_start(void);
+void bsp_cdfoc_v4_tle5014_on_dma_cplt(void);
+void bsp_cdfoc_v4_tle5014_feed_dma_words(uint16_t angle_word, uint16_t safety_word);
 
 /* NTC 12 位 ADC 计数值转摄氏温度（10K 上拉 + Beta 公式） */
 float bsp_cdfoc_v4_ntc_adc_to_temp_c(uint16_t raw_adc);

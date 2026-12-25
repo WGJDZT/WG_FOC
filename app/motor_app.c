@@ -43,7 +43,16 @@ static void app_calib_fast_hook(void *calib_ctx, foc_state_t state, const foc_te
 			bool ok = (app->cal_motor.stage == FOC_MCAL_DONE);
 
 			if (ok) {
-				app->motor.param.rs = app->cal_motor.rs_est;
+				foc_real_t ref_temp = FOC_R(25.0);
+
+				if (app->motor.hal_adc.ops != NULL &&
+				    app->motor.hal_adc.ops->get_temp_motor != NULL &&
+				    tel->temp_motor > FOC_R(-35.0) &&
+				    tel->temp_motor < FOC_R(145.0)) {
+					ref_temp = tel->temp_motor;
+				}
+				foc_controller_set_rs_nominal(&app->motor, app->cal_motor.rs_est,
+							      ref_temp);
 				app->motor.param.ld = app->cal_motor.ls_est;
 				app->motor.param.lq = app->cal_motor.ls_est;
 				app->params.rs = FOC_TO_FLOAT(app->cal_motor.rs_est);
@@ -311,7 +320,11 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	foc_protocol_set_hooks(&app->proto, &kpcd_hooks);
 
 #if FOC_ENABLE_SCOPE
-	foc_scope_init(&app->scope, hw->comm, 20U);
+	{
+		foc_comm_if_t scomm = (hw->scope_comm.ops != NULL) ? hw->scope_comm : hw->comm;
+
+		foc_scope_init(&app->scope, scomm, 20U);
+	}
 #endif
 	return FOC_OK;
 }
@@ -330,7 +343,13 @@ foc_err_t foc_app_save_params(foc_app_t *app)
 		return FOC_ERR_INVALID_ARG;
 	app->params.ctrl_path_id = (uint8_t)FOC_CTRL_PATH;
 	app->params.pole_pairs = app->motor.param.pole_pairs;
+#if FOC_ENABLE_RS_TEMP_COMP
+	/* 持久化参考温度下的标称电阻 rs_nominal，避免热机保存后冷机上电电阻系统性偏高 */
+	app->params.rs = FOC_TO_FLOAT((app->motor.rs_nominal > FOC_ZERO) ? app->motor.rs_nominal
+									 : app->motor.param.rs);
+#else
 	app->params.rs = FOC_TO_FLOAT(app->motor.param.rs);
+#endif
 	app->params.ld = FOC_TO_FLOAT(app->motor.param.ld);
 	app->params.lq = FOC_TO_FLOAT(app->motor.param.lq);
 	app->params.flux_linkage = FOC_TO_FLOAT(app->motor.param.flux_linkage);

@@ -26,12 +26,19 @@
 extern TIM_HandleTypeDef htim1;
 extern ADC_HandleTypeDef hadc1;
 extern ADC_HandleTypeDef hadc2;
-extern SPI_HandleTypeDef hspi1; /* TLE5014 磁编码器 (Mode 1, 16-bit) */
-extern SPI_HandleTypeDef hspi3; /* DRV8323RS 栅极驱动 (Mode 1, 16-bit) */
+extern SPI_HandleTypeDef hspi1;	  /* TLE5014 磁编码器 (Mode 1, 16-bit) */
+extern SPI_HandleTypeDef hspi3;	  /* DRV8323RS 栅极驱动 (Mode 1, 16-bit) */
+extern UART_HandleTypeDef huart3; /* PB10 DBG_TX 专用高速 VOFA+ 波形与日志口 */
 #endif
 
 /* 三相 ADC 零电流静态偏移（默认 12 位中点 2048，由 calib_offset 自动校准更新） */
 static float s_adc_off[3] = {2048.0f, 2048.0f, 2048.0f};
+
+/* TLE5014 SPI1 DMA 提前采样零等待缓存状态 */
+static bool s_tle_dma_mode = (CDFOC_TLE5014_USE_DMA != 0);
+static volatile uint32_t s_tle_dma_raw = 0U;
+static volatile bool s_tle_dma_valid = false;
+static uint16_t s_tle_dma_rx[2] = {0U, 0U};
 
 /* 相电流 (A/LSB) 与母线电压 (V/LSB) 换算系数 */
 #define CDFOC_I_SCALE_A_PER_LSB \
@@ -39,27 +46,62 @@ static float s_adc_off[3] = {2048.0f, 2048.0f, 2048.0f};
 #define CDFOC_VBUS_SCALE_V_PER_LSB \
 	((CDFOC_ADC_VREF_V / CDFOC_ADC_FULL_SCALE) * CDFOC_VBUS_DIV_RATIO)
 
-/* ==================== 1. DRV8323RS SPI3 驱动 ==================== */
+/* ==================== 1. DRV8323RS SPI3 驱动（ISR 安全直操寄存器） ==================== */
 
 /**
- * drv8323_spi_xfer() - 通过 SPI3 向 DRV8323RS 发送并接收一帧 16 位寄存器数据
+ * drv8323_spi_xfer() - 以零 SysTick 依赖的直操寄存器方式通过 SPI3 收发一帧 16 位 DRV8323RS 数据
  * @tx_word: 16 位 SPI 命令帧（bit15=R/W, bit14:11=addr, bit10:0=data）
  * @rx_word: 输出接收到的 16 位寄存器回传字指针（可为 NULL）
  *
- * Return: FOC_OK 表示传输成功，FOC_ERR_TIMEOUT 表示底层 SPI 传输失败
+ * 采用有限 CPU 周期计数超时而非 HAL_GetTick()，确保在高优先级 ADC 快环中断中
+ * 关断 PWM / 进入 COAST 时绝不发生 SysTick 优先级反转死锁。
+ *
+ * Return: FOC_OK 表示传输成功，FOC_ERR_TIMEOUT 表示寄存器等待超时
  */
 static foc_err_t drv8323_spi_xfer(uint16_t tx_word, uint16_t *rx_word)
 {
 #ifdef WG_FOC_USE_STM32G4_HAL
-	uint16_t rx = 0U;
-	HAL_StatusTypeDef st;
+	SPI_TypeDef *spi = hspi3.Instance;
+	uint32_t timeout;
+	uint16_t rx;
+
+	if ((spi->CR1 & SPI_CR1_SPE) == 0U)
+		spi->CR1 |= SPI_CR1_SPE;
+
+	/* 清空残留接收 FIFO */
+	while ((spi->SR & SPI_SR_RXNE) != 0U)
+		(void)*(volatile uint16_t *)&spi->DR;
 
 	HAL_GPIO_WritePin(DRV_CS_GPIO_Port, DRV_CS_Pin, GPIO_PIN_RESET);
-	st = HAL_SPI_TransmitReceive(&hspi3, (uint8_t *)&tx_word, (uint8_t *)&rx, 1U, 2U);
+
+	timeout = CDFOC_SPI_POLL_TIMEOUT;
+	while ((spi->SR & SPI_SR_TXE) == 0U) {
+		if (--timeout == 0U) {
+			HAL_GPIO_WritePin(DRV_CS_GPIO_Port, DRV_CS_Pin, GPIO_PIN_SET);
+			return FOC_ERR_TIMEOUT;
+		}
+	}
+	*(volatile uint16_t *)&spi->DR = tx_word;
+
+	timeout = CDFOC_SPI_POLL_TIMEOUT;
+	while ((spi->SR & SPI_SR_RXNE) == 0U) {
+		if (--timeout == 0U) {
+			HAL_GPIO_WritePin(DRV_CS_GPIO_Port, DRV_CS_Pin, GPIO_PIN_SET);
+			return FOC_ERR_TIMEOUT;
+		}
+	}
+	rx = *(volatile uint16_t *)&spi->DR;
+
+	timeout = CDFOC_SPI_POLL_TIMEOUT;
+	while ((spi->SR & SPI_SR_BSY) != 0U) {
+		if (--timeout == 0U)
+			break;
+	}
 	HAL_GPIO_WritePin(DRV_CS_GPIO_Port, DRV_CS_Pin, GPIO_PIN_SET);
+
 	if (rx_word != NULL)
 		*rx_word = rx;
-	return (st == HAL_OK) ? FOC_OK : FOC_ERR_TIMEOUT;
+	return FOC_OK;
 #else
 	(void)tx_word;
 	if (rx_word != NULL)
@@ -573,7 +615,65 @@ bool bsp_cdfoc_v4_tle5014_verify_frame(uint16_t cmd_word, uint16_t angle_word, u
 }
 
 /**
- * cdfoc_enc_init() - 初始化 TLE5014SP16-E0001 SPI1 片选引脚为空闲高电平
+ * bsp_cdfoc_v4_tle5014_set_dma_mode() - 切换 TLE5014 快环读取模式（寄存器直采 / DMA 零等待缓存）
+ * @enable: true 启用 DMA 零等待缓存读取，false 使用 ISR 安全寄存器直采
+ */
+void bsp_cdfoc_v4_tle5014_set_dma_mode(bool enable)
+{
+	s_tle_dma_mode = enable;
+}
+
+/**
+ * bsp_cdfoc_v4_tle5014_feed_dma_words() - 解析 TLE5014 角度字与安全字并刷新 DMA 零等待缓存
+ * @angle_word: 接收到的 16 位角度数据字
+ * @safety_word: 接收到的 16 位安全字（含 SAE J1850 CRC-8）
+ */
+void bsp_cdfoc_v4_tle5014_feed_dma_words(uint16_t angle_word, uint16_t safety_word)
+{
+	s_tle_dma_raw = (uint32_t)(angle_word & CDFOC_TLE5014_ANGLE_MASK);
+	s_tle_dma_valid = bsp_cdfoc_v4_tle5014_verify_frame(CDFOC_TLE5014_CMD_READ_ANGLE,
+							    angle_word, safety_word);
+}
+
+/**
+ * bsp_cdfoc_v4_tle5014_dma_start() - 提前发起一次 TLE5014 SPI1 半双工读取（建议挂接 TIM1_CH4）
+ *
+ * 先以直操寄存器方式快速发出 16 位读角度命令（~2 µs），再切为接收方向启动 2×16-bit DMA 接收；
+ * DMA 完成后在 HAL_SPI_RxCpltCallback() 中调用 bsp_cdfoc_v4_tle5014_on_dma_cplt()
+ * 抬高片选并更新缓存， 使随后的 20 kHz ADC 快环中断读取磁编耗时接近 0 µs。
+ */
+void bsp_cdfoc_v4_tle5014_dma_start(void)
+{
+#ifdef WG_FOC_USE_STM32G4_HAL
+	SPI_TypeDef *spi = hspi1.Instance;
+	uint32_t timeout = CDFOC_SPI_POLL_TIMEOUT;
+
+	HAL_GPIO_WritePin(SEN_CS_GPIO_Port, SEN_CS_Pin, GPIO_PIN_RESET);
+	spi->CR1 |= SPI_CR1_BIDIOE | SPI_CR1_SPE;
+	while ((spi->SR & SPI_SR_TXE) == 0U && --timeout > 0U)
+		;
+	*(volatile uint16_t *)&spi->DR = CDFOC_TLE5014_CMD_READ_ANGLE;
+	timeout = CDFOC_SPI_POLL_TIMEOUT;
+	while ((spi->SR & SPI_SR_BSY) != 0U && --timeout > 0U)
+		;
+	/* 启动 2 个 16-bit 半双工 DMA 接收（角度字 + 安全字） */
+	(void)HAL_SPI_Receive_DMA(&hspi1, (uint8_t *)s_tle_dma_rx, 2U);
+#endif
+}
+
+/**
+ * bsp_cdfoc_v4_tle5014_on_dma_cplt() - 在 HAL_SPI_RxCpltCallback(&hspi1) 中抬高片选并刷新角度缓存
+ */
+void bsp_cdfoc_v4_tle5014_on_dma_cplt(void)
+{
+#ifdef WG_FOC_USE_STM32G4_HAL
+	HAL_GPIO_WritePin(SEN_CS_GPIO_Port, SEN_CS_Pin, GPIO_PIN_SET);
+#endif
+	bsp_cdfoc_v4_tle5014_feed_dma_words(s_tle_dma_rx[0], s_tle_dma_rx[1]);
+}
+
+/**
+ * cdfoc_enc_init() - 初始化 TLE5014SP16-E0001 SPI1 片选引脚为空闲高电平并复位 DMA 缓存
  * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
  *
  * Return: FOC_OK 表示初始化成功
@@ -581,6 +681,10 @@ bool bsp_cdfoc_v4_tle5014_verify_frame(uint16_t cmd_word, uint16_t angle_word, u
 static foc_err_t cdfoc_enc_init(void *ctx)
 {
 	(void)ctx;
+	s_tle_dma_raw = 0U;
+	s_tle_dma_valid = false;
+	s_tle_dma_rx[0] = 0U;
+	s_tle_dma_rx[1] = 0U;
 #ifdef WG_FOC_USE_STM32G4_HAL
 	HAL_GPIO_WritePin(SEN_CS_GPIO_Port, SEN_CS_Pin, GPIO_PIN_SET);
 #endif
@@ -588,16 +692,15 @@ static foc_err_t cdfoc_enc_init(void *ctx)
 }
 
 /**
- * cdfoc_enc_read_raw() - 通过 SPI1 三线 SSC 读取 TLE5014 15 位原始角度与 CRC 有效性
+ * cdfoc_enc_read_raw() - 读取 TLE5014 15 位原始角度与 CRC 有效性（支持 DMA 零等待或 ISR 安全直采）
  * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
  * @raw_count: 输出 15 位绝对角度计数值指针（范围 0 ~ 32767，不可为空）
  * @valid: 输出帧校验有效标志指针（true 表示 SPI 正常且 CRC-8 通过，不可为空）
  *
- * 硬件说明：sensor_tle5014_v1.pdf 中 MOSI 直连 DATA，MISO 经 470R 电阻 R2 隔离接入 DATA。
- * 推荐在 CubeMX 中将 SPI1 配置为 Half-Duplex Master (BIDIMODE=1) 或发送命令后置 MOSI 为高阻，
- * 以避免接收阶段总线上 MOSI 与 TLE5014 DATA 发生推挽竞争。
+ *  - DMA 缓存模式（s_tle_dma_mode == true）：O(1) 直接读取最近一次 DMA 刷新结果，快环零阻塞；
+ *  - 直采模式（默认）：采用零 SysTick 依赖的 SPI1 半双工寄存器轮询，规避高优先级 ADC 中断死锁。
  *
- * Return: FOC_OK 表示完成本次采样，FOC_ERR_INVALID_ARG 表示输出指针为空
+ * Return: FOC_OK 表示完成本次采样，FOC_ERR_INVALID_ARG 表示输出指针为空，FOC_ERR_TIMEOUT 表示超时
  */
 static foc_err_t cdfoc_enc_read_raw(void *ctx, uint32_t *raw_count, bool *valid)
 {
@@ -605,33 +708,73 @@ static foc_err_t cdfoc_enc_read_raw(void *ctx, uint32_t *raw_count, bool *valid)
 	if (raw_count == NULL || valid == NULL)
 		return FOC_ERR_INVALID_ARG;
 
+	if (s_tle_dma_mode) {
+		*raw_count = s_tle_dma_raw;
+		*valid = s_tle_dma_valid;
+		return FOC_OK;
+	}
+
 #ifdef WG_FOC_USE_STM32G4_HAL
 	{
+		SPI_TypeDef *spi = hspi1.Instance;
 		uint16_t cmd = CDFOC_TLE5014_CMD_READ_ANGLE;
 		uint16_t rx_words[2] = {0U, 0U};
-		HAL_StatusTypeDef st1, st2;
+		uint32_t timeout;
+		uint8_t idx;
 
 		HAL_GPIO_WritePin(SEN_CS_GPIO_Port, SEN_CS_Pin, GPIO_PIN_RESET);
-		/* 阶段 1：发送 16 位读角度+安全字命令 */
-		st1 = HAL_SPI_Transmit(&hspi1, (uint8_t *)&cmd, 1U, 1U);
-		/* 阶段 2：接收 16 位角度字 + 16 位安全字（SPI1 配置为半双工单线模式时自动释放
-		 * MOSI） */
-		st2 = HAL_SPI_Receive(&hspi1, (uint8_t *)rx_words, 2U, 1U);
-		HAL_GPIO_WritePin(SEN_CS_GPIO_Port, SEN_CS_Pin, GPIO_PIN_SET);
 
-		if (st1 != HAL_OK || st2 != HAL_OK) {
-			*raw_count = 0U;
-			*valid = false;
-			return FOC_ERR_TIMEOUT;
+		/* 阶段 1：半双工发送方向，发出 16 位读角度+安全字命令 */
+		spi->CR1 |= SPI_CR1_BIDIOE | SPI_CR1_SPE;
+		timeout = CDFOC_SPI_POLL_TIMEOUT;
+		while ((spi->SR & SPI_SR_TXE) == 0U) {
+			if (--timeout == 0U)
+				goto spi1_timeout;
 		}
+		*(volatile uint16_t *)&spi->DR = cmd;
+		timeout = CDFOC_SPI_POLL_TIMEOUT;
+		while ((spi->SR & SPI_SR_BSY) != 0U) {
+			if (--timeout == 0U)
+				goto spi1_timeout;
+		}
+
+		/* 阶段 2：切为半双工接收方向（释放 MOSI 避免与 DATA 竞争），读 2×16-bit */
+		spi->CR1 &= ~(SPI_CR1_SPE | SPI_CR1_BIDIOE);
+		while ((spi->SR & SPI_SR_RXNE) != 0U)
+			(void)*(volatile uint16_t *)&spi->DR;
+		spi->CR1 |= SPI_CR1_SPE;
+
+		for (idx = 0U; idx < 2U; idx++) {
+			timeout = CDFOC_SPI_POLL_TIMEOUT;
+			while ((spi->SR & SPI_SR_RXNE) == 0U) {
+				if (--timeout == 0U) {
+					spi->CR1 &= ~SPI_CR1_SPE;
+					goto spi1_timeout;
+				}
+			}
+			rx_words[idx] = *(volatile uint16_t *)&spi->DR;
+			if (idx == 0U) {
+				/* 第 2 个字开始移入后立即清除 SPE 以在恰好 2 字处停止时钟 */
+				spi->CR1 &= ~SPI_CR1_SPE;
+			}
+		}
+
+		HAL_GPIO_WritePin(SEN_CS_GPIO_Port, SEN_CS_Pin, GPIO_PIN_SET);
 		*raw_count = (uint32_t)(rx_words[0] & CDFOC_TLE5014_ANGLE_MASK);
 		*valid = bsp_cdfoc_v4_tle5014_verify_frame(cmd, rx_words[0], rx_words[1]);
+		return FOC_OK;
+
+	spi1_timeout:
+		HAL_GPIO_WritePin(SEN_CS_GPIO_Port, SEN_CS_Pin, GPIO_PIN_SET);
+		*raw_count = 0U;
+		*valid = false;
+		return FOC_ERR_TIMEOUT;
 	}
 #else
 	*raw_count = 0U;
 	*valid = true;
-#endif
 	return FOC_OK;
+#endif
 }
 
 /**
@@ -781,12 +924,69 @@ foc_hal_time_t bsp_cdfoc_v4_time_hal(void)
 }
 
 /**
+ * cdfoc_dbg_uart_send() - 通过 PB10 (USART3_TX / DBG_TX) 专用调试口发送 VOFA+ 波形或文本日志
+ * @ctx: 通信上下文指针（未使用，可为 NULL）
+ * @data: 待发送字节缓冲区指针
+ * @len: 待发送字节数
+ *
+ * 与 RS-485 CDBUS (SPI2) 完全物理隔离，避免 VOFA+ 裸二进制流干扰 KPCD 协议帧。
+ *
+ * Return: 实际发送字节数，发送失败或参数无效返回 0
+ */
+static size_t cdfoc_dbg_uart_send(void *ctx, const uint8_t *data, size_t len)
+{
+	(void)ctx;
+	if (data == NULL || len == 0U)
+		return 0U;
+#ifdef WG_FOC_USE_STM32G4_HAL
+	return (HAL_UART_Transmit(&huart3, (uint8_t *)(uintptr_t)data, (uint16_t)len, 5U) == HAL_OK)
+		   ? len
+		   : 0U;
+#else
+	return len;
+#endif
+}
+
+/**
+ * cdfoc_dbg_uart_recv() - PB10 DBG_TX 为纯单向发送引脚，接收回调始终返回 0
+ * @ctx: 通信上下文指针（未使用）
+ * @buf: 接收缓冲区指针（未使用）
+ * @max_len: 最大长度（未使用）
+ *
+ * Return: 0U
+ */
+static size_t cdfoc_dbg_uart_recv(void *ctx, uint8_t *buf, size_t max_len)
+{
+	(void)ctx;
+	(void)buf;
+	(void)max_len;
+	return 0U;
+}
+
+static const foc_comm_ops_t k_cdfoc_dbg_uart_ops = {
+    .send = cdfoc_dbg_uart_send,
+    .recv = cdfoc_dbg_uart_recv,
+};
+
+/**
+ * bsp_cdfoc_v4_dbg_uart_comm() - 导出绑定 PB10 (USART3_TX / DBG_TX) 的专用 VOFA+/日志通信句柄
+ *
+ * Return: 仅用于波形与调试输出的 foc_comm_if_t 句柄
+ */
+foc_comm_if_t bsp_cdfoc_v4_dbg_uart_comm(void)
+{
+	foc_comm_if_t comm = {.ctx = NULL, .ops = &k_cdfoc_dbg_uart_ops};
+
+	return comm;
+}
+
+/**
  * bsp_cdfoc_v4_init_hw() - 一键填充适配 CDFOC v4.3.1 + TLE5014 + CDCTL01A 的 foc_app_hw_t 配置
  * @hw: 输出顶层应用硬件绑定结构体指针（不可为空）
  *
  * 默认绑定：20 kHz 快环（电流闭环）、1 kHz 中环、TLE5014 15 位磁编码器、
- * CDCTL01A (SPI2) RS-485 CDBUS 通信接口（自动执行默认配置初始化，对接 KPCD 协议）；
- * Flash 存储 nv_storage 留空由用户按需追加挂载。
+ * CDCTL01A (SPI2) RS-485 CDBUS 通信接口（hw->comm 对接 KPCD 协议）以及
+ * PB10 (USART3_TX / DBG_TX) 独立波形发送口（hw->scope_comm 对接 VOFA+）。
  *
  * Return: FOC_OK 表示填充与 CDCTL01A 初始化成功，其余为错误码
  */
@@ -807,6 +1007,7 @@ foc_err_t bsp_cdfoc_v4_init_hw(foc_app_hw_t *hw)
 	hw->hal_encoder = bsp_cdfoc_v4_encoder_hal();
 	hw->hal_time = bsp_cdfoc_v4_time_hal();
 	hw->comm = bsp_cdfoc_v4_cdbus_comm();
+	hw->scope_comm = bsp_cdfoc_v4_dbg_uart_comm();
 	hw->elec_sensor_type = FOC_ELEC_SENSOR_ENCODER;
 	hw->fast_loop_hz = CDFOC_PWM_FREQ_HZ;
 	hw->medium_loop_hz = CDFOC_MEDIUM_LOOP_HZ;

@@ -49,8 +49,9 @@ typedef struct {
 	foc_hal_pwm_t hal_pwm;
 	foc_hal_adc_t hal_adc;
 	foc_hal_encoder_t hal_encoder;
-	foc_hal_time_t hal_time;		 /* 可选时间与中断临界区接口 */
-	foc_comm_if_t comm;			 /* 可选串口/RS-485/USB 通信接口 */
+	foc_hal_time_t hal_time; /* 可选时间与中断临界区接口 */
+	foc_comm_if_t comm;	 /* 可选串口/RS-485/CDBUS/USB KPCD 通信接口 */
+	foc_comm_if_t scope_comm; /* 可选独立 VOFA+ 波形/日志发送口（留空则复用 comm） */
 	foc_nv_storage_t nv_storage;		 /* 可选掉电 Flash 参数存储接口 */
 	foc_elec_sensor_type_t elec_sensor_type; /* 电角度来源：磁编或线性霍尔 */
 	foc_lhall_mode_t lhall_mode; /* 线性霍尔布局：3 路 120 度 / 2 路 90 度 */
