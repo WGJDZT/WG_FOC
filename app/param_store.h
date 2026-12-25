@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 #define FOC_PARAM_MAGIC (0x57474643UL) /* 魔数 "WGFC" */
-#define FOC_PARAM_VERSION (2U)
+#define FOC_PARAM_VERSION (3U)
 
 typedef struct {
 	uint32_t magic;
@@ -25,6 +25,7 @@ typedef struct {
 	int8_t encoder_dir;
 	uint8_t pad[2];
 	float rs;
+	float rs_temp_ref; /* 标称电阻 rs 对应的参考绕组温度 (deg C，默认 25.0) */
 	float ld;
 	float lq;
 	float flux_linkage;
@@ -40,10 +41,11 @@ typedef struct {
 	float pos_kp;
 	float pos_ki;
 
-	/* 混用 LQR 路径专属位置环状态反馈参数 */
+	/* 混用 LQR 与 ADRC 路径专属参数 */
 	float lqr_pos_k_vel;
 	float lqr_pos_k_acc_ff;
 	float lqr_pos_int_zone;
+	float adrc_b0_ms; /* ADRC 缩放控制增益 b0 * 1e-3 (rad/(s*ms*A)，默认 1.0) */
 
 	/* 摩擦前馈补偿参数（全零表示未启用） */
 	float fric_i_static;

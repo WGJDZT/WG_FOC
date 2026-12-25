@@ -55,6 +55,50 @@ void foc_calib_motor_start(foc_calib_motor_t *cal, const foc_calib_motor_cfg_t *
 bool foc_calib_motor_step(foc_calib_motor_t *cal, const foc_ab_t *i_ab, foc_ab_t *u_ab_out,
 			  foc_real_t dt);
 
+/* ==================== 永磁体磁链 psi_f 恒速稳态在线/离线辨识 ==================== */
+
+typedef enum {
+	FOC_FCAL_IDLE = 0,
+	FOC_FCAL_SETTLE,  /* 恒速提速稳定等待阶段 */
+	FOC_FCAL_MEASURE, /* 稳态采样积分计算 psi_f = (uq - Rs*iq - we*Ld*id) / we */
+	FOC_FCAL_DONE,
+	FOC_FCAL_FAILED
+} foc_calib_flux_stage_t;
+
+typedef struct {
+	uint8_t pole_pairs;	      /* 电机极对数（用于同步计算转矩常数 Kt） */
+	foc_real_t rs;		      /* 定子相电阻 (Ohm) */
+	foc_real_t ld;		      /* d 轴电感 (H) */
+	foc_real_t target_mech_speed; /* 标定目标恒定机械角速度 (rad/s，默认 30 rad/s) */
+	foc_real_t min_elec_speed; /* 有效采样最低电角速度阈值 (rad/s，默认 30 rad/s) */
+	foc_real_t settle_time_s;  /* 转速稳定等待时长 (s，默认 0.4 s) */
+	foc_real_t measure_time_s; /* 稳态平均采样时长 (s，默认 0.6 s) */
+} foc_calib_flux_cfg_t;
+
+typedef struct {
+	foc_calib_flux_cfg_t cfg;
+	foc_calib_flux_stage_t stage;
+	float timer_s;
+	float sum_bemf;
+	float sum_abs_we;
+	uint32_t sample_cnt;
+
+	/* 辨识结果 */
+	foc_real_t flux_est; /* 辨识得到的永磁体磁链 psi_f (Wb) */
+	float kt_est;	     /* 同步推导的转矩常数 Kt = 1.5 * pole_pairs * psi_f (N*m/A) */
+} foc_calib_flux_t;
+
+void foc_calib_flux_default_cfg(foc_calib_flux_cfg_t *cfg, const foc_motor_param_t *param);
+void foc_calib_flux_start(foc_calib_flux_t *cal, const foc_calib_flux_cfg_t *cfg);
+
+/*
+ * 中环（1~4 kHz）步进执行永磁磁链辨识：
+ *  在速度闭环恒速空载运行下，由稳态电压方程解析辨识 psi_f 与 Kt。
+ *  返回 true 表示辨识结束（成功与否见 cal->stage == FOC_FCAL_DONE）。
+ */
+bool foc_calib_flux_step(foc_calib_flux_t *cal, const foc_dq_t *u_dq, const foc_dq_t *i_dq,
+			 foc_real_t elec_speed, foc_real_t dt);
+
 #ifdef __cplusplus
 }
 #endif

@@ -7,6 +7,7 @@
 
 #include "calibration/calib_anticog.h"
 #include "calibration/calib_encoder.h"
+#include "calibration/calib_inertia.h"
 #include "calibration/calib_motor.h"
 #include "calibration/calib_offset.h"
 #include "core/controller.h"
@@ -33,16 +34,22 @@ typedef struct {
 	foc_linear_hall_t linear_hall;
 	foc_calib_offset_t cal_offset;
 	foc_calib_motor_t cal_motor;
+	foc_calib_flux_t cal_flux;
 	foc_calib_encoder_t cal_encoder;
 	foc_calib_anticog_t cal_anticog;
+	foc_calib_inertia_t cal_inertia;
 	foc_protocol_t proto;
 	foc_scope_t scope;
+	foc_comm_if_t diag_comm; /* 独立波形/黑匣子诊断口（默认同 scope_comm） */
 	foc_nv_storage_t nv_storage;
 	foc_nv_params_t params;
 	foc_real_t fast_dt;
 	foc_real_t medium_dt;
 	uint32_t medium_us;	  /* 中环单次周期 (us)，用于纯整数精确累加毫秒 */
 	uint32_t proto_ms_acc_us; /* 协议定时微秒累加器 */
+	float inertia_j_est;	  /* 最近一次正弦辨识得到的转动惯量 J (kg*m^2) */
+	float damping_b_est;	  /* 最近一次正弦辨识得到的粘滞阻尼 B (N*m*s/rad) */
+	volatile bool lqr_design_pending; /* 惯量辨识完成后在慢环离线求解 DARE */
 } foc_app_t;
 
 typedef struct {
@@ -64,11 +71,16 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw);
 /* 从非易失介质加载/保存参数（已自动衔接 KPCD save_conf 寄存器） */
 foc_err_t foc_app_save_params(foc_app_t *app);
 
-/* 触发四类自校准流程 */
+/* 触发六类自校准/辨识流程（含永磁磁链 psi_f 与转动惯量 J/B 自动整定） */
 foc_err_t foc_app_start_offset_calib(foc_app_t *app);
 foc_err_t foc_app_start_encoder_calib(foc_app_t *app);
 foc_err_t foc_app_start_motor_calib(foc_app_t *app);
+foc_err_t foc_app_start_flux_calib(foc_app_t *app, const foc_calib_flux_cfg_t *cfg);
 foc_err_t foc_app_start_anticog_calib(foc_app_t *app);
+foc_err_t foc_app_start_inertia_calib(foc_app_t *app, const foc_calib_inertia_cfg_t *cfg);
+
+/* 按时间正序导出故障黑匣子冻结波形（CSV 文本行，经 diag_comm 或 KPCD 端口 0x09 发送） */
+size_t foc_app_dump_blackbox(foc_app_t *app, bool rearm);
 
 /* 快环中断入口（挂载至 ADC 注入/PWM 中断，如 20 kHz） */
 void foc_app_fast_isr(foc_app_t *app);

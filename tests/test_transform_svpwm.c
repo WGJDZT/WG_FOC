@@ -833,9 +833,32 @@ static void test_bsp_cdfoc_v4(void)
 			g_failures++;
 		} else {
 			check_near(loaded.rs, 0.345f, 1e-4f, "Flash A/B 乒乓掉电回退旧有效页");
+			check_near(loaded.rs_temp_ref, 25.0f, 1e-3f,
+				   "参数表 v3 rs_temp_ref 默认值");
+			check_near(loaded.adrc_b0_ms, 1.0f, 1e-3f, "参数表 v3 adrc_b0_ms 默认值");
 		}
 		bsp_cdfoc_v4_flash_sim_reset();
 	}
+
+	/* 8. 故障黑匣子按时间正序 CSV 文本导出与自动重装 */
+#if FOC_ENABLE_BLACKBOX
+	{
+		foc_telemetry_t t;
+		size_t dumped;
+
+		memset(&t, 0, sizeof(t));
+		t.i_dq.q = FOC_R(3.25);
+		t.v_bus = FOC_R(24.0);
+		foc_blackbox_record(&app.motor.blackbox, &t, FOC_FAULT_NONE, false);
+		foc_blackbox_record(&app.motor.blackbox, &t, FOC_FAULT_DRV_FAULT, true);
+		dumped = foc_app_dump_blackbox(&app, true);
+		if (dumped < 2U || app.motor.blackbox.state != FOC_BB_ARMED) {
+			fprintf(stderr, "FAIL: foc_app_dump_blackbox 导出或重装失败 (dumped=%lu)\n",
+				(unsigned long)dumped);
+			g_failures++;
+		}
+	}
+#endif
 #endif
 }
 

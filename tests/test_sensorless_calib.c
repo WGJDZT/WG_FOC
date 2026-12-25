@@ -640,6 +640,87 @@ static void test_flying_start_catch_spin(void)
 #endif
 }
 
+/* ==================== 7. 永磁体磁链 psi_f 恒速稳态辨识仿真测试 ==================== */
+
+/**
+ * test_calib_flux_e2e() - 在 RK4 PMSM 闭环恒速运行下端到端验证永磁磁链 psi_f 与 Kt 自动辨识精度
+ */
+static void test_calib_flux_e2e(void)
+{
+	static const foc_hal_encoder_ops_t k_enc_ops = {
+	    .init = vmodel_enc_init, .read_raw_count = vmodel_enc_read, .get_cpr = vmodel_enc_cpr};
+	sim_pmsm_t sim;
+	foc_motor_t motor;
+	foc_controller_cfg_t cfg;
+	foc_encoder_t enc;
+	foc_encoder_cfg_t ecfg;
+	foc_calib_flux_t fcal;
+	foc_calib_flux_cfg_t fcfg;
+	const foc_real_t dt_fast = FOC_FROM_FLOAT(1.0f / 20000.0f);
+	const foc_real_t dt_med = FOC_FROM_FLOAT(1.0f / 1000.0f);
+	int ms, k;
+	bool done = false;
+
+	sim_pmsm_init(&sim, NULL);
+	foc_encoder_default_cfg(&ecfg);
+	ecfg.hal.ctx = &sim;
+	ecfg.hal.ops = &k_enc_ops;
+	ecfg.pole_pairs = sim.cfg.pole_pairs;
+	ecfg.direction = 1;
+	ecfg.elec_offset = FOC_ZERO;
+	(void)foc_encoder_init(&enc, &ecfg);
+
+	foc_controller_default_cfg(&cfg);
+	cfg.motor_param.pole_pairs = sim.cfg.pole_pairs;
+	cfg.motor_param.rs = FOC_FROM_FLOAT((float)sim.cfg.rs);
+	cfg.motor_param.ld = FOC_FROM_FLOAT((float)sim.cfg.ld);
+	cfg.motor_param.lq = FOC_FROM_FLOAT((float)sim.cfg.lq);
+	/* 故意填入偏差 50% 的初始磁链，检验自动辨识纠偏能力 */
+	cfg.motor_param.flux_linkage = FOC_FROM_FLOAT((float)sim.cfg.flux_linkage * 0.5f);
+	cfg.motor_param.i_max = FOC_R(15.0);
+	cfg.motor_param.speed_max = FOC_R(150.0);
+	cfg.hal_pwm.ctx = &sim;
+	cfg.hal_pwm.ops = &k_sim_pwm_ops;
+	cfg.hal_adc.ctx = &sim;
+	cfg.hal_adc.ops = &k_sim_adc_ops;
+	cfg.sensor = foc_encoder_as_sensor(&enc);
+	(void)foc_controller_init(&motor, &cfg);
+	foc_ctrl_path_auto_tune_current(&motor.ctrl, &motor.param, FOC_R(500.0));
+
+	foc_calib_flux_default_cfg(&fcfg, &motor.param);
+	fcfg.target_mech_speed = FOC_R(40.0);
+	fcfg.settle_time_s = FOC_R(0.3);
+	fcfg.measure_time_s = FOC_R(0.4);
+	foc_calib_flux_start(&fcal, &fcfg);
+
+	(void)foc_set_mode(&motor, FOC_MODE_SPEED);
+	foc_set_target_speed(&motor, fcfg.target_mech_speed);
+	(void)foc_enable(&motor);
+
+	for (ms = 0; ms < 1000; ms++) {
+		foc_controller_medium_tick(&motor, dt_med);
+		for (k = 0; k < 20; k++) {
+			foc_controller_fast_tick(&motor, dt_fast);
+			sim_pmsm_step(&sim, 1.0 / 20000.0);
+		}
+		if (foc_calib_flux_step(&fcal, &motor.tel.u_dq, &motor.tel.i_dq,
+					motor.tel.elec_speed, dt_med)) {
+			done = true;
+			break;
+		}
+	}
+
+	if (!done || fcal.stage != FOC_FCAL_DONE) {
+		fprintf(stderr, "FAIL: calib_flux 未正常完成 (stage=%d)\n", (int)fcal.stage);
+		g_failures++;
+		return;
+	}
+	check_near(FOC_TO_FLOAT(fcal.flux_est), (float)sim.cfg.flux_linkage,
+		   (float)sim.cfg.flux_linkage * 0.06f, "calib_flux 永磁磁链 psi_f 辨识精度");
+	check_near(fcal.kt_est, 1.5f * (float)sim.cfg.pole_pairs * (float)sim.cfg.flux_linkage,
+		   0.01f, "calib_flux 推导转矩常数 Kt 精度");
+}
+
 /**
  * main() - 无感切环、离线自校准、无电流环电压模型与飞车启动物理仿真测试入口
  *
@@ -654,6 +735,7 @@ int main(void)
 	test_calib_inertia_e2e();
 	test_voltage_model_closedloop();
 	test_flying_start_catch_spin();
+	test_calib_flux_e2e();
 
 	if (g_failures == 0) {
 		printf("PASS: test_sensorless_calib [FOC_USE_FLOAT=%d, PATH=%d]\n", FOC_USE_FLOAT,

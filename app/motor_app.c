@@ -245,6 +245,10 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	if (err != FOC_OK)
 		return err;
 
+	/* 将标称相电阻与参考温度同步到温度补偿基准 */
+	foc_controller_set_rs_nominal(&app->motor, FOC_FROM_FLOAT(app->params.rs),
+				      FOC_FROM_FLOAT(app->params.rs_temp_ref));
+
 	/* 将掉电参数表中的环路增益、补偿参数与 ADC 零偏还原到控制器及 ADC 驱动 */
 	if (app->params.curr_bw_hz > 0.0f) {
 		foc_ctrl_path_auto_tune_current(&app->motor.ctrl, &app->motor.param,
@@ -264,6 +268,13 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 			    FOC_FROM_FLOAT(app->params.lqr_pos_k_acc_ff);
 			app->motor.ctrl.pos_lqr.int_zone =
 			    FOC_FROM_FLOAT(app->params.lqr_pos_int_zone);
+#elif FOC_CTRL_PATH == FOC_CTRL_PATH_ADRC
+			if (app->params.adrc_b0_ms > 0.01f) {
+				foc_path_adrc_set_speed_params(
+				    &app->motor.ctrl, FOC_FROM_FLOAT(app->params.speed_kp),
+				    FOC_FROM_FLOAT(app->params.speed_ki),
+				    FOC_FROM_FLOAT(app->params.adrc_b0_ms));
+			}
 #endif
 		}
 #if FOC_ENABLE_COMP
@@ -298,6 +309,8 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 		app->params.lqr_pos_k_vel = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.k_vel);
 		app->params.lqr_pos_k_acc_ff = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.k_acc_ff);
 		app->params.lqr_pos_int_zone = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.int_zone);
+#elif FOC_CTRL_PATH == FOC_CTRL_PATH_ADRC
+		app->params.adrc_b0_ms = FOC_TO_FLOAT(app->motor.ctrl.speed_adrc.b0_ms);
 #endif
 	}
 
@@ -319,6 +332,7 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	kpcd_hooks.on_encoder_cali = app_on_kpcd_encoder_cali;
 	foc_protocol_set_hooks(&app->proto, &kpcd_hooks);
 
+	app->diag_comm = hw->scope_comm;
 #if FOC_ENABLE_SCOPE
 	{
 		foc_comm_if_t scomm = (hw->scope_comm.ops != NULL) ? hw->scope_comm : hw->comm;
@@ -344,11 +358,13 @@ foc_err_t foc_app_save_params(foc_app_t *app)
 	app->params.ctrl_path_id = (uint8_t)FOC_CTRL_PATH;
 	app->params.pole_pairs = app->motor.param.pole_pairs;
 #if FOC_ENABLE_RS_TEMP_COMP
-	/* 持久化参考温度下的标称电阻 rs_nominal，避免热机保存后冷机上电电阻系统性偏高 */
+	/* 持久化参考温度下的标称电阻 rs_nominal 与基准温度，避免热机保存后冷机上电偏高 */
 	app->params.rs = FOC_TO_FLOAT((app->motor.rs_nominal > FOC_ZERO) ? app->motor.rs_nominal
 									 : app->motor.param.rs);
+	app->params.rs_temp_ref = FOC_TO_FLOAT(app->motor.rs_temp_ref);
 #else
 	app->params.rs = FOC_TO_FLOAT(app->motor.param.rs);
+	app->params.rs_temp_ref = 25.0f;
 #endif
 	app->params.ld = FOC_TO_FLOAT(app->motor.param.ld);
 	app->params.lq = FOC_TO_FLOAT(app->motor.param.lq);
@@ -370,6 +386,8 @@ foc_err_t foc_app_save_params(foc_app_t *app)
 	app->params.lqr_pos_k_vel = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.k_vel);
 	app->params.lqr_pos_k_acc_ff = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.k_acc_ff);
 	app->params.lqr_pos_int_zone = FOC_TO_FLOAT(app->motor.ctrl.pos_lqr.int_zone);
+#elif FOC_CTRL_PATH == FOC_CTRL_PATH_ADRC
+	app->params.adrc_b0_ms = FOC_TO_FLOAT(app->motor.ctrl.speed_adrc.b0_ms);
 #endif
 #if FOC_ENABLE_COMP
 	app->params.fric_i_static = FOC_TO_FLOAT(app->motor.comp.friction.i_static);
@@ -429,6 +447,35 @@ foc_err_t foc_app_start_motor_calib(foc_app_t *app)
 }
 
 /**
+ * foc_app_start_flux_calib() - 在速度闭环下启动永磁体磁链 psi_f 恒速稳态辨识
+ * @app: 顶层应用实例结构体指针
+ * @cfg: 磁链辨识配置指针（为 NULL 时依据当前电机参数自动生成默认配置）
+ *
+ * 辨识在中环自动推进：切入速度模式旋转至目标恒速并积分求解 psi_f，完成后自动写入
+ * motor.param.flux_linkage 与 params.flux_linkage 并平滑减速至 0。
+ *
+ * Return: 启动成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG
+ */
+foc_err_t foc_app_start_flux_calib(foc_app_t *app, const foc_calib_flux_cfg_t *cfg)
+{
+	foc_calib_flux_cfg_t local_cfg;
+	foc_err_t err;
+
+	if (app == NULL)
+		return FOC_ERR_INVALID_ARG;
+	if (cfg != NULL)
+		local_cfg = *cfg;
+	else
+		foc_calib_flux_default_cfg(&local_cfg, &app->motor.param);
+
+	foc_calib_flux_start(&app->cal_flux, &local_cfg);
+	(void)foc_set_mode(&app->motor, FOC_MODE_SPEED);
+	foc_set_target_speed(&app->motor, local_cfg.target_mech_speed);
+	err = foc_enable(&app->motor);
+	return err;
+}
+
+/**
  * foc_app_start_anticog_calib() - 启动正反转齿槽转矩自动标定并请求切入齿槽校准态
  * @app: 顶层应用实例结构体指针
  *
@@ -440,6 +487,208 @@ foc_err_t foc_app_start_anticog_calib(foc_app_t *app)
 		return FOC_ERR_INVALID_ARG;
 	foc_calib_anticog_start(&app->cal_anticog, NULL);
 	return foc_fsm_request_state(&app->motor.fsm, FOC_STATE_CALIB_ANTICOG);
+}
+
+/**
+ * foc_app_start_inertia_calib() - 在力矩闭环下启动正弦激励转动惯量 J 与阻尼 B 辨识
+ * @app: 顶层应用实例结构体指针
+ * @cfg: 惯量辨识配置指针（为 NULL 时按当前极对数与磁链推导 Kt 填充默认配置）
+ *
+ * 辨识完成后自动清零激励力矩，并依据当前编译控制路径执行自整定：
+ *  - HYBRID_LQR：置位 lqr_design_pending，在慢环离线求解双精度 DARE 刷新位置/速度 LQI 增益；
+ *  - ADRC      ：自动更新 b0_ms = Kt / (1000 * J) 以匹配实测惯量。
+ *
+ * Return: 启动成功返回 FOC_OK，参数无效返回 FOC_ERR_INVALID_ARG
+ */
+foc_err_t foc_app_start_inertia_calib(foc_app_t *app, const foc_calib_inertia_cfg_t *cfg)
+{
+	foc_calib_inertia_cfg_t local_cfg;
+
+	if (app == NULL)
+		return FOC_ERR_INVALID_ARG;
+	if (cfg != NULL) {
+		local_cfg = *cfg;
+	} else {
+		float kt = 1.5f * (float)app->motor.param.pole_pairs *
+			   FOC_TO_FLOAT(app->motor.param.flux_linkage);
+
+		foc_calib_inertia_default_cfg(&local_cfg, kt);
+	}
+
+	foc_calib_inertia_start(&app->cal_inertia, &local_cfg);
+	app->lqr_design_pending = false;
+	(void)foc_set_mode(&app->motor, FOC_MODE_TORQUE_IQ);
+	foc_set_target_idq(&app->motor, FOC_ZERO, FOC_ZERO);
+	return foc_enable(&app->motor);
+}
+
+/* ==================== 零 stdio 轻量化故障黑匣子文本导出 ==================== */
+
+#if FOC_ENABLE_BLACKBOX
+/**
+ * bb_append_str() - 向行缓冲追加定长 ASCII 字符串（不依赖 printf/snprintf，省 Flash）
+ * @dst: 行缓冲起始指针
+ * @pos: 当前写入游标指针
+ * @cap: 缓冲区总容量
+ * @s: 以 '\0' 结尾的字符串
+ */
+static void bb_append_str(char *dst, size_t *pos, size_t cap, const char *s)
+{
+	while (*s != '\0' && *pos + 1U < cap)
+		dst[(*pos)++] = *s++;
+	dst[*pos] = '\0';
+}
+
+/**
+ * bb_append_u32() - 向行缓冲追加无符号十进制整数
+ * @dst: 行缓冲起始指针
+ * @pos: 当前写入游标指针
+ * @cap: 缓冲区总容量
+ * @val: 待格式化无符号整数
+ */
+static void bb_append_u32(char *dst, size_t *pos, size_t cap, uint32_t val)
+{
+	char tmp[12];
+	size_t n = 0U;
+
+	do {
+		tmp[n++] = (char)('0' + (val % 10U));
+		val /= 10U;
+	} while (val != 0U && n < sizeof(tmp));
+
+	while (n > 0U && *pos + 1U < cap)
+		dst[(*pos)++] = tmp[--n];
+	dst[*pos] = '\0';
+}
+
+/**
+ * bb_append_hex32() - 向行缓冲追加 0x 前缀十六进制故障位图
+ * @dst: 行缓冲起始指针
+ * @pos: 当前写入游标指针
+ * @cap: 缓冲区总容量
+ * @val: 待格式化 32 位掩码
+ */
+static void bb_append_hex32(char *dst, size_t *pos, size_t cap, uint32_t val)
+{
+	static const char k_hex[] = "0123456789ABCDEF";
+	int shift;
+
+	bb_append_str(dst, pos, cap, "0x");
+	for (shift = 28; shift >= 0; shift -= 4) {
+		if (*pos + 1U < cap)
+			dst[(*pos)++] = k_hex[(val >> shift) & 0x0FUL];
+	}
+	dst[*pos] = '\0';
+}
+
+/**
+ * bb_append_centi() - 将 foc_real_t 格式化为保留两位小数的十进制文本（零 stdio 开销）
+ * @dst: 行缓冲起始指针
+ * @pos: 当前写入游标指针
+ * @cap: 缓冲区总容量
+ * @val: 待格式化物理量
+ */
+static void bb_append_centi(char *dst, size_t *pos, size_t cap, foc_real_t val)
+{
+	float f = FOC_TO_FLOAT(val);
+	int32_t scaled;
+	uint32_t abs_s;
+
+	if (f < -100000.0f)
+		f = -100000.0f;
+	if (f > 100000.0f)
+		f = 100000.0f;
+	scaled = (int32_t)(f * 100.0f + ((f >= 0.0f) ? 0.5f : -0.5f));
+	if (scaled < 0) {
+		bb_append_str(dst, pos, cap, "-");
+		abs_s = (uint32_t)(-scaled);
+	} else {
+		abs_s = (uint32_t)scaled;
+	}
+	bb_append_u32(dst, pos, cap, abs_s / 100U);
+	bb_append_str(dst, pos, cap, ".");
+	if ((abs_s % 100U) < 10U)
+		bb_append_str(dst, pos, cap, "0");
+	bb_append_u32(dst, pos, cap, abs_s % 100U);
+}
+
+/**
+ * bb_emit_line() - 通过独立诊断串口 diag_comm（若挂载）或 KPCD 端口 0x09 发送一行诊断文本
+ * @app: 顶层应用实例指针
+ * @line: 以 '\0' 结尾的文本行
+ */
+static void bb_emit_line(foc_app_t *app, const char *line)
+{
+	if (app->diag_comm.ops != NULL && app->diag_comm.ops->send != NULL) {
+		(void)app->diag_comm.ops->send(app->diag_comm.ctx, (const uint8_t *)line,
+					       strlen(line));
+	} else {
+		kpcd_send_debug_print(&app->proto, line);
+	}
+}
+#endif /* FOC_ENABLE_BLACKBOX */
+
+/**
+ * foc_app_dump_blackbox() - 按时间正序导出故障黑匣子全部有效录波帧（CSV 文本行）
+ * @app: 顶层应用实例结构体指针
+ * @rearm: 导出完成后是否自动调用 foc_controller_rearm_blackbox() 重装待命
+ *
+ * 优先走独立诊断口 diag_comm（如 CDFOC v4.3.1 的 PB10 DBG_TX），未挂载时回退至
+ * KPCD 端口 0x09 调试打印通道，全程零 printf 依赖以节省嵌入式 Flash。
+ *
+ * Return: 成功导出的有效帧数量（未启用黑匣子或无数据时返回 0）
+ */
+size_t foc_app_dump_blackbox(foc_app_t *app, bool rearm)
+{
+#if FOC_ENABLE_BLACKBOX
+	foc_blackbox_frame_t f;
+	uint16_t idx;
+	size_t dumped = 0U;
+
+	if (app == NULL)
+		return 0U;
+
+	for (idx = 0U; idx < (uint16_t)FOC_BLACKBOX_DEPTH; idx++) {
+		char line[128];
+		size_t pos = 0U;
+
+		if (!foc_controller_read_blackbox(&app->motor, idx, &f))
+			break;
+		if (dumped == 0U)
+			bb_emit_line(app, "BB,idx,id,iq,ud,uq,vbus,elec_ang,spd,fault\r\n");
+
+		bb_append_str(line, &pos, sizeof(line), "BB,");
+		bb_append_u32(line, &pos, sizeof(line), idx);
+		bb_append_str(line, &pos, sizeof(line), ",");
+		bb_append_centi(line, &pos, sizeof(line), f.id);
+		bb_append_str(line, &pos, sizeof(line), ",");
+		bb_append_centi(line, &pos, sizeof(line), f.iq);
+		bb_append_str(line, &pos, sizeof(line), ",");
+		bb_append_centi(line, &pos, sizeof(line), f.ud);
+		bb_append_str(line, &pos, sizeof(line), ",");
+		bb_append_centi(line, &pos, sizeof(line), f.uq);
+		bb_append_str(line, &pos, sizeof(line), ",");
+		bb_append_centi(line, &pos, sizeof(line), f.v_bus);
+		bb_append_str(line, &pos, sizeof(line), ",");
+		bb_append_centi(line, &pos, sizeof(line), f.elec_angle);
+		bb_append_str(line, &pos, sizeof(line), ",");
+		bb_append_centi(line, &pos, sizeof(line), f.mech_speed);
+		bb_append_str(line, &pos, sizeof(line), ",");
+		bb_append_hex32(line, &pos, sizeof(line), f.fault_flags);
+		bb_append_str(line, &pos, sizeof(line), "\r\n");
+
+		bb_emit_line(app, line);
+		dumped++;
+	}
+
+	if (rearm && dumped > 0U)
+		foc_controller_rearm_blackbox(&app->motor);
+	return dumped;
+#else
+	(void)app;
+	(void)rearm;
+	return 0U;
+#endif
 }
 
 /**
@@ -463,13 +712,61 @@ void foc_app_fast_isr(foc_app_t *app)
 }
 
 /**
- * foc_app_medium_isr() - 顶层中环中断入口，执行速度/位置环步进并推进协议毫秒时基
+ * foc_app_medium_isr() - 顶层中环中断入口，执行外环控制、磁链/惯量在线辨识与协议毫秒时基推进
  * @app: 顶层应用实例结构体指针（NULL 时直接返回）
  */
 void foc_app_medium_isr(foc_app_t *app)
 {
 	if (app == NULL)
 		return;
+
+	/* 推进运行态永磁磁链 psi_f 辨识（速度闭环恒速稳态采样） */
+	if (app->cal_flux.stage == FOC_FCAL_SETTLE || app->cal_flux.stage == FOC_FCAL_MEASURE) {
+		if (foc_calib_flux_step(&app->cal_flux, &app->motor.tel.u_dq, &app->motor.tel.i_dq,
+					app->motor.tel.elec_speed, app->medium_dt)) {
+			if (app->cal_flux.stage == FOC_FCAL_DONE) {
+				app->motor.param.flux_linkage = app->cal_flux.flux_est;
+				app->params.flux_linkage = FOC_TO_FLOAT(app->cal_flux.flux_est);
+			}
+			foc_set_target_speed(&app->motor, FOC_ZERO);
+		}
+	}
+
+	/* 推进运行态正弦激励转动惯量 J / 阻尼 B 辨识（力矩闭环） */
+	if (app->cal_inertia.stage == FOC_ICAL_WARMUP ||
+	    app->cal_inertia.stage == FOC_ICAL_MEASURE) {
+		foc_real_t iq_cmd = FOC_ZERO;
+
+		if (foc_calib_inertia_step(&app->cal_inertia, app->motor.tel.mech_speed, &iq_cmd,
+					   app->medium_dt)) {
+			foc_set_target_idq(&app->motor, FOC_ZERO, FOC_ZERO);
+			if (app->cal_inertia.stage == FOC_ICAL_DONE) {
+				app->inertia_j_est = app->cal_inertia.inertia_j;
+				app->damping_b_est = app->cal_inertia.damping_b;
+#if FOC_CTRL_PATH == FOC_CTRL_PATH_HYBRID_LQR
+				/* DARE 含双精度矩阵迭代，推迟至慢环安全执行，绝不阻塞中环中断 */
+				app->lqr_design_pending = true;
+#elif FOC_CTRL_PATH == FOC_CTRL_PATH_ADRC
+				if (app->inertia_j_est > 1e-7f) {
+					float b0_ms = app->cal_inertia.cfg.kt /
+						      (1000.0f * app->inertia_j_est);
+
+					if (b0_ms > 0.02f && b0_ms < 500.0f) {
+						foc_path_adrc_set_speed_params(
+						    &app->motor.ctrl,
+						    app->motor.ctrl.speed_adrc.wc_hz,
+						    app->motor.ctrl.speed_adrc.wo_hz,
+						    FOC_FROM_FLOAT(b0_ms));
+						app->params.adrc_b0_ms = b0_ms;
+					}
+				}
+#endif
+			}
+		} else {
+			foc_set_target_idq(&app->motor, FOC_ZERO, iq_cmd);
+		}
+	}
+
 	foc_controller_medium_tick(&app->motor, app->medium_dt);
 
 	/* 纯整数微秒累加，零浮点指令且兼容 500 Hz / 1 kHz / 2 kHz / 4 kHz 中环 */
@@ -483,13 +780,31 @@ void foc_app_medium_isr(foc_app_t *app)
 }
 
 /**
- * foc_app_slow_loop() - 顶层慢环主循环入口，轮询 KPCD 协议收发并刷新示波器波形发送
+ * foc_app_slow_loop() - 顶层慢环主循环入口，轮询 KPCD 协议、离线 LQR DARE 自整定与示波器发送
  * @app: 顶层应用实例结构体指针（NULL 时直接返回）
  */
 void foc_app_slow_loop(foc_app_t *app)
 {
 	if (app == NULL)
 		return;
+
+#if FOC_CTRL_PATH == FOC_CTRL_PATH_HYBRID_LQR
+	if (app->lqr_design_pending && app->inertia_j_est > 1e-7f) {
+		foc_lqr_plant_t plant;
+		foc_lqr_pos_weights_t pw = {80.0f, 1.0f, 40.0f, 1.0f};
+		foc_lqr_speed_weights_t sw = {10.0f, 200.0f, 1.0f};
+		float dt_med = FOC_TO_FLOAT(app->medium_dt);
+
+		app->lqr_design_pending = false;
+		plant.inertia_j = app->inertia_j_est;
+		plant.damping_b = (app->damping_b_est > 0.0f) ? app->damping_b_est : 0.0f;
+		plant.kt = 1.5f * (float)app->motor.param.pole_pairs *
+			   FOC_TO_FLOAT(app->motor.param.flux_linkage);
+		(void)foc_path_lqr_design_pos(&app->motor.ctrl, &plant, &pw, dt_med);
+		(void)foc_path_lqr_design_speed(&app->motor.ctrl, &plant, &sw, dt_med);
+	}
+#endif
+
 	foc_protocol_poll(&app->proto);
 #if FOC_ENABLE_SCOPE
 	foc_scope_flush(&app->scope);
