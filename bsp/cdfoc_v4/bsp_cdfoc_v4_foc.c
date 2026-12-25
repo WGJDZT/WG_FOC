@@ -34,6 +34,9 @@ extern UART_HandleTypeDef huart3; /* PB10 DBG_TX 专用高速 VOFA+ 波形与日
 /* 三相 ADC 零电流静态偏移（默认 12 位中点 2048，由 calib_offset 自动校准更新） */
 static float s_adc_off[3] = {2048.0f, 2048.0f, 2048.0f};
 
+/* DRV8323RS 0x06 CSA 内部短接校准模式激活标志（防止遗忘关闭导致带载瞎跑） */
+static bool s_drv_csa_cal_active = false;
+
 /* TLE5014 SPI1 DMA 提前采样零等待缓存状态 */
 static bool s_tle_dma_mode = (CDFOC_TLE5014_USE_DMA != 0);
 static volatile uint32_t s_tle_dma_raw = 0U;
@@ -195,11 +198,48 @@ foc_err_t bsp_cdfoc_v4_drv8323_init(void)
 	if (err != FOC_OK)
 		return err;
 
-	/* 0x06: 双向 VREF/2 中点 + 指定 CSA 增益 + 1.0 V 采样过流阈值 */
+	/* 0x06: 双向 VREF/2 中点 + 指定 CSA 增益 + 1.0 V 采样过流阈值（默认退出 CSA 短接校准） */
 	csa_ctrl = (uint16_t)(CDFOC_DRV_CSA_VREF_DIV |
 			      (((uint16_t)CDFOC_CSA_GAIN_REG) << CDFOC_DRV_CSA_GAIN_SHIFT) |
 			      CDFOC_DRV_CSA_SEN_LVL_1V);
-	return drv8323_write_reg(CDFOC_DRV_REG_CSA_CTRL, csa_ctrl);
+	err = drv8323_write_reg(CDFOC_DRV_REG_CSA_CTRL, csa_ctrl);
+	if (err == FOC_OK)
+		s_drv_csa_cal_active = false;
+	return err;
+}
+
+/**
+ * bsp_cdfoc_v4_drv8323_set_csa_cal() - 控制 DRV8323RS 三路 CSA 内部短接输入校准模式
+ * @enable: true 短接三相 CSA 输入至 VREF/2 以精确采集零偏，false 恢复正常相电流采样
+ *
+ * 严格保持 VREF/2 双向中点、CDFOC_CSA_GAIN_REG 增益与 1.0 V 过流阈值不变，仅置位/清零
+ * 寄存器 0x06 的 CSA_CAL_A/B/C[4:2]。建议在 calib_offset 采样前开启，采样结束后立即关闭；
+ * 即使调用方遗忘关闭，使能 TIM1 PWM 输出前也会由 cdfoc_pwm_enable() 自动强制退出。
+ *
+ * Return: FOC_OK 表示写入成功，其余为 SPI 传输错误码
+ */
+foc_err_t bsp_cdfoc_v4_drv8323_set_csa_cal(bool enable)
+{
+	uint16_t csa_ctrl =
+	    (uint16_t)(CDFOC_DRV_CSA_VREF_DIV |
+		       (((uint16_t)CDFOC_CSA_GAIN_REG) << CDFOC_DRV_CSA_GAIN_SHIFT) |
+		       CDFOC_DRV_CSA_SEN_LVL_1V | (enable ? CDFOC_DRV_CSA_CAL_ALL : 0U));
+	foc_err_t err;
+
+	err = drv8323_write_reg(CDFOC_DRV_REG_CSA_CTRL, csa_ctrl);
+	if (err == FOC_OK)
+		s_drv_csa_cal_active = enable;
+	return err;
+}
+
+/**
+ * bsp_cdfoc_v4_drv8323_is_csa_cal_enabled() - 查询 DRV8323RS 当前是否处于 CSA 内部短接校准模式
+ *
+ * Return: true 表示已短接 CSA 输入用于零偏校准，false 表示处于正常电流采样状态
+ */
+bool bsp_cdfoc_v4_drv8323_is_csa_cal_enabled(void)
+{
+	return s_drv_csa_cal_active;
 }
 
 /**
@@ -321,6 +361,8 @@ static foc_err_t cdfoc_pwm_init(void *ctx)
 static void cdfoc_pwm_enable(void *ctx, bool enable)
 {
 	(void)ctx;
+	if (enable && s_drv_csa_cal_active)
+		(void)bsp_cdfoc_v4_drv8323_set_csa_cal(false);
 #ifdef WG_FOC_USE_STM32G4_HAL
 	if (enable) {
 		(void)drv8323_write_reg(CDFOC_DRV_REG_DRV_CTRL,
@@ -845,6 +887,23 @@ static const foc_hal_encoder_ops_t k_cdfoc_enc_ops = {
 /* ==================== 5. DWT 微秒时间与 PRIMASK 临界区 ==================== */
 
 /**
+ * cdfoc_dwt_enable() - 自动开启 Cortex-M4 CoreDebug 与 DWT->CYCCNT 周期计数器
+ *
+ * 幂等操作：若 CubeMX 或启动代码尚未置位 TRCENA / CYCCNTENA，自动开启周期计数，
+ * 避免 DWT->CYCCNT 停在 0 导致微秒时间戳与 ISR 耗时监控失效。
+ */
+static void cdfoc_dwt_enable(void)
+{
+#ifdef WG_FOC_USE_STM32G4_HAL
+	CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+	if ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) == 0U) {
+		DWT->CYCCNT = 0U;
+		DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+	}
+#endif
+}
+
+/**
  * cdfoc_get_us() - 基于 Cortex-M4 DWT->CYCCNT 获取微秒级时间戳
  * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
  *
@@ -857,6 +916,25 @@ static uint32_t cdfoc_get_us(void *ctx)
 	return DWT->CYCCNT / (CDFOC_SYSCLK_HZ / 1000000UL);
 #else
 	return 0U;
+#endif
+}
+
+/**
+ * cdfoc_delay_us() - 基于 DWT->CYCCNT 周期差值执行无回绕隐患的微秒级阻塞延时
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ * @us: 目标延时微秒数（单位：us）
+ */
+static void cdfoc_delay_us(void *ctx, uint32_t us)
+{
+	(void)ctx;
+#ifdef WG_FOC_USE_STM32G4_HAL
+	uint32_t start = DWT->CYCCNT;
+	uint32_t ticks = us * (CDFOC_SYSCLK_HZ / 1000000UL);
+
+	while ((uint32_t)(DWT->CYCCNT - start) < ticks)
+		;
+#else
+	(void)us;
 #endif
 }
 
@@ -896,7 +974,7 @@ static void cdfoc_exit_critical(void *ctx, uint32_t key)
 
 static const foc_hal_time_ops_t k_cdfoc_time_ops = {
     .get_us = cdfoc_get_us,
-    .delay_us = NULL,
+    .delay_us = cdfoc_delay_us,
     .enter_critical = cdfoc_enter_critical,
     .exit_critical = cdfoc_exit_critical,
 };
@@ -956,7 +1034,7 @@ foc_hal_encoder_t bsp_cdfoc_v4_encoder_hal(void)
 }
 
 /**
- * bsp_cdfoc_v4_time_hal() - 导出 STM32G431 DWT 微秒时间与临界区 HAL 句柄
+ * bsp_cdfoc_v4_time_hal() - 自动使能 DWT 周期计数并导出 STM32G431 微秒时间与临界区 HAL 句柄
  *
  * Return: 已绑定时间操作表的 foc_hal_time_t 句柄
  */
@@ -964,6 +1042,7 @@ foc_hal_time_t bsp_cdfoc_v4_time_hal(void)
 {
 	foc_hal_time_t hal = {.ctx = NULL, .ops = &k_cdfoc_time_ops};
 
+	cdfoc_dwt_enable();
 	return hal;
 }
 

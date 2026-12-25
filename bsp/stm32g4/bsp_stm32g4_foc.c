@@ -393,6 +393,23 @@ static const foc_hal_encoder_ops_t k_g4_enc_ops = {
 /* ==================== 4. DWT 微秒时间与 PRIMASK 临界区 ==================== */
 
 /**
+ * g4_dwt_enable() - 自动开启 Cortex-M4 CoreDebug 与 DWT->CYCCNT 周期计数器
+ *
+ * 幂等操作：若 CubeMX 或启动代码尚未使能 TRCENA / CYCCNTENA，自动开启周期计数，
+ * 避免 DWT->CYCCNT 停在 0 导致微秒时间戳与 ISR 耗时监控失效。
+ */
+static void g4_dwt_enable(void)
+{
+#ifdef WG_FOC_USE_STM32G4_HAL
+	CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+	if ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) == 0U) {
+		DWT->CYCCNT = 0U;
+		DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+	}
+#endif
+}
+
+/**
  * g4_get_us() - 基于 Cortex-M4 DWT 周期计数器获取微秒级时间戳
  * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
  *
@@ -405,6 +422,25 @@ static uint32_t g4_get_us(void *ctx)
 	return DWT->CYCCNT / (STM32G4_SYSCLK_HZ / 1000000UL);
 #else
 	return 0U;
+#endif
+}
+
+/**
+ * g4_delay_us() - 基于 DWT->CYCCNT 周期差值执行无回绕隐患的微秒级阻塞延时
+ * @ctx: 板级驱动上下文指针（未使用，可为 NULL）
+ * @us: 目标延时微秒数（单位：us）
+ */
+static void g4_delay_us(void *ctx, uint32_t us)
+{
+	(void)ctx;
+#ifdef WG_FOC_USE_STM32G4_HAL
+	uint32_t start = DWT->CYCCNT;
+	uint32_t ticks = us * (STM32G4_SYSCLK_HZ / 1000000UL);
+
+	while ((uint32_t)(DWT->CYCCNT - start) < ticks)
+		;
+#else
+	(void)us;
 #endif
 }
 
@@ -444,7 +480,7 @@ static void g4_exit_critical(void *ctx, uint32_t key)
 
 static const foc_hal_time_ops_t k_g4_time_ops = {
     .get_us = g4_get_us,
-    .delay_us = NULL,
+    .delay_us = g4_delay_us,
     .enter_critical = g4_enter_critical,
     .exit_critical = g4_exit_critical,
 };
@@ -488,7 +524,7 @@ foc_hal_encoder_t bsp_stm32g4_encoder_hal(void)
 }
 
 /**
- * bsp_stm32g4_time_hal() - 导出 STM32G4 DWT 时间与临界区 HAL 接口句柄
+ * bsp_stm32g4_time_hal() - 自动使能 DWT 周期计数并导出 STM32G4 时间与临界区 HAL 接口句柄
  *
  * Return: 已绑定 STM32G4 时间操作表的 foc_hal_time_t 句柄
  */
@@ -496,5 +532,6 @@ foc_hal_time_t bsp_stm32g4_time_hal(void)
 {
 	foc_hal_time_t hal = {.ctx = NULL, .ops = &k_g4_time_ops};
 
+	g4_dwt_enable();
 	return hal;
 }

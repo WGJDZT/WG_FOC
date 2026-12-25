@@ -140,7 +140,7 @@ void foc_current_loop_step(foc_current_loop_t *loop, const foc_motor_param_t *pa
 			   foc_dq_t *u_dq_out)
 {
 	foc_real_t v_lim, vq_lim, abs_ud, ud_ff, uq_ff, ud, uq;
-	foc_real_t id_ref_eff;
+	foc_real_t id_ref_eff, iq_ref_eff;
 
 	if (loop == NULL || i_dq_ref == NULL || i_dq_fbk == NULL || u_dq_out == NULL)
 		return;
@@ -152,9 +152,26 @@ void foc_current_loop_step(foc_current_loop_t *loop, const foc_motor_param_t *pa
 		v_lim = FOC_ZERO;
 
 	id_ref_eff = i_dq_ref->d;
+	iq_ref_eff = i_dq_ref->q;
 #if FOC_ENABLE_FIELD_WEAKENING
-	if (loop->fw_enabled)
+	if (loop->fw_enabled) {
 		id_ref_eff += loop->fw_id_out;
+		/*
+		 * 弱磁 d 轴优先电流圆限幅：
+		 * 叠加负向去磁电流 fw_id_out 后，按 iq_lim = sqrt((i_max - |id|) * (i_max + |id|))
+		 * 实时压缩 q 轴电流指令，确保 sqrt(id^2 + iq^2) <= param->i_max，杜绝高速带载过流。
+		 */
+		if (param != NULL && param->i_max > FOC_ZERO) {
+			foc_real_t i_max = param->i_max;
+			foc_real_t abs_id, iq_lim;
+
+			id_ref_eff = foc_clamp(id_ref_eff, -i_max, i_max);
+			abs_id = foc_abs(id_ref_eff);
+			iq_lim = (abs_id < i_max) ? foc_sqrt_mul(i_max - abs_id, i_max + abs_id)
+						  : FOC_ZERO;
+			iq_ref_eff = foc_clamp(iq_ref_eff, -iq_lim, iq_lim);
+		}
+	}
 #endif
 
 	ud_ff = FOC_ZERO;
@@ -176,7 +193,7 @@ void foc_current_loop_step(foc_current_loop_t *loop, const foc_motor_param_t *pa
 	abs_ud = foc_abs(ud);
 	vq_lim = (abs_ud < v_lim) ? foc_sqrt_mul(v_lim - abs_ud, v_lim + abs_ud) : FOC_ZERO;
 	foc_pid_set_limits(&loop->pid_iq, -vq_lim, vq_lim);
-	uq = foc_pid_step(&loop->pid_iq, i_dq_ref->q, i_dq_fbk->q, uq_ff, dt);
+	uq = foc_pid_step(&loop->pid_iq, iq_ref_eff, i_dq_fbk->q, uq_ff, dt);
 
 	/* 兜底圆形矢量限幅，消除定点平方根 1 LSB 舍入误差 */
 	(void)foc_vec_limit(&ud, &uq, v_lim);
@@ -187,10 +204,13 @@ void foc_current_loop_step(foc_current_loop_t *loop, const foc_motor_param_t *pa
 		foc_real_t v_mag = foc_hypot(ud, uq);
 		foc_real_t v_th = foc_mul(v_lim, loop->fw_v_ratio);
 		foc_real_t v_err = v_th - v_mag;
+		foc_real_t id_min_eff = loop->fw_id_min;
 
+		if (param != NULL && param->i_max > FOC_ZERO && id_min_eff < -param->i_max)
+			id_min_eff = -param->i_max;
 		loop->fw_id_out =
 		    foc_clamp(loop->fw_id_out + foc_mul(loop->fw_ki, foc_mul(v_err, dt)),
-			      loop->fw_id_min, FOC_ZERO);
+			      id_min_eff, FOC_ZERO);
 	}
 #endif
 

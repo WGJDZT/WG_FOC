@@ -132,6 +132,10 @@ extern "C" {
 /* 0x06 CSA Control 关键位定义 */
 #define CDFOC_DRV_CSA_VREF_DIV (1U << 9) /* 双向采样中点 VREF/2 */
 #define CDFOC_DRV_CSA_GAIN_SHIFT (6U)
+#define CDFOC_DRV_CSA_CAL_A (1U << 4) /* A 相 CSA 输入内部短接校准位 */
+#define CDFOC_DRV_CSA_CAL_B (1U << 3) /* B 相 CSA 输入内部短接校准位 */
+#define CDFOC_DRV_CSA_CAL_C (1U << 2) /* C 相 CSA 输入内部短接校准位 */
+#define CDFOC_DRV_CSA_CAL_ALL (CDFOC_DRV_CSA_CAL_A | CDFOC_DRV_CSA_CAL_B | CDFOC_DRV_CSA_CAL_C)
 #define CDFOC_DRV_CSA_SEN_LVL_1V (0x03U) /* 采样过流阈值 1.0 V */
 
 /* ==================== 6. DRV8323RS 故障快照结构体 ==================== */
@@ -164,8 +168,10 @@ foc_comm_if_t bsp_cdfoc_v4_dbg_uart_comm(void);
  */
 foc_err_t bsp_cdfoc_v4_init_hw(foc_app_hw_t *hw);
 
-/* DRV8323RS 驱动芯片初始化（使能 PA15、配置 3x PWM 与 CSA 增益）、故障读取、清错与控制器联动 */
+/* DRV8323RS 驱动芯片初始化、内部短接 CSA 零偏校准控制、故障读取、清错与控制器联动 */
 foc_err_t bsp_cdfoc_v4_drv8323_init(void);
+foc_err_t bsp_cdfoc_v4_drv8323_set_csa_cal(bool enable);
+bool bsp_cdfoc_v4_drv8323_is_csa_cal_enabled(void);
 foc_err_t bsp_cdfoc_v4_drv8323_read_fault(bsp_cdfoc_drv_fault_t *out);
 foc_err_t bsp_cdfoc_v4_drv8323_clear_fault(void);
 void bsp_cdfoc_v4_on_drv_fault_exti(foc_motor_t *motor);

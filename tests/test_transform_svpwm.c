@@ -8,6 +8,7 @@
 #include <string.h>
 #include "comm/can_mit.h"
 #include "comm/scope.h"
+#include "control/current_loop.h"
 #include "control/harmonic_pr.h"
 #include "control/pid.h"
 #include "core/comp.h"
@@ -799,10 +800,25 @@ static void test_bsp_cdfoc_v4(void)
 		bsp_cdfoc_v4_tle5014_set_dma_mode(false);
 	}
 
-	/* 6. DRV8323RS PB6 nFAULT EXTI 中断联动 FOC_FAULT_DRV_FAULT */
+	/* 6. DRV8323RS PB6 nFAULT EXTI 中断联动、CSA 内部短接校准防呆与 DWT 延时句柄 */
 	bsp_cdfoc_v4_on_drv_fault_exti(&app.motor);
 	if ((foc_fault_get_latched(&app.motor.fault) & FOC_FAULT_DRV_FAULT) == 0UL) {
 		fprintf(stderr, "FAIL: DRV8323RS nFAULT EXTI 未触发 FOC_FAULT_DRV_FAULT\n");
+		g_failures++;
+	}
+	if (hw.hal_time.ops == NULL || hw.hal_time.ops->delay_us == NULL) {
+		fprintf(stderr, "FAIL: CDFOC v4.3.1 hal_time 未挂载 DWT delay_us 接口\n");
+		g_failures++;
+	}
+	if (bsp_cdfoc_v4_drv8323_set_csa_cal(true) != FOC_OK ||
+	    !bsp_cdfoc_v4_drv8323_is_csa_cal_enabled()) {
+		fprintf(stderr, "FAIL: DRV8323RS CSA 内部短接校准开启失败\n");
+		g_failures++;
+	}
+	/* 使能 PWM 输出时必须自动退出 CSA 内部短接，防止带载运行时电流反馈归零 */
+	hw.hal_pwm.ops->enable_output(hw.hal_pwm.ctx, true);
+	if (bsp_cdfoc_v4_drv8323_is_csa_cal_enabled()) {
+		fprintf(stderr, "FAIL: PWM 使能未自动解除 DRV8323RS CSA 内部短接模式\n");
 		g_failures++;
 	}
 
@@ -863,6 +879,56 @@ static void test_bsp_cdfoc_v4(void)
 }
 
 /**
+ * test_field_weakening_current_circle() - 单元测试弱磁 d 轴优先电流圆限幅（防止高速带载超 i_max）
+ */
+static void test_field_weakening_current_circle(void)
+{
+#if FOC_ENABLE_FIELD_WEAKENING
+	foc_current_loop_t loop;
+	foc_motor_param_t param;
+	foc_dq_t i_ref = {FOC_ZERO, FOC_R(10.0)};
+	foc_dq_t i_fbk = {FOC_ZERO, FOC_ZERO};
+	foc_dq_t u_out = {FOC_ZERO, FOC_ZERO};
+
+	memset(&param, 0, sizeof(param));
+	param.i_max = FOC_R(10.0);
+
+	foc_current_loop_init(&loop);
+	loop.enable_decoupling = false;
+	foc_pid_set_gains(&loop.pid_id, FOC_ONE, FOC_ZERO, FOC_ZERO);
+	foc_pid_set_gains(&loop.pid_iq, FOC_ONE, FOC_ZERO, FOC_ZERO);
+	foc_current_loop_set_field_weakening(&loop, true, FOC_R(100.0), FOC_R(0.95), FOC_R(-15.0));
+
+	/* 1) id_fw = -6 A，i_max = 10 A -> iq_ref 必须被压缩至 sqrt(10^2 - 6^2) = 8 A */
+	loop.fw_id_out = FOC_R(-6.0);
+	foc_current_loop_step(&loop, &param, &i_ref, &i_fbk, FOC_ZERO, FOC_R(100.0), FOC_R(0.0001),
+			      &u_out);
+	check_near(FOC_TO_FLOAT(u_out.d), -6.0f, 0.05f, "弱磁 d 轴优先电流圆保留 id=-6A");
+	check_near(FOC_TO_FLOAT(u_out.q), 8.0f, 0.05f, "弱磁 d 轴优先电流圆压缩 iq<=8A");
+
+	/* 2) 负向发电制动象限 iq_ref = -10 A -> 同样对称压缩至 -8 A */
+	i_ref.q = FOC_R(-10.0);
+	loop.fw_id_out = FOC_R(-6.0);
+	foc_current_loop_step(&loop, &param, &i_ref, &i_fbk, FOC_ZERO, FOC_R(100.0), FOC_R(0.0001),
+			      &u_out);
+	check_near(FOC_TO_FLOAT(u_out.q), -8.0f, 0.05f, "弱磁发电象限对称压缩 iq>=-8A");
+
+	/* 3) 电压饱和驱动弱磁积分器时，fw_id_out 不得突破 -param.i_max */
+	loop.fw_id_out = FOC_R(-9.9);
+	i_ref.q = FOC_R(10.0);
+	foc_pid_set_gains(&loop.pid_id, FOC_R(5.0), FOC_ZERO, FOC_ZERO);
+	foc_pid_set_gains(&loop.pid_iq, FOC_R(5.0), FOC_ZERO, FOC_ZERO);
+	foc_current_loop_step(&loop, &param, &i_ref, &i_fbk, FOC_ZERO, FOC_R(12.0), FOC_R(0.1),
+			      &u_out);
+	if (FOC_TO_FLOAT(loop.fw_id_out) < -10.01f) {
+		fprintf(stderr, "FAIL: 弱磁积分器 fw_id_out 突破 -i_max (%.3f)\n",
+			(double)FOC_TO_FLOAT(loop.fw_id_out));
+		g_failures++;
+	}
+#endif
+}
+
+/**
  * main() - 全框架核心算法、保护、单电阻、MIT 协议、谐波抑制与黑匣子单元测试入口
  *
  * Return: 全部单元测试通过返回 EXIT_SUCCESS，存在失败返回 EXIT_FAILURE
@@ -883,6 +949,7 @@ int main(void)
 	test_can_mit_codec();
 	test_harmonic_pr_resonance();
 	test_fault_blackbox_freeze();
+	test_field_weakening_current_circle();
 	test_bsp_cdfoc_v4();
 
 	if (g_failures == 0) {
