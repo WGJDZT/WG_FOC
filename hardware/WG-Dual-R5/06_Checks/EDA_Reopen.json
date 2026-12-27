@@ -1,0 +1,193 @@
+{
+  "version": "4.1.105",
+  "test": "Headless JLCEDA Pro. Unpacked native files to new local folder and opened without save. Per-page ERC, DRC and exports re-read.",
+  "source_files": {
+    "eprj3-intro.md": "06ea942940cb803cadcea735a090583c74c2f82d65298ce2ddae070b30f76b99",
+    "pcb/WG-Dual.epcb2": "71bea496ebcdc53785198842fe50a2cffc28fef1f2536307d6c4dd4f6ea0da5b",
+    "sch/WG-Dual/01 Power.esch2": "c527b1ea99af3c82ba77d3eb8a1b983e7ab9d847e508d8c9bcb055c9fabc700a",
+    "sch/WG-Dual/02 Bridge A.esch2": "b1637e62885c42ce08c33181b87e0b809583b34354146b00ab10bd7b68fb833c",
+    "sch/WG-Dual/03 Driver A.esch2": "8beda9a19f78069159d7330608c1499d71188d5cc43096f4f7029b084726e985",
+    "sch/WG-Dual/04 Bridge B.esch2": "912275a206189d76404610391e76242ba87267b4963def0e6e2e5cb03cbe8547",
+    "sch/WG-Dual/05 Driver B.esch2": "131c4d61afdd9b69f4edc7b03ebb89c63e8b166a419131ccc9179326b8fef3dc",
+    "sch/WG-Dual/06 Control.esch2": "a0f1c0d05f1ced34872fd2541ead93f550e1342e814ad31784bd52551cd0a671",
+    "sch/WG-Dual/07 Sense and LEDs.esch2": "ca89b93829bf5c00f85389acfcbec57d00357db326f5f3ae8261c45c33d2574e",
+    "sch/WG-Dual/08 Interfaces.esch2": "ffc8a3f5b61ff5a9c440cb8fc49dd1ad919401140a045535cacc735bb787c064",
+    "sch/WG-Dual/09 CDBUS.esch2": "4b98e53b831c430d9b20c8ad77c66b989455680658255143bbd79b70b0041a07",
+    "sch/WG-Dual/10 Link.esch2": "0420135c24ef11f095e0477af99712fa96f2ac4dcd1160cbe8aee14ad84ac4de",
+    "sch/WG-Dual/11 USB.esch2": "92b41b08fa2bbb5cfaaee7e570be1f7a0a3cdeebff622e5913391c38f8a51931",
+    "sch/WG-Dual/12 CAN.esch2": "667bf1e24b1a6fc881effd69857195dbaeb00cb02127ce15e122f901701d2cb5",
+    "sch/WG-Dual/WG-Dual.ecfg": "9fc4a567303fe274f960af7bea0c353aeba01e6e48e604177e50476db09eef31",
+    "WG-Dual.eprj3": "0efd16e529b83311a2b39c15b91238c3a85c51504121b34d96ba929aeb8502fe"
+  },
+  "sha256": "11c29c5a17d2ded7a184359d9ae3e865bd1a60ec881b24350f38e34770e3c549",
+  "board": {
+    "pass": true,
+    "kind": "object",
+    "details": []
+  },
+  "strict": true,
+  "erc": [],
+  "drc": [],
+  "detail": {
+    "state": "passed",
+    "totalCount": 0,
+    "failedItems": 0,
+    "violations": [],
+    "checkedAt": 1798378042264
+  },
+  "rats": {
+    "items": [],
+    "hasMore": false,
+    "total": 0
+  },
+  "sheets": [
+    {
+      "page": "01 Power",
+      "uuid": "a297b61c60ffa254",
+      "strict": true,
+      "findings": []
+    },
+    {
+      "page": "02 Bridge A",
+      "uuid": "3c64ea7cb4f1b22d",
+      "strict": true,
+      "findings": []
+    },
+    {
+      "page": "03 Driver A",
+      "uuid": "5d632279de5632d5",
+      "strict": true,
+      "findings": []
+    },
+    {
+      "page": "04 Bridge B",
+      "uuid": "fa0a8beba2879c6b",
+      "strict": true,
+      "findings": []
+    },
+    {
+      "page": "05 Driver B",
+      "uuid": "fa41fa049131dd85",
+      "strict": true,
+      "findings": []
+    },
+    {
+      "page": "06 Control",
+      "uuid": "2ac0692ef4eb9e27",
+      "strict": true,
+      "findings": []
+    },
+    {
+      "page": "07 Sense and LEDs",
+      "uuid": "a3b09817e68c2d42",
+      "strict": true,
+      "findings": []
+    },
+    {
+      "page": "08 Interfaces",
+      "uuid": "9d609d0652edd8c5",
+      "strict": true,
+      "findings": []
+    },
+    {
+      "page": "09 CDBUS",
+      "uuid": "46303d617a795171",
+      "strict": true,
+      "findings": []
+    },
+    {
+      "page": "10 Link",
+      "uuid": "19000b71ff5da143",
+      "strict": true,
+      "findings": []
+    },
+    {
+      "page": "11 USB",
+      "uuid": "42caf1cde8e2d4d0",
+      "strict": true,
+      "findings": []
+    },
+    {
+      "page": "12 CAN",
+      "uuid": "974b08db7a103df9",
+      "strict": true,
+      "findings": []
+    }
+  ],
+  "netlist_instances_compared": {
+    "net": 233,
+    "safe_snet": 233
+  },
+  "geometry": {
+    "GTL": {
+      "before": 2653,
+      "after": 2653,
+      "changed": 0,
+      "xor_mm2": 0.0
+    },
+    "G1": {
+      "before": 1520,
+      "after": 1520,
+      "changed": 0,
+      "xor_mm2": 0.0
+    },
+    "G2": {
+      "before": 1812,
+      "after": 1812,
+      "changed": 0,
+      "xor_mm2": 0.0
+    },
+    "GBL": {
+      "before": 1079,
+      "after": 1079,
+      "changed": 0,
+      "xor_mm2": 0.0
+    },
+    "GTS": {
+      "before": 828,
+      "after": 828,
+      "changed": 0,
+      "xor_mm2": 0.0
+    },
+    "GBS": {
+      "before": 68,
+      "after": 68,
+      "changed": 0,
+      "xor_mm2": 0.0
+    },
+    "GTP": {
+      "before": 788,
+      "after": 788,
+      "changed": 0,
+      "xor_mm2": 0.0
+    },
+    "GTO": {
+      "before": 3732,
+      "after": 3732,
+      "changed": 0,
+      "xor_mm2": 0.0
+    },
+    "GBO": {
+      "before": 4472,
+      "after": 4472,
+      "changed": 0,
+      "xor_mm2": 0.0
+    },
+    "GKO": {
+      "before": 4,
+      "after": 4,
+      "changed": 0,
+      "xor_mm2": 0.0
+    },
+    "GTA": {
+      "before": 10381,
+      "after": 10381,
+      "changed": 0,
+      "xor_mm2": 0.0
+    },
+    "drill_match": true
+  },
+  "pnp_row_count": 233,
+  "bom_row_count": 55,
+  "ipc_stations": 1362
+}

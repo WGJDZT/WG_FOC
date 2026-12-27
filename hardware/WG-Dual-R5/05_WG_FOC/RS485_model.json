@@ -1,0 +1,105 @@
+{
+  "images": [
+    {
+      "image": "R5_144_Bypass",
+      "bin_sha256": "4f4b8b921b4415deeacf5b5692ddb0fe616aa15550cbf8cba971dfad0fcde6d4",
+      "mode": "bypass",
+      "passed": true,
+      "baud": 115200,
+      "request": "52 35 3f 79 d0 80",
+      "response": "52 35 79 02 00 00 bb 5d 0f 00 01 00 8c af",
+      "telemetry": "R5,144000000,1,251,1,0,0,2056,2013,2055,2016,2093,2123,1897,23995,2100,2001,1011,1055,15,0,0,0,0,0,0,0,0,0,0,0,2,0,2,0,2,4,0",
+      "error_cases": [
+        "uart_error",
+        "mismatch",
+        "timeout",
+        "late",
+        "collision"
+      ],
+      "good": 2,
+      "ignored": 4,
+      "irq_events": 0,
+      "spi_Hz": null,
+      "write_motor_high": 0,
+      "pwm_mux": 0,
+      "CAN_TX_mailbox_write": 0
+    },
+    {
+      "image": "R5_144_CDCTL",
+      "bin_sha256": "03c70fee19d94e3313eb9359eec766d6346d00d0d61b59b477d52789658e005b",
+      "mode": "cdctl",
+      "passed": true,
+      "baud": 115200,
+      "request": "0d 0c 04 52 35 3f 79 e6 68",
+      "response": "0c 0d 0c 52 35 79 01 00 00 bb 5d 0f 00 01 00 ad e6",
+      "telemetry": "R5,144000000,1,251,1,0,0,2056,2013,2055,2016,2093,2123,1897,23995,2100,2001,1011,1055,15,0,0,0,0,0,0,0,0,0,0,0,1,16,2,0,2,4,6",
+      "error_cases": [
+        "version",
+        "no_irq",
+        "serial_timeout",
+        "overrun",
+        "collision",
+        "busy",
+        "late"
+      ],
+      "good": 2,
+      "ignored": 4,
+      "irq_events": 6,
+      "spi_Hz": 562500,
+      "write_motor_high": 0,
+      "pwm_mux": 0,
+      "CAN_TX_mailbox_write": 0
+    },
+    {
+      "image": "R5_288_Bypass",
+      "bin_sha256": "92882b8e1595e7a661a10d1dab94dc0d4c5bff6d64a05cde61cd24308bdf2537",
+      "mode": "bypass",
+      "passed": true,
+      "baud": 115200,
+      "request": "52 35 3f 79 d0 80",
+      "response": "52 35 79 02 00 00 bb 5d 0f 00 01 00 8c af",
+      "telemetry": "R5,288000000,1,251,1,0,0,2056,2013,2055,2016,2093,2123,1897,23995,2100,2001,1011,1055,15,0,0,0,0,0,0,0,0,0,0,0,2,0,2,0,2,4,0",
+      "error_cases": [
+        "uart_error",
+        "mismatch",
+        "timeout",
+        "late",
+        "collision"
+      ],
+      "good": 2,
+      "ignored": 4,
+      "irq_events": 0,
+      "spi_Hz": null,
+      "write_motor_high": 0,
+      "pwm_mux": 0,
+      "CAN_TX_mailbox_write": 0
+    },
+    {
+      "image": "R5_288_CDCTL",
+      "bin_sha256": "51517c41ed6c0c9cd1d7f7049d9100d10826916a7621b4885cad402085db834d",
+      "mode": "cdctl",
+      "passed": true,
+      "baud": 115200,
+      "request": "0d 0c 04 52 35 3f 79 e6 68",
+      "response": "0c 0d 0c 52 35 79 01 00 00 bb 5d 0f 00 01 00 ad e6",
+      "telemetry": "R5,288000000,1,251,1,0,0,2056,2013,2055,2016,2093,2123,1897,23995,2100,2001,1011,1055,15,0,0,0,0,0,0,0,0,0,0,0,1,16,2,0,2,4,6",
+      "error_cases": [
+        "version",
+        "no_irq",
+        "serial_timeout",
+        "overrun",
+        "collision",
+        "busy",
+        "late"
+      ],
+      "good": 2,
+      "ignored": 4,
+      "irq_events": 6,
+      "spi_Hz": 562500,
+      "write_motor_high": 0,
+      "pwm_mux": 0,
+      "CAN_TX_mailbox_write": 0
+    }
+  ],
+  "limit": "ARM instructions with scripted registers. U6 framed CRC assumed. No physical bus, rates, timing or electrical validation."
+}

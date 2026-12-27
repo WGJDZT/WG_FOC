@@ -1,0 +1,171 @@
+{
+  "name": "WG-Dual",
+  "owner_uuid": "",
+  "creator_uuid": "",
+  "created_at": "2026-12-27 20:14:48",
+  "updated_at": "2026-12-27 20:14:48",
+  "modifier_uuid": "",
+  "content": "",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "",
+  "branch_uuid": "",
+  "pcb_count": 1,
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "bb79360b248edae6": {
+        "uuid": "bb79360b248edae6",
+        "title": "WG Dual FOC",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "a23ee5ca4b5d4e8c": {
+        "uuid": "a23ee5ca4b5d4e8c",
+        "name": "WG-Dual",
+        "board": "bb79360b248edae6",
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      }
+    },
+    "sheets": {
+      "a297b61c60ffa254": {
+        "uuid": "a297b61c60ffa254",
+        "title": "01 Power",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 1,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      },
+      "3c64ea7cb4f1b22d": {
+        "uuid": "3c64ea7cb4f1b22d",
+        "title": "02 Bridge A",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 2,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      },
+      "5d632279de5632d5": {
+        "uuid": "5d632279de5632d5",
+        "title": "03 Driver A",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 3,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      },
+      "fa0a8beba2879c6b": {
+        "uuid": "fa0a8beba2879c6b",
+        "title": "04 Bridge B",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 4,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      },
+      "fa41fa049131dd85": {
+        "uuid": "fa41fa049131dd85",
+        "title": "05 Driver B",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 5,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      },
+      "2ac0692ef4eb9e27": {
+        "uuid": "2ac0692ef4eb9e27",
+        "title": "06 Control",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 6,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      },
+      "a3b09817e68c2d42": {
+        "uuid": "a3b09817e68c2d42",
+        "title": "07 Sense and LEDs",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 7,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      },
+      "9d609d0652edd8c5": {
+        "uuid": "9d609d0652edd8c5",
+        "title": "08 Interfaces",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 8,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      },
+      "46303d617a795171": {
+        "uuid": "46303d617a795171",
+        "title": "09 CDBUS",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 9,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      },
+      "19000b71ff5da143": {
+        "uuid": "19000b71ff5da143",
+        "title": "10 Link",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 10,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      },
+      "42caf1cde8e2d4d0": {
+        "uuid": "42caf1cde8e2d4d0",
+        "title": "11 USB",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 11,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      },
+      "974b08db7a103df9": {
+        "uuid": "974b08db7a103df9",
+        "title": "12 CAN",
+        "schematic_uuid": "a23ee5ca4b5d4e8c",
+        "zIndex": 12,
+        "source": "",
+        "version": "1798373684765",
+        "updateTime": 1798373684765
+      }
+    },
+    "pcbs": {
+      "b0c531f7ad95089b": {
+        "uuid": "b0c531f7ad95089b",
+        "title": "WG-Dual",
+        "board": "bb79360b248edae6",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1798373712875",
+        "updateTime": 1798373712875
+      }
+    },
+    "panels": {},
+    "blockSymbols": {},
+    "owner": {
+      "uuid": ""
+    },
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "config": {
+    "defaultSheet": "",
+    "settings": {}
+  }
+}

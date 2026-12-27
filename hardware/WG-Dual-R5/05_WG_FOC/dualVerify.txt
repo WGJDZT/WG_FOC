@@ -1,0 +1,29 @@
+WG_FOC sources 37 CASCADE_PID, FOC_USE_FLOAT=1, FOC_ENABLE_FLUX_OBS=1, FOC_ENABLE_SMO=1
+gcc (GCC) 15.2.0
+PASS  clock, pin map, NTC, duty bounds and W/V/U compare order
+PASS  8192 real WG_FOC idle fast ISR calls, isolated axes, all valid masks, sequence wrap
+PASS  14 trip cases, paired inhibition, no automatic re-arm
+PASS  two motor thermistors, shared ARM single edge, peer EN mismatch, stale permits and feedback
+PASS  WG_FOC 1024-frame calibration, 9 calibration fault cases and active peer fault
+PASS  6 independent slopes, bus ratio, 8 valid frames, 16 new fault paths including gain-aware shutdown
+PASS  14 communication trip cases, timer wrap, clear queued commands, no automatic restart
+Host sizes only: controller=3264, board=320
+Sim A  steps=4000, peak=0.6957 A, Iq RMSE=0.00191 A, Id RMS=0.00351 A, arm edges=1
+Sim B  steps=4000, peak=0.5639 A, Iq RMSE=0.00460 A, Id RMS=0.00154 A, arm edges=1
+PASS  dual encoder RK4 host simulation, 12-bit current codes, 2/3 shunt masks, W/V/U PWM counts, paired shutdown
+Obs A  flux  closed at 831.0 ms, speed 29.999 rad/s, speed RMSE 0.0029, elec RMS 0.0081 rad, peak 1.2808 A
+Obs B  SMO  closed at 831.0 ms, speed 40.005 rad/s, speed RMSE 0.0102, elec RMS 0.0051 rad, peak 1.2436 A
+PASS  two simulated sensorless starts, 0.02 Nm load step, 36000 fast ISR calls per axis
+arm-none-eabi-gcc (Arm GNU Toolchain 15.2.Rel1 (Build arm-15.86)) 15.2.1 20251203
+   text	   data	    bss	    dec	    hex	filename
+   5016	      0	      0	   5016	   1398	wg_r5.o
+  58270	      0	      0	  58270	   e39e	core_with_adapter.o
+  Tag_CPU_name: "7E-M"
+  Tag_FP_arch: VFPv4-D16
+  Tag_ABI_FP_denormal: Needed
+  Tag_ABI_FP_exceptions: Needed
+  Tag_ABI_FP_number_model: IEEE 754
+  Tag_ABI_HardFP_use: SP only
+  Tag_ABI_VFP_args: VFP registers
+PASS  Cortex-M4F hard-float relocatable link. No startup code or target binary.
+PASS  7 synthetic slopes recovered, 23 invalid input sets rejected. No physical calibration.

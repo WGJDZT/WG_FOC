@@ -1,0 +1,48 @@
+{
+ "inputs": {
+  "wg_r5_window.h": "129d45507691e74fcc359dac19220ca958259bce0d3691610aa07acb52cd6614",
+  "test_window.c": "75aa52658fe0c647dca18b1f655f1760955e195c4e98a899103c631178e15458"
+ },
+ "clock_Hz": 288000000,
+ "ADC_Hz": 72000000,
+ "f_carrier_Hz": 20000,
+ "ARR": 7200,
+ "preempt_ranks": 2,
+ "ticks_per_rank": 240,
+ "trigger_latency_ticks": [
+  0,
+  14
+ ],
+ "carrier_deg": 0,
+ "example": {
+  "duty_permille": 900,
+  "post_ns": 1500,
+  "pre_ns": 250,
+  "jitter_ns": 50,
+  "service_cycles": 6000,
+  "commit_ns": 500,
+  "max_cc": 6480,
+  "half_window": 720,
+  "post": 432,
+  "pre": 72,
+  "jitter": 15,
+  "commit": 144,
+  "feasible": 1,
+  "lead_min": 1,
+  "lead_max": 272,
+  "lead": 67,
+  "ccr4": 7133,
+  "left_spare": 206,
+  "right_spare": 206,
+  "execution_exclusive": 6614,
+  "stage_spare": 614
+ },
+ "host_check": "PASS 9862 timing cases x 7199 up-count trigger positions",
+ "checks": 70996538,
+ "host_version": "15.2.0",
+ "arm_version": "15.2.1",
+ "arm_text_bytes": 286,
+ "rows": 1728,
+ "feasible": 1510,
+ "scope": "Timing arithmetic. No measurements, PWM writes, or motor permissions."
+}

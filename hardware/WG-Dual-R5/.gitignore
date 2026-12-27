@@ -1,0 +1,10 @@
+# Local editor and verification output
+01_EDA/debug.log
+01_EDA/editor.url
+__pycache__/
+*.pyc
+05_WG_FOC/encoder-run.csv
+05_WG_FOC/observer-run.csv
+05_WG_FOC/measurements.csv
+05_WG_FOC/result.json
+05_WG_FOC/bench/build/

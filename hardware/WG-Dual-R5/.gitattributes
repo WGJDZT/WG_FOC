@@ -1,0 +1,10 @@
+# Preserve manufacturing data, native files and checksums across Git clients.
+* -text whitespace=cr-at-eol
+# IPC-D-356 and CAM exports contain fixed-width fields or machine formatting.
+*.ipc -diff linguist-generated=true
+*.GDD -diff linguist-generated=true
+*.GTA -diff linguist-generated=true
+*.pdf binary
+*.png binary
+*.zip binary
+*.xlsx binary

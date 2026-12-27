@@ -1,0 +1,65 @@
+﻿物理脚号,芯片引脚,PCB 网络,建议功能,复用,备选功能,说明
+1,VBAT,3V3,VBAT,,,VBAT 接 3V3，C33 去耦，冷启动按勘误复位备份域
+2,PC13,-,NC,,,未布线。未使用引脚优先配置模拟输入，无上下拉
+3,PC14,A_FLT,GPIO,,,A 轴低有效，外接故障链，禁用 LEXT 和内部上拉
+4,PC15,-,NC,,,未布线。未使用引脚优先配置模拟输入，无上下拉
+5,PH0,OSC_IN,HEXT_IN,,,16 MHz 外部晶体
+6,PH1,OSC_OUT,HEXT_OUT,,,16 MHz 外部晶体
+7,NRST,NRST,NRST,,,J4.1，100 nF 对地
+8,PC0,A_MNTC,ADC1_IN10,,,A 轴电机温度，J7 的 7、8 脚接独立 NTC，慢通道采样 640.5 周期
+9,PC1,B_MNTC,ADC1_IN11,,,B 轴电机温度，J8 的 7、8 脚接独立 NTC，慢通道采样 640.5 周期
+10,PC2,VDC,ADC1_IN12,,,高端 100 kΩ + 47 kΩ，下端 10 kΩ，慢通道采样 640.5 周期
+11,PC3,A_NTC,ADC1_IN13,,,A 轴板温 10 kΩ B3950，慢通道采样 640.5 周期
+12,VSSA/VREF-,GND,VSSA,,,模拟地，紧靠 C37 回流端
+13,VDDA/VREF+,AVDD,VDDA,,,经 FB1 供电，C37 与 C38 去耦
+14,PA0,A_SW,ADC3_IN0,,,A 轴 W 相低侧电流，与同轴其余两相同步采样
+15,PA1,A_SV,ADC2_IN1,,,A 轴 V 相低侧电流，与同轴其余两相同步采样
+16,PA2,A_SU,ADC1_IN2,,,A 轴 U 相低侧电流，与同轴其余两相同步采样
+17,PA3,B_SW,ADC3_IN3,,,B 轴 W 相低侧电流，与同轴其余两相同步采样
+18,VSS,GND,VSS,,,数字地，直连 C29
+19,VDD,3V3,VDD,,,C29 去耦
+20,PA4,B_SV,ADC2_IN4,,,B 轴 V 相低侧电流，与同轴其余两相同步采样
+21,PA5,B_SU,ADC1_IN5,,,B 轴 U 相低侧电流，与同轴其余两相同步采样
+22,PA6,B_NTC,ADC1_IN6,,,B 轴板温 10 kΩ B3950，慢通道采样 640.5 周期
+23,PA7,-,NC,,,未布线。未使用引脚优先配置模拟输入，无上下拉
+24,PC4,A_EN,GPIO,,,A 轴预驱使能，先写 0 再切输出
+25,PC5,IRQ,GPIO,,,R79 连接 U6.4，默认开漏，R91 提供外部上拉
+26,PB0,-,NC,,,未布线。未使用引脚优先配置模拟输入，无上下拉
+27,PB1,LED_G,GPIO,,,D2 绿，高电平点亮
+28,PB2,LED_R,GPIO,,,D6 红，高电平点亮，兼 BOOT1
+29,PB10,SPI_CLK,SPI2_SCK,MUX5,USART3_TX MUX7，仅无 U6 直连版,R75 至 U6.7
+30,PB11,CD_CS,GPIO,,USART3_RX MUX7，仅无 U6 直连版,低有效，外拉高。U6.8
+31,PH3,-,NC,,,未布线。未使用引脚优先配置模拟输入，无上下拉
+32,VDD,3V3,VDD,,,C30 去耦
+33,PB12,CAN_RX,CAN2_RX,MUX9,,U7.4，经典 CAN2，建议从 500 kbit/s 开始
+34,PB13,CAN_TX,CAN2_TX,MUX9,,U7.1，高电平隐性。不支持 CAN FD 帧
+35,PB14,SPI_MISO,SPI2_MISO,MUX5,,SPI2 输入，U6.5 经 R77
+36,PB15,SPI_IO,SPI2_MOSI,MUX5,PB15 GPIO 控制 DE，仅无 U6 直连版,SPI2 输出，经 R76 至 U6.6
+37,PC6,-,NC,,,未布线。未使用引脚优先配置模拟输入，无上下拉
+38,PC7,B_FLT,GPIO,,,B 轴低有效，外接故障链，禁用 LEXT 和内部上拉
+39,PC8,B_EN,GPIO,,,B 轴预驱使能，先写 0 再切输出
+40,PC9,ARM,GPIO,,,共用。复位和停机保持低，仅授权后产生上升沿。禁止带故障重试
+41,PA8,B_PW,TMR1_CH1,MUX1,,B 轴 W 相高电平有效，3PWM，未授权前 GPIO 保持低
+42,PA9,B_PV,TMR1_CH2,MUX1,,B 轴 V 相高电平有效，3PWM，未授权前 GPIO 保持低
+43,PA10,B_PU,TMR1_CH3,MUX1,,B 轴 U 相高电平有效，3PWM，未授权前 GPIO 保持低
+44,PA11,UTX,USART6_TX,MUX8,,经串阻到 CH343P RXD
+45,PA12,URX,USART6_RX,MUX8,,经串阻来自 CH343P TXD
+46,PA13,SWDIO,SWDIO,MUX0,,J4.6，3.3 V 电平
+47,PH2,B_CS,GPIO,,TMR5_CH1 MUX2，ABZ 线束,J8.3 低有效，先拉高两路片选，再启用 SPI
+48,VDD,3V3,VDD,,,C31 去耦
+49,PA14,SWCLK,SWCLK,MUX0,,J4.5，仅 SWD，释放 JTAG 和 SWO
+50,PA15,SCOPE_OUT,GPIO,,,经 R88 到 J4.4，外部下拉 R89。地线接 J4.3。复位时为 JTDI，固件切换后使用
+51,PC10,B_SCK,SPI3_SCK,MUX6,TMR5_CH2 MUX2，ABZ 线束,J8.4 时钟，关闭 SWO
+52,PC11,B_MISO,SPI3_MISO,MUX6,J8.5 B_Z 或霍尔第 3 相,J8.5 编码器输出，主控输入
+53,PC12,B_MOSI,SPI3_MOSI,MUX6,,J8.6 主控输出，编码器输入
+54,PD2,-,NC,,,未布线。未使用引脚优先配置模拟输入，无上下拉
+55,PB3,A_SCK,SPI1_SCK,MUX5,,J7.4 时钟，关闭 SWO
+56,PB4,A_MISO,SPI1_MISO,MUX5,TMR3_CH1 MUX2，ABZ 线束,J7.5 编码器输出，主控输入
+57,PB5,A_MOSI,SPI1_MOSI,MUX5,TMR3_CH2 MUX2，ABZ 线束,J7.6 主控输出，编码器输入
+58,PB6,A_PW,TMR4_CH1,MUX2,,A 轴 W 相高电平有效，3PWM，未授权前 GPIO 保持低
+59,PB7,A_PV,TMR4_CH2,MUX2,,A 轴 V 相高电平有效，3PWM，未授权前 GPIO 保持低
+60,BOOT0,BOOT0,BOOT0,,,R30 下拉，正常用户 Flash 启动
+61,PB8,A_PU,TMR4_CH3,MUX2,,A 轴 U 相高电平有效，3PWM，未授权前 GPIO 保持低
+62,PB9,A_CS,GPIO,,J7.3 A_Z 或霍尔第 3 相,J7.3 低有效，先拉高两路片选，再启用 SPI
+63,VSS,GND,VSS,,,数字地，过孔接 L2
+64,VDD,3V3,VDD,,,C32 去耦

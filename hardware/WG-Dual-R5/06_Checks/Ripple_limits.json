@@ -1,0 +1,71 @@
+{
+  "PWM_Hz": 20000,
+  "model": "Constant phase currents over each PWM period, 3-wire, sinusoidal reference, constant source current, no sideband resolution or wiring impedance. Reference ESR 30 mOhm at 100 kHz. 10 kHz coefficient as a screen only.",
+  "n_rotating": 504,
+  "crosscheck_max_delta_A": 4.9603191451197404e-05,
+  "worst_rotating_phase_shared_100k_equiv_pct": 69.81689400402915,
+  "fixed_example_100k_equiv_pct": 75.52264690084178,
+  "worst_frozen_angle_pair_A": 16.970562748477143,
+  "pair_bound": 16.970562748477143,
+  "cans": 11,
+  "target_for_continuous_load_verification_Arms": 10,
+  "allowable_imbalance_at_12Arms_10kHz_screen": 1.588043979414788,
+  "details": [
+    {
+      "phase_sine_Arms": 8,
+      "vector_peak_A": 11.313708498984761,
+      "rotating_pair_upper_Arms": 10.395957349782348,
+      "one_can_rotation_x125_Arms": 1.1813587897479942,
+      "fixed_angle_pair_Arms": 11.313708498984761,
+      "old_8_can_x125_Arms": 1.7677669529663689,
+      "one_can_fixed_x125_Arms": 1.2856486930664501,
+      "one_can_fixed_x150_Arms": 1.5427784316797402,
+      "max_factor_at_10kHz_screen": 2.382065969122182,
+      "max_shunt_pin_high_W": 0.6464000000000001,
+      "max_shunt_75pct_W": 0.4848000000000001,
+      "max_modulation_for_18A_ideal_DC_at_pf1": 0.45
+    },
+    {
+      "phase_sine_Arms": 10,
+      "vector_peak_A": 14.142135623730951,
+      "rotating_pair_upper_Arms": 12.994946687227936,
+      "one_can_rotation_x125_Arms": 1.4766984871849926,
+      "fixed_angle_pair_Arms": 14.142135623730951,
+      "old_8_can_x125_Arms": 2.209708691207961,
+      "one_can_fixed_x125_Arms": 1.6070608663330626,
+      "one_can_fixed_x150_Arms": 1.9284730395996752,
+      "max_factor_at_10kHz_screen": 1.9056527752977457,
+      "max_shunt_pin_high_W": 1.01,
+      "max_shunt_75pct_W": 0.7575000000000002,
+      "max_modulation_for_18A_ideal_DC_at_pf1": 0.4242640687119285
+    },
+    {
+      "phase_sine_Arms": 11,
+      "vector_peak_A": 15.556349186104047,
+      "rotating_pair_upper_Arms": 14.29444135595073,
+      "one_can_rotation_x125_Arms": 1.624368335903492,
+      "fixed_angle_pair_Arms": 15.556349186104047,
+      "old_8_can_x125_Arms": 2.430679560328757,
+      "one_can_fixed_x125_Arms": 1.7677669529663689,
+      "one_can_fixed_x150_Arms": 2.121320343559643,
+      "max_factor_at_10kHz_screen": 1.7324116139070416,
+      "max_shunt_pin_high_W": 1.2221000000000002,
+      "max_shunt_75pct_W": 0.9165750000000001,
+      "max_modulation_for_18A_ideal_DC_at_pf1": 0.38569460791993493
+    },
+    {
+      "phase_sine_Arms": 12,
+      "vector_peak_A": 16.970562748477143,
+      "rotating_pair_upper_Arms": 15.593936024673521,
+      "one_can_rotation_x125_Arms": 1.772038184621991,
+      "fixed_angle_pair_Arms": 16.970562748477143,
+      "old_8_can_x125_Arms": 2.6516504294495533,
+      "one_can_fixed_x125_Arms": 1.9284730395996752,
+      "one_can_fixed_x150_Arms": 2.3141676475196102,
+      "max_factor_at_10kHz_screen": 1.588043979414788,
+      "max_shunt_pin_high_W": 1.4544000000000001,
+      "max_shunt_75pct_W": 1.0908000000000002,
+      "max_modulation_for_18A_ideal_DC_at_pf1": 0.35355339059327373
+    }
+  ]
+}

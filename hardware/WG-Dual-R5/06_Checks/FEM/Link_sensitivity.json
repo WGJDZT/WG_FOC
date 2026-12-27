@@ -1,0 +1,3072 @@
+{
+ "cases": 720,
+ "angles": 120,
+ "carrier_Hz": 20000,
+ "harmonic_count": 24,
+ "states": 4579200,
+ "source_demand_max_residual_A": 3.1152097981604694,
+ "largest_abs_Idc_A": 22.910259710444144,
+ "default": {
+  "Rline_mOhm": 20,
+  "Lline_nH": 500,
+  "polymer_uF": 220,
+  "polymer_mOhm": 25,
+  "polymer_nH": 9,
+  "MLCC_effective": 0.5,
+  "MLCC_mOhm": 4,
+  "MLCC_nH": 0.8,
+  "k_nH_per_mOhm": 1.2
+ },
+ "results": [
+  {
+   "scenario": "R0",
+   "model": {
+    "k": 0.0
+   },
+   "mode": "angle",
+   "angles": 60,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.247022154522265,
+   "worst_J6_incl_DC_within_18A": 16.974562788448377,
+   "same_phase_worst_A": 1.64567730334233,
+   "opposite_phase_worst_A": 1.64567730334233,
+   "max_A": 1.64567730334233,
+   "at_10_A": 1.371397752785275,
+   "source_harm_A": 0.6842704346191293,
+   "port_rms_mV": 61.379549666860505
+  },
+  {
+   "scenario": "R0",
+   "model": {
+    "k": 0.0
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.0511670217335447,
+   "worst_J6_incl_DC_within_18A": 16.973983519842847,
+   "same_phase_worst_A": 1.4904215666997245,
+   "opposite_phase_worst_A": 1.4904215666997245,
+   "max_A": 1.4904215666997245,
+   "at_10_A": 1.2420179722497704,
+   "source_harm_A": 0.4688481449286337,
+   "port_rms_mV": 49.07693816193423
+  },
+  {
+   "scenario": "R1",
+   "model": {},
+   "mode": "angle",
+   "angles": 60,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.238541354218913,
+   "worst_J6_incl_DC_within_18A": 16.974413634102962,
+   "same_phase_worst_A": 1.646801889389522,
+   "opposite_phase_worst_A": 1.6468018893895218,
+   "max_A": 1.646801889389522,
+   "at_10_A": 1.3723349078246017,
+   "source_harm_A": 0.6723662734318201,
+   "port_rms_mV": 61.04667360896684
+  },
+  {
+   "scenario": "R1",
+   "model": {},
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.042908579576895,
+   "worst_J6_incl_DC_within_18A": 16.973857206978472,
+   "same_phase_worst_A": 1.489970768107349,
+   "opposite_phase_worst_A": 1.489970768107349,
+   "max_A": 1.489970768107349,
+   "at_10_A": 1.2416423067561242,
+   "source_harm_A": 0.4620536173671999,
+   "port_rms_mV": 49.04522426001381
+  },
+  {
+   "scenario": "R2",
+   "model": {
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 60,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C1",
+   "weighted_max_A": 2.2347199502263573,
+   "worst_J6_incl_DC_within_18A": 17.062248201297447,
+   "same_phase_worst_A": 1.641042421782234,
+   "opposite_phase_worst_A": 1.641042421782234,
+   "max_A": 1.641042421782234,
+   "at_10_A": 1.367535351485195,
+   "source_harm_A": 3.2184854728086303,
+   "port_rms_mV": 62.780884352054656
+  },
+  {
+   "scenario": "R2",
+   "model": {
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.0347452476937584,
+   "worst_J6_incl_DC_within_18A": 17.048955755206205,
+   "same_phase_worst_A": 1.4825483044936385,
+   "opposite_phase_worst_A": 1.4825483044936383,
+   "max_A": 1.4825483044936385,
+   "at_10_A": 1.2354569204113655,
+   "source_harm_A": 2.2128170493857446,
+   "port_rms_mV": 49.24589327852701
+  },
+  {
+   "scenario": "R3",
+   "model": {
+    "rwire": 60,
+    "lwire": 2000
+   },
+   "mode": "angle",
+   "angles": 60,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.234139994769582,
+   "worst_J6_incl_DC_within_18A": 16.97080603026952,
+   "same_phase_worst_A": 1.644297547802089,
+   "opposite_phase_worst_A": 1.6442975478020891,
+   "max_A": 1.6442975478020891,
+   "at_10_A": 1.370247956501741,
+   "source_harm_A": 0.16954004396184322,
+   "port_rms_mV": 60.16653380537202
+  },
+  {
+   "scenario": "R3",
+   "model": {
+    "rwire": 60,
+    "lwire": 2000
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.038931806469942,
+   "worst_J6_incl_DC_within_18A": 16.970770906303333,
+   "same_phase_worst_A": 1.4876302587208063,
+   "opposite_phase_worst_A": 1.4876302587208063,
+   "max_A": 1.4876302587208063,
+   "at_10_A": 1.2396918822673386,
+   "source_harm_A": 0.11649982924918346,
+   "port_rms_mV": 48.8917377418383
+  },
+  {
+   "scenario": "R4",
+   "model": {
+    "k": 2.4,
+    "esr": 15,
+    "esl": 12
+   },
+   "mode": "angle",
+   "angles": 240,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.288385134225337,
+   "worst_J6_incl_DC_within_18A": 16.972538716986573,
+   "same_phase_worst_A": 1.7016725760584195,
+   "opposite_phase_worst_A": 1.7016725760584193,
+   "max_A": 1.7016725760584195,
+   "at_10_A": 1.418060480048683,
+   "source_harm_A": 0.567952269861858,
+   "port_rms_mV": 52.42394742669753
+  },
+  {
+   "scenario": "R4",
+   "model": {
+    "k": 2.4,
+    "esr": 15,
+    "esl": 12
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.0793026983019782,
+   "worst_J6_incl_DC_within_18A": 16.972258004311218,
+   "same_phase_worst_A": 1.5300912962936126,
+   "opposite_phase_worst_A": 1.5300912962936124,
+   "max_A": 1.5300912962936126,
+   "at_10_A": 1.2750760802446772,
+   "source_harm_A": 0.3913083739355112,
+   "port_rms_mV": 39.1998212937059
+  },
+  {
+   "scenario": "R5",
+   "model": {
+    "k": 2.4,
+    "esr": 30,
+    "esl": 12,
+    "cer": 0.25
+   },
+   "mode": "angle",
+   "angles": 240,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.2292637112908857,
+   "worst_J6_incl_DC_within_18A": 16.97536507257085,
+   "same_phase_worst_A": 1.6444684255676207,
+   "opposite_phase_worst_A": 1.6444684255676207,
+   "max_A": 1.6444684255676207,
+   "at_10_A": 1.370390354639684,
+   "source_harm_A": 0.7112457903300639,
+   "port_rms_mV": 68.12247654360979
+  },
+  {
+   "scenario": "R5",
+   "model": {
+    "k": 2.4,
+    "esr": 30,
+    "esl": 12,
+    "cer": 0.25
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.0347813859734964,
+   "worst_J6_incl_DC_within_18A": 16.974664569532585,
+   "same_phase_worst_A": 1.4871498653176705,
+   "opposite_phase_worst_A": 1.4871498653176705,
+   "max_A": 1.4871498653176705,
+   "at_10_A": 1.239291554431392,
+   "source_harm_A": 0.49070469551744195,
+   "port_rms_mV": 56.61115822161807
+  },
+  {
+   "scenario": "R6",
+   "model": {
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 2.162987902997641,
+   "worst_J6_incl_DC_within_18A": 17.679872459119395,
+   "same_phase_worst_A": 1.5878905422467677,
+   "opposite_phase_worst_A": 1.5878905422467677,
+   "max_A": 1.5878905422467677,
+   "at_10_A": 1.3232421185389731,
+   "source_harm_A": 6.810315358609816,
+   "port_rms_mV": 58.11046211155662
+  },
+  {
+   "scenario": "R6",
+   "model": {
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 1.9645324981911085,
+   "worst_J6_incl_DC_within_18A": 17.572820877025816,
+   "same_phase_worst_A": 1.4303510017047807,
+   "opposite_phase_worst_A": 1.4303510017047807,
+   "max_A": 1.4303510017047807,
+   "at_10_A": 1.1919591680873174,
+   "source_harm_A": 4.7277806387438,
+   "port_rms_mV": 47.320881554205435
+  },
+  {
+   "scenario": "R7",
+   "model": {
+    "rwire": 2,
+    "lwire": 30,
+    "esr": 15,
+    "esl": 6
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 2.3133713350432177,
+   "worst_J6_incl_DC_within_18A": 17.447255787139323,
+   "same_phase_worst_A": 1.6930281916679972,
+   "opposite_phase_worst_A": 1.6930281916679968,
+   "max_A": 1.6930281916679972,
+   "at_10_A": 1.4108568263899977,
+   "source_harm_A": 6.766143935488497,
+   "port_rms_mV": 53.253226644308285
+  },
+  {
+   "scenario": "R7",
+   "model": {
+    "rwire": 2,
+    "lwire": 30,
+    "esr": 15,
+    "esl": 6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 2.0993966558225545,
+   "worst_J6_incl_DC_within_18A": 17.376032161869368,
+   "same_phase_worst_A": 1.523776234941255,
+   "opposite_phase_worst_A": 1.523776234941255,
+   "max_A": 1.523776234941255,
+   "at_10_A": 1.2698135291177124,
+   "source_harm_A": 4.6704177951125985,
+   "port_rms_mV": 37.55201330529489
+  },
+  {
+   "scenario": "R8",
+   "model": {
+    "rwire": 2,
+    "lwire": 30,
+    "esr": 15,
+    "esl": 6,
+    "cer": 0.25,
+    "k": 2.4
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 2.335154933477342,
+   "worst_J6_incl_DC_within_18A": 17.378334745476387,
+   "same_phase_worst_A": 1.7126843820424655,
+   "opposite_phase_worst_A": 1.7126843820424655,
+   "max_A": 1.7126843820424655,
+   "at_10_A": 1.427236985035388,
+   "source_harm_A": 6.550592173198413,
+   "port_rms_mV": 54.81947905949882
+  },
+  {
+   "scenario": "R8",
+   "model": {
+    "rwire": 2,
+    "lwire": 30,
+    "esr": 15,
+    "esl": 6,
+    "cer": 0.25,
+    "k": 2.4
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 2.116960072746157,
+   "worst_J6_incl_DC_within_18A": 17.317565920924697,
+   "same_phase_worst_A": 1.5384080012221184,
+   "opposite_phase_worst_A": 1.5384080012221188,
+   "max_A": 1.5384080012221188,
+   "at_10_A": 1.2820066676850992,
+   "source_harm_A": 4.536086282855777,
+   "port_rms_mV": 38.10760458059768
+  },
+  {
+   "scenario": "T_C1",
+   "model": {
+    "esr": 25,
+    "outlier": 0,
+    "mult": 0.8
+   },
+   "mode": "angle",
+   "angles": 60,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C1",
+   "weighted_max_A": 2.806079502392383,
+   "worst_J6_incl_DC_within_18A": 16.974647258695065,
+   "same_phase_worst_A": 2.052127581558242,
+   "opposite_phase_worst_A": 2.052127581558242,
+   "max_A": 2.052127581558242,
+   "at_10_A": 1.7101063179652018,
+   "source_harm_A": 0.7430893641966717,
+   "port_rms_mV": 63.933378714902986
+  },
+  {
+   "scenario": "T_C1",
+   "model": {
+    "esr": 25,
+    "outlier": 0,
+    "mult": 0.8
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C1",
+   "weighted_max_A": 2.561258986120363,
+   "worst_J6_incl_DC_within_18A": 16.974078635425997,
+   "same_phase_worst_A": 1.858266748932419,
+   "opposite_phase_worst_A": 1.8582667489324185,
+   "max_A": 1.858266748932419,
+   "at_10_A": 1.548555624110349,
+   "source_harm_A": 0.513829975249884,
+   "port_rms_mV": 49.812814754030335
+  },
+  {
+   "scenario": "T_C2",
+   "model": {
+    "esr": 25,
+    "outlier": 1,
+    "mult": 0.8
+   },
+   "mode": "angle",
+   "angles": 60,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C2",
+   "weighted_max_A": 2.7556450685193936,
+   "worst_J6_incl_DC_within_18A": 16.974664004365945,
+   "same_phase_worst_A": 2.0121674922145893,
+   "opposite_phase_worst_A": 2.0121674922145893,
+   "max_A": 2.0121674922145893,
+   "at_10_A": 1.6768062435121578,
+   "source_harm_A": 0.7440771743783533,
+   "port_rms_mV": 64.05037230358137
+  },
+  {
+   "scenario": "T_C2",
+   "model": {
+    "esr": 25,
+    "outlier": 1,
+    "mult": 0.8
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C2",
+   "weighted_max_A": 2.5202409300892947,
+   "worst_J6_incl_DC_within_18A": 16.97409214203898,
+   "same_phase_worst_A": 1.8262501067452213,
+   "opposite_phase_worst_A": 1.8262501067452213,
+   "max_A": 1.8262501067452213,
+   "at_10_A": 1.521875088954351,
+   "source_harm_A": 0.5143940226037208,
+   "port_rms_mV": 49.88154312729941
+  },
+  {
+   "scenario": "T_C3",
+   "model": {
+    "esr": 25,
+    "outlier": 2,
+    "mult": 0.8
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C3",
+   "weighted_max_A": 2.7011163458715983,
+   "worst_J6_incl_DC_within_18A": 16.974783533947228,
+   "same_phase_worst_A": 1.9699051930024478,
+   "opposite_phase_worst_A": 1.9699051930024478,
+   "max_A": 1.9699051930024478,
+   "at_10_A": 1.6415876608353732,
+   "source_harm_A": 0.7534945593973946,
+   "port_rms_mV": 65.00187580798088
+  },
+  {
+   "scenario": "T_C3",
+   "model": {
+    "esr": 25,
+    "outlier": 2,
+    "mult": 0.8
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C3",
+   "weighted_max_A": 2.4739750946106955,
+   "worst_J6_incl_DC_within_18A": 16.97418813135962,
+   "same_phase_worst_A": 1.7908730058905797,
+   "opposite_phase_worst_A": 1.79087300589058,
+   "max_A": 1.79087300589058,
+   "at_10_A": 1.4923941715754834,
+   "source_harm_A": 0.5191506509595165,
+   "port_rms_mV": 50.50388043533464
+  },
+  {
+   "scenario": "T_C4",
+   "model": {
+    "esr": 25,
+    "outlier": 3,
+    "mult": 0.8
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 2.7503884160889025,
+   "worst_J6_incl_DC_within_18A": 16.974778444142547,
+   "same_phase_worst_A": 2.008986457755916,
+   "opposite_phase_worst_A": 2.008986457755916,
+   "max_A": 2.008986457755916,
+   "at_10_A": 1.6741553814632635,
+   "source_harm_A": 0.7532685963837837,
+   "port_rms_mV": 64.98075475416263
+  },
+  {
+   "scenario": "T_C4",
+   "model": {
+    "esr": 25,
+    "outlier": 3,
+    "mult": 0.8
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 2.513374224602454,
+   "worst_J6_incl_DC_within_18A": 16.97418346163258,
+   "same_phase_worst_A": 1.8216683542095826,
+   "opposite_phase_worst_A": 1.8216683542095826,
+   "max_A": 1.8216683542095826,
+   "at_10_A": 1.5180569618413189,
+   "source_harm_A": 0.5188949434085142,
+   "port_rms_mV": 50.471354060502925
+  },
+  {
+   "scenario": "T_C13",
+   "model": {
+    "esr": 25,
+    "outlier": 4,
+    "mult": 0.8
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C13",
+   "weighted_max_A": 2.6848376724472884,
+   "worst_J6_incl_DC_within_18A": 16.97474243295474,
+   "same_phase_worst_A": 1.957625563516289,
+   "opposite_phase_worst_A": 1.9576255635162891,
+   "max_A": 1.9576255635162891,
+   "at_10_A": 1.6313546362635742,
+   "source_harm_A": 0.7497652354920081,
+   "port_rms_mV": 64.68316408005538
+  },
+  {
+   "scenario": "T_C13",
+   "model": {
+    "esr": 25,
+    "outlier": 4,
+    "mult": 0.8
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C13",
+   "weighted_max_A": 2.46016915240352,
+   "worst_J6_incl_DC_within_18A": 16.9741562216081,
+   "same_phase_worst_A": 1.7803415142239434,
+   "opposite_phase_worst_A": 1.7803415142239436,
+   "max_A": 1.7803415142239436,
+   "at_10_A": 1.483617928519953,
+   "source_harm_A": 0.5175495131486769,
+   "port_rms_mV": 50.26899873770783
+  },
+  {
+   "scenario": "T_C14",
+   "model": {
+    "esr": 25,
+    "outlier": 5,
+    "mult": 0.8
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C14",
+   "weighted_max_A": 2.7056350807796097,
+   "worst_J6_incl_DC_within_18A": 16.974780507216128,
+   "same_phase_worst_A": 1.975758317948811,
+   "opposite_phase_worst_A": 1.9757583179488107,
+   "max_A": 1.975758317948811,
+   "at_10_A": 1.6464652649573426,
+   "source_harm_A": 0.7532415860436684,
+   "port_rms_mV": 64.99334856571679
+  },
+  {
+   "scenario": "T_C14",
+   "model": {
+    "esr": 25,
+    "outlier": 5,
+    "mult": 0.8
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C14",
+   "weighted_max_A": 2.4811325134413105,
+   "worst_J6_incl_DC_within_18A": 16.974185816891264,
+   "same_phase_worst_A": 1.798391496720326,
+   "opposite_phase_worst_A": 1.798391496720326,
+   "max_A": 1.798391496720326,
+   "at_10_A": 1.4986595806002718,
+   "source_harm_A": 0.5190614664455855,
+   "port_rms_mV": 50.498312135581486
+  },
+  {
+   "scenario": "T_C15",
+   "model": {
+    "esr": 25,
+    "outlier": 6,
+    "mult": 0.8
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    240,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C15",
+   "weighted_max_A": 2.55987865303945,
+   "worst_J6_incl_DC_within_18A": 16.97477177157963,
+   "same_phase_worst_A": 1.859062910827845,
+   "opposite_phase_worst_A": 1.859062910827845,
+   "max_A": 1.859062910827845,
+   "at_10_A": 1.5492190923565374,
+   "source_harm_A": 0.7515895789093071,
+   "port_rms_mV": 64.86311874884815
+  },
+  {
+   "scenario": "T_C15",
+   "model": {
+    "esr": 25,
+    "outlier": 6,
+    "mult": 0.8
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C15",
+   "weighted_max_A": 2.3440078032723908,
+   "worst_J6_incl_DC_within_18A": 16.97418139346142,
+   "same_phase_worst_A": 1.6903591519197738,
+   "opposite_phase_worst_A": 1.6903591519197738,
+   "max_A": 1.6903591519197738,
+   "at_10_A": 1.4086326265998115,
+   "source_harm_A": 0.5188203796139432,
+   "port_rms_mV": 50.44894450904579
+  },
+  {
+   "scenario": "T_C16",
+   "model": {
+    "esr": 25,
+    "outlier": 7,
+    "mult": 0.8
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C16",
+   "weighted_max_A": 2.4763292944677078,
+   "worst_J6_incl_DC_within_18A": 16.974789749628997,
+   "same_phase_worst_A": 1.7939817018573774,
+   "opposite_phase_worst_A": 1.7939817018573776,
+   "max_A": 1.7939817018573776,
+   "at_10_A": 1.4949847515478147,
+   "source_harm_A": 0.7527939789402013,
+   "port_rms_mV": 64.98012873861197
+  },
+  {
+   "scenario": "T_C16",
+   "model": {
+    "esr": 25,
+    "outlier": 7,
+    "mult": 0.8
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C16",
+   "weighted_max_A": 2.2665589684928893,
+   "worst_J6_incl_DC_within_18A": 16.97419684348096,
+   "same_phase_worst_A": 1.6310347031863928,
+   "opposite_phase_worst_A": 1.6310347031863928,
+   "max_A": 1.6310347031863928,
+   "at_10_A": 1.3591955859886606,
+   "source_harm_A": 0.5196582558088315,
+   "port_rms_mV": 50.561586596037856
+  },
+  {
+   "scenario": "T_C17",
+   "model": {
+    "esr": 25,
+    "outlier": 8,
+    "mult": 0.8
+   },
+   "mode": "angle",
+   "angles": 60,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.806616066441424,
+   "worst_J6_incl_DC_within_18A": 16.974620790162994,
+   "same_phase_worst_A": 2.053439171188973,
+   "opposite_phase_worst_A": 2.0534391711889723,
+   "max_A": 2.053439171188973,
+   "at_10_A": 1.711199309324144,
+   "source_harm_A": 0.7419224587584133,
+   "port_rms_mV": 63.95999822259575
+  },
+  {
+   "scenario": "T_C17",
+   "model": {
+    "esr": 25,
+    "outlier": 8,
+    "mult": 0.8
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.5658508111732434,
+   "worst_J6_incl_DC_within_18A": 16.974055526868867,
+   "same_phase_worst_A": 1.862513493450653,
+   "opposite_phase_worst_A": 1.8625134934506529,
+   "max_A": 1.862513493450653,
+   "at_10_A": 1.5520945778755444,
+   "source_harm_A": 0.512877327178452,
+   "port_rms_mV": 49.77971630599679
+  },
+  {
+   "scenario": "T_C18",
+   "model": {
+    "esr": 25,
+    "outlier": 9,
+    "mult": 0.8
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C18",
+   "weighted_max_A": 2.7153044623480493,
+   "worst_J6_incl_DC_within_18A": 16.9747816595669,
+   "same_phase_worst_A": 1.9822521489623275,
+   "opposite_phase_worst_A": 1.9822521489623275,
+   "max_A": 1.9822521489623275,
+   "at_10_A": 1.6518767908019396,
+   "source_harm_A": 0.753368075242066,
+   "port_rms_mV": 64.9997476892184
+  },
+  {
+   "scenario": "T_C18",
+   "model": {
+    "esr": 25,
+    "outlier": 9,
+    "mult": 0.8
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C18",
+   "weighted_max_A": 2.4871565580256587,
+   "worst_J6_incl_DC_within_18A": 16.97418660733537,
+   "same_phase_worst_A": 1.802109489836152,
+   "opposite_phase_worst_A": 1.802109489836152,
+   "max_A": 1.802109489836152,
+   "at_10_A": 1.5017579081967933,
+   "source_harm_A": 0.519082646036476,
+   "port_rms_mV": 50.49992192661174
+  },
+  {
+   "scenario": "T_C19",
+   "model": {
+    "esr": 25,
+    "outlier": 10,
+    "mult": 0.8
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    240,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C19",
+   "weighted_max_A": 2.4200346013455407,
+   "worst_J6_incl_DC_within_18A": 16.974797999557293,
+   "same_phase_worst_A": 1.750744030015825,
+   "opposite_phase_worst_A": 1.7507440300158248,
+   "max_A": 1.750744030015825,
+   "at_10_A": 1.4589533583465208,
+   "source_harm_A": 0.7534316780095702,
+   "port_rms_mV": 65.04509805103419
+  },
+  {
+   "scenario": "T_C19",
+   "model": {
+    "esr": 25,
+    "outlier": 10,
+    "mult": 0.8
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C19",
+   "weighted_max_A": 2.217244926054034,
+   "worst_J6_incl_DC_within_18A": 16.974203801776735,
+   "same_phase_worst_A": 1.5937389911770607,
+   "opposite_phase_worst_A": 1.5937389911770607,
+   "max_A": 1.5937389911770607,
+   "at_10_A": 1.328115825980884,
+   "source_harm_A": 0.5200738574742425,
+   "port_rms_mV": 50.61997133300977
+  },
+  {
+   "scenario": "S_C1",
+   "model": {
+    "esr": 25,
+    "outlier": 0,
+    "mult": 0.6
+   },
+   "mode": "angle",
+   "angles": 60,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C1",
+   "weighted_max_A": 3.2888265557592997,
+   "worst_J6_incl_DC_within_18A": 16.974448739891095,
+   "same_phase_worst_A": 2.411615009947422,
+   "opposite_phase_worst_A": 2.4116150099474214,
+   "max_A": 2.411615009947422,
+   "at_10_A": 2.009679174956185,
+   "source_harm_A": 0.7366141971389395,
+   "port_rms_mV": 62.91638222958996
+  },
+  {
+   "scenario": "S_C1",
+   "model": {
+    "esr": 25,
+    "outlier": 0,
+    "mult": 0.6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C1",
+   "weighted_max_A": 3.002270323725135,
+   "worst_J6_incl_DC_within_18A": 16.97391071398598,
+   "same_phase_worst_A": 2.1824632084051094,
+   "opposite_phase_worst_A": 2.1824632084051094,
+   "max_A": 2.1824632084051094,
+   "at_10_A": 1.8187193403375912,
+   "source_harm_A": 0.5089849216344542,
+   "port_rms_mV": 48.58713409609943
+  },
+  {
+   "scenario": "S_C2",
+   "model": {
+    "esr": 25,
+    "outlier": 1,
+    "mult": 0.6
+   },
+   "mode": "angle",
+   "angles": 240,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C2",
+   "weighted_max_A": 3.2265732878697833,
+   "worst_J6_incl_DC_within_18A": 16.974465387114762,
+   "same_phase_worst_A": 2.36124423546864,
+   "opposite_phase_worst_A": 2.3612442354686403,
+   "max_A": 2.3612442354686403,
+   "at_10_A": 1.9677035295572003,
+   "source_harm_A": 0.7370830583196335,
+   "port_rms_mV": 63.048028201563646
+  },
+  {
+   "scenario": "S_C2",
+   "model": {
+    "esr": 25,
+    "outlier": 1,
+    "mult": 0.6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C2",
+   "weighted_max_A": 2.951373603981755,
+   "worst_J6_incl_DC_within_18A": 16.97392408017132,
+   "same_phase_worst_A": 2.141990853159486,
+   "opposite_phase_worst_A": 2.141990853159486,
+   "max_A": 2.141990853159486,
+   "at_10_A": 1.784992377632905,
+   "source_harm_A": 0.5092795341577417,
+   "port_rms_mV": 48.67743485369486
+  },
+  {
+   "scenario": "S_C3",
+   "model": {
+    "esr": 25,
+    "outlier": 2,
+    "mult": 0.6
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C3",
+   "weighted_max_A": 3.163508720804476,
+   "worst_J6_incl_DC_within_18A": 16.974609465167315,
+   "same_phase_worst_A": 2.312532350440754,
+   "opposite_phase_worst_A": 2.312532350440754,
+   "max_A": 2.312532350440754,
+   "at_10_A": 1.9271102920339616,
+   "source_harm_A": 0.7441140584589798,
+   "port_rms_mV": 64.13701441876256
+  },
+  {
+   "scenario": "S_C3",
+   "model": {
+    "esr": 25,
+    "outlier": 2,
+    "mult": 0.6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C3",
+   "weighted_max_A": 2.8978340451922664,
+   "worst_J6_incl_DC_within_18A": 16.974038421578335,
+   "same_phase_worst_A": 2.101209599695658,
+   "opposite_phase_worst_A": 2.101209599695658,
+   "max_A": 2.101209599695658,
+   "at_10_A": 1.7510079997463817,
+   "source_harm_A": 0.5128178180752527,
+   "port_rms_mV": 49.54403223638679
+  },
+  {
+   "scenario": "S_C4",
+   "model": {
+    "esr": 25,
+    "outlier": 3,
+    "mult": 0.6
+   },
+   "mode": "angle",
+   "angles": 0,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 3.2239481243842576,
+   "worst_J6_incl_DC_within_18A": 16.9746025885204,
+   "same_phase_worst_A": 2.3614654794141736,
+   "opposite_phase_worst_A": 2.3614654794141736,
+   "max_A": 2.3614654794141736,
+   "at_10_A": 1.9678878995118114,
+   "source_harm_A": 0.7439236796779225,
+   "port_rms_mV": 64.10691882232574
+  },
+  {
+   "scenario": "S_C4",
+   "model": {
+    "esr": 25,
+    "outlier": 3,
+    "mult": 0.6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 2.9464241467529466,
+   "worst_J6_incl_DC_within_18A": 16.974032277117395,
+   "same_phase_worst_A": 2.1398922734618107,
+   "opposite_phase_worst_A": 2.13989227346181,
+   "max_A": 2.1398922734618107,
+   "at_10_A": 1.7832435612181756,
+   "source_harm_A": 0.5126261964368207,
+   "port_rms_mV": 49.49440667742247
+  },
+  {
+   "scenario": "S_C13",
+   "model": {
+    "esr": 25,
+    "outlier": 4,
+    "mult": 0.6
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C13",
+   "weighted_max_A": 3.1537836454381294,
+   "worst_J6_incl_DC_within_18A": 16.97455838013424,
+   "same_phase_worst_A": 2.307178192258563,
+   "opposite_phase_worst_A": 2.3071781922585632,
+   "max_A": 2.3071781922585632,
+   "at_10_A": 1.9226484935488029,
+   "source_harm_A": 0.7412351437751052,
+   "port_rms_mV": 63.76941904901361
+  },
+  {
+   "scenario": "S_C13",
+   "model": {
+    "esr": 25,
+    "outlier": 4,
+    "mult": 0.6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    240,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C13",
+   "weighted_max_A": 2.8900541801282187,
+   "worst_J6_incl_DC_within_18A": 16.973999508559253,
+   "same_phase_worst_A": 2.0966222445506837,
+   "opposite_phase_worst_A": 2.0966222445506832,
+   "max_A": 2.0966222445506837,
+   "at_10_A": 1.7471852037922364,
+   "source_harm_A": 0.5116493341679709,
+   "port_rms_mV": 49.205856936988724
+  },
+  {
+   "scenario": "S_C14",
+   "model": {
+    "esr": 25,
+    "outlier": 5,
+    "mult": 0.6
+   },
+   "mode": "angle",
+   "angles": 0,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C14",
+   "weighted_max_A": 3.1674930892581736,
+   "worst_J6_incl_DC_within_18A": 16.97460600075054,
+   "same_phase_worst_A": 2.317913350701949,
+   "opposite_phase_worst_A": 2.3179133507019487,
+   "max_A": 2.317913350701949,
+   "at_10_A": 1.931594458918291,
+   "source_harm_A": 0.7439209429120178,
+   "port_rms_mV": 64.1311553538239
+  },
+  {
+   "scenario": "S_C14",
+   "model": {
+    "esr": 25,
+    "outlier": 5,
+    "mult": 0.6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C14",
+   "weighted_max_A": 2.905044718018786,
+   "worst_J6_incl_DC_within_18A": 16.97403582999426,
+   "same_phase_worst_A": 2.108746745237651,
+   "opposite_phase_worst_A": 2.108746745237651,
+   "max_A": 2.108746745237651,
+   "at_10_A": 1.7572889543647094,
+   "source_harm_A": 0.512750384905373,
+   "port_rms_mV": 49.53932291594877
+  },
+  {
+   "scenario": "S_C15",
+   "model": {
+    "esr": 25,
+    "outlier": 6,
+    "mult": 0.6
+   },
+   "mode": "angle",
+   "angles": 0,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C15",
+   "weighted_max_A": 3.003455918387725,
+   "worst_J6_incl_DC_within_18A": 16.97459432754402,
+   "same_phase_worst_A": 2.1876268589578585,
+   "opposite_phase_worst_A": 2.1876268589578585,
+   "max_A": 2.1876268589578585,
+   "at_10_A": 1.8230223824648821,
+   "source_harm_A": 0.7426238222318768,
+   "port_rms_mV": 63.98779187754561
+  },
+  {
+   "scenario": "S_C15",
+   "model": {
+    "esr": 25,
+    "outlier": 6,
+    "mult": 0.6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C15",
+   "weighted_max_A": 2.7503921426904885,
+   "worst_J6_incl_DC_within_18A": 16.97403001702647,
+   "same_phase_worst_A": 1.987758736213688,
+   "opposite_phase_worst_A": 1.9877587362136881,
+   "max_A": 1.9877587362136881,
+   "at_10_A": 1.6564656135114069,
+   "source_harm_A": 0.5126097196104277,
+   "port_rms_mV": 49.46045950736176
+  },
+  {
+   "scenario": "S_C16",
+   "model": {
+    "esr": 25,
+    "outlier": 7,
+    "mult": 0.6
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C16",
+   "weighted_max_A": 2.9010166479870776,
+   "worst_J6_incl_DC_within_18A": 16.97461811519672,
+   "same_phase_worst_A": 2.1068397042846896,
+   "opposite_phase_worst_A": 2.10683970428469,
+   "max_A": 2.10683970428469,
+   "at_10_A": 1.7556997535705752,
+   "source_harm_A": 0.7436012609876964,
+   "port_rms_mV": 64.1321203547036
+  },
+  {
+   "scenario": "S_C16",
+   "model": {
+    "esr": 25,
+    "outlier": 7,
+    "mult": 0.6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    240,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C16",
+   "weighted_max_A": 2.655535675825631,
+   "worst_J6_incl_DC_within_18A": 16.97405023217903,
+   "same_phase_worst_A": 1.914399180207051,
+   "opposite_phase_worst_A": 1.9143991802070508,
+   "max_A": 1.914399180207051,
+   "at_10_A": 1.5953326501725427,
+   "source_harm_A": 0.5132857765268618,
+   "port_rms_mV": 49.62721441136113
+  },
+  {
+   "scenario": "S_C17",
+   "model": {
+    "esr": 25,
+    "outlier": 8,
+    "mult": 0.6
+   },
+   "mode": "angle",
+   "angles": 240,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 3.288689096215602,
+   "worst_J6_incl_DC_within_18A": 16.974422786171058,
+   "same_phase_worst_A": 2.4117161226115265,
+   "opposite_phase_worst_A": 2.4117161226115265,
+   "max_A": 2.4117161226115265,
+   "at_10_A": 2.0097634355096057,
+   "source_harm_A": 0.7360606664781814,
+   "port_rms_mV": 62.95323075983873
+  },
+  {
+   "scenario": "S_C17",
+   "model": {
+    "esr": 25,
+    "outlier": 8,
+    "mult": 0.6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 3.0070158841357095,
+   "worst_J6_incl_DC_within_18A": 16.97388814637316,
+   "same_phase_worst_A": 2.1863102338441713,
+   "opposite_phase_worst_A": 2.1863102338441713,
+   "max_A": 2.1863102338441713,
+   "at_10_A": 1.821925194870143,
+   "source_harm_A": 0.5084859550806966,
+   "port_rms_mV": 48.55179859107142
+  },
+  {
+   "scenario": "S_C18",
+   "model": {
+    "esr": 25,
+    "outlier": 9,
+    "mult": 0.6
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C18",
+   "weighted_max_A": 3.1804977570968753,
+   "worst_J6_incl_DC_within_18A": 16.974607085513053,
+   "same_phase_worst_A": 2.3274442828115003,
+   "opposite_phase_worst_A": 2.3274442828115003,
+   "max_A": 2.3274442828115003,
+   "at_10_A": 1.939536902342917,
+   "source_harm_A": 0.744018576966153,
+   "port_rms_mV": 64.13558709491987
+  },
+  {
+   "scenario": "S_C18",
+   "model": {
+    "esr": 25,
+    "outlier": 9,
+    "mult": 0.6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C18",
+   "weighted_max_A": 2.9135994982316227,
+   "worst_J6_incl_DC_within_18A": 16.974036513230796,
+   "same_phase_worst_A": 2.1147238003348936,
+   "opposite_phase_worst_A": 2.1147238003348936,
+   "max_A": 2.1147238003348936,
+   "at_10_A": 1.7622698336124114,
+   "source_harm_A": 0.5127680258311843,
+   "port_rms_mV": 49.53865586992784
+  },
+  {
+   "scenario": "S_C19",
+   "model": {
+    "esr": 25,
+    "outlier": 10,
+    "mult": 0.6
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C19",
+   "weighted_max_A": 2.830454031580617,
+   "worst_J6_incl_DC_within_18A": 16.974630269207204,
+   "same_phase_worst_A": 2.051382317231395,
+   "opposite_phase_worst_A": 2.0513823172313956,
+   "max_A": 2.0513823172313956,
+   "at_10_A": 1.7094852643594964,
+   "source_harm_A": 0.7441420021617118,
+   "port_rms_mV": 64.21435411972661
+  },
+  {
+   "scenario": "S_C19",
+   "model": {
+    "esr": 25,
+    "outlier": 10,
+    "mult": 0.6
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C19",
+   "weighted_max_A": 2.593601092172822,
+   "worst_J6_incl_DC_within_18A": 16.974060384469706,
+   "same_phase_worst_A": 1.8666462099804506,
+   "opposite_phase_worst_A": 1.8666462099804508,
+   "max_A": 1.8666462099804508,
+   "at_10_A": 1.5555385083170423,
+   "source_harm_A": 0.5136382049647059,
+   "port_rms_mV": 49.719881061974405
+  },
+  {
+   "scenario": "F_C1",
+   "model": {
+    "esr": 25,
+    "outlier": 0,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 240,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C1",
+   "weighted_max_A": 3.3319632274251454,
+   "worst_J6_incl_DC_within_18A": 17.065390786054337,
+   "same_phase_worst_A": 2.438279302450692,
+   "opposite_phase_worst_A": 2.438279302450692,
+   "max_A": 2.438279302450692,
+   "at_10_A": 2.0318994187089103,
+   "source_harm_A": 3.645467264442741,
+   "port_rms_mV": 67.72700968043705
+  },
+  {
+   "scenario": "F_C1",
+   "model": {
+    "esr": 25,
+    "outlier": 0,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C1",
+   "weighted_max_A": 3.0406633775524763,
+   "worst_J6_incl_DC_within_18A": 17.05229322176405,
+   "same_phase_worst_A": 2.206663119602045,
+   "opposite_phase_worst_A": 2.206663119602045,
+   "max_A": 2.206663119602045,
+   "at_10_A": 1.8388859330017042,
+   "source_harm_A": 2.5188602245505956,
+   "port_rms_mV": 49.41782571475455
+  },
+  {
+   "scenario": "F_C2",
+   "model": {
+    "esr": 25,
+    "outlier": 1,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 240,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C2",
+   "weighted_max_A": 3.270631706254533,
+   "worst_J6_incl_DC_within_18A": 17.065710105248147,
+   "same_phase_worst_A": 2.3887895790092117,
+   "opposite_phase_worst_A": 2.3887895790092117,
+   "max_A": 2.3887895790092117,
+   "at_10_A": 1.9906579825076764,
+   "source_harm_A": 3.644691622539808,
+   "port_rms_mV": 67.72752699749114
+  },
+  {
+   "scenario": "F_C2",
+   "model": {
+    "esr": 25,
+    "outlier": 1,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C2",
+   "weighted_max_A": 2.991169197305983,
+   "worst_J6_incl_DC_within_18A": 17.052542965626234,
+   "same_phase_worst_A": 2.167349484583886,
+   "opposite_phase_worst_A": 2.1673494845838865,
+   "max_A": 2.1673494845838865,
+   "at_10_A": 1.8061245704865723,
+   "source_harm_A": 2.5181978936505804,
+   "port_rms_mV": 49.45733589378851
+  },
+  {
+   "scenario": "F_C3",
+   "model": {
+    "esr": 25,
+    "outlier": 2,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C3",
+   "weighted_max_A": 3.2512482271217404,
+   "worst_J6_incl_DC_within_18A": 17.0687598520901,
+   "same_phase_worst_A": 2.371176312528494,
+   "opposite_phase_worst_A": 2.371176312528494,
+   "max_A": 2.371176312528494,
+   "at_10_A": 1.9759802604404118,
+   "source_harm_A": 3.6558321784030374,
+   "port_rms_mV": 67.48986131576491
+  },
+  {
+   "scenario": "F_C3",
+   "model": {
+    "esr": 25,
+    "outlier": 2,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C3",
+   "weighted_max_A": 2.9769300285374536,
+   "worst_J6_incl_DC_within_18A": 17.054916654841467,
+   "same_phase_worst_A": 2.1544556690359595,
+   "opposite_phase_worst_A": 2.1544556690359595,
+   "max_A": 2.1544556690359595,
+   "at_10_A": 1.795379724196633,
+   "source_harm_A": 2.5196131330953326,
+   "port_rms_mV": 50.17500186886511
+  },
+  {
+   "scenario": "F_C4",
+   "model": {
+    "esr": 25,
+    "outlier": 3,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 0,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 3.3145740385059153,
+   "worst_J6_incl_DC_within_18A": 17.068599478954567,
+   "same_phase_worst_A": 2.421964880622343,
+   "opposite_phase_worst_A": 2.421964880622343,
+   "max_A": 2.421964880622343,
+   "at_10_A": 2.018304067185286,
+   "source_harm_A": 3.655281388847763,
+   "port_rms_mV": 67.46541632550202
+  },
+  {
+   "scenario": "F_C4",
+   "model": {
+    "esr": 25,
+    "outlier": 3,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 3.0278232481910385,
+   "worst_J6_incl_DC_within_18A": 17.05477337722768,
+   "same_phase_worst_A": 2.1946268604923818,
+   "opposite_phase_worst_A": 2.194626860492382,
+   "max_A": 2.194626860492382,
+   "at_10_A": 1.8288557170769852,
+   "source_harm_A": 2.5189329404502923,
+   "port_rms_mV": 50.12652735940796
+  },
+  {
+   "scenario": "F_C13",
+   "model": {
+    "esr": 25,
+    "outlier": 4,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C13",
+   "weighted_max_A": 3.2217369322480702,
+   "worst_J6_incl_DC_within_18A": 17.067661553196025,
+   "same_phase_worst_A": 2.3518028767444195,
+   "opposite_phase_worst_A": 2.35180287674442,
+   "max_A": 2.35180287674442,
+   "at_10_A": 1.95983573062035,
+   "source_harm_A": 3.6498094213252643,
+   "port_rms_mV": 67.32690274530208
+  },
+  {
+   "scenario": "F_C13",
+   "model": {
+    "esr": 25,
+    "outlier": 4,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C13",
+   "weighted_max_A": 2.950647482994077,
+   "worst_J6_incl_DC_within_18A": 17.054099811170722,
+   "same_phase_worst_A": 2.136794616804156,
+   "opposite_phase_worst_A": 2.1367946168041563,
+   "max_A": 2.1367946168041563,
+   "at_10_A": 1.7806621806701304,
+   "source_harm_A": 2.519403230962291,
+   "port_rms_mV": 49.86419624435277
+  },
+  {
+   "scenario": "F_C14",
+   "model": {
+    "esr": 25,
+    "outlier": 5,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C14",
+   "weighted_max_A": 3.2539056568747817,
+   "worst_J6_incl_DC_within_18A": 17.068683110719707,
+   "same_phase_worst_A": 2.3755374017172897,
+   "opposite_phase_worst_A": 2.375537401717289,
+   "max_A": 2.3755374017172897,
+   "at_10_A": 1.9796145014310749,
+   "source_harm_A": 3.6552296264714434,
+   "port_rms_mV": 67.48904584447033
+  },
+  {
+   "scenario": "F_C14",
+   "model": {
+    "esr": 25,
+    "outlier": 5,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C14",
+   "weighted_max_A": 2.983166722290946,
+   "worst_J6_incl_DC_within_18A": 17.054860255188945,
+   "same_phase_worst_A": 2.1612256361282616,
+   "opposite_phase_worst_A": 2.1612256361282616,
+   "max_A": 2.1612256361282616,
+   "at_10_A": 1.8010213634402181,
+   "source_harm_A": 2.5195174643600637,
+   "port_rms_mV": 50.172284013667195
+  },
+  {
+   "scenario": "F_C15",
+   "model": {
+    "esr": 25,
+    "outlier": 6,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    240,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C15",
+   "weighted_max_A": 3.0681435559044776,
+   "worst_J6_incl_DC_within_18A": 17.068466712178264,
+   "same_phase_worst_A": 2.230385966536714,
+   "opposite_phase_worst_A": 2.2303859665367134,
+   "max_A": 2.230385966536714,
+   "at_10_A": 1.8586549721139283,
+   "source_harm_A": 3.653233380313081,
+   "port_rms_mV": 67.49088189149866
+  },
+  {
+   "scenario": "F_C15",
+   "model": {
+    "esr": 25,
+    "outlier": 6,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C15",
+   "weighted_max_A": 2.8078218125603405,
+   "worst_J6_incl_DC_within_18A": 17.0547801442088,
+   "same_phase_worst_A": 2.026053734798433,
+   "opposite_phase_worst_A": 2.026053734798433,
+   "max_A": 2.026053734798433,
+   "at_10_A": 1.6883781123320274,
+   "source_harm_A": 2.521805137152315,
+   "port_rms_mV": 50.1056736429512
+  },
+  {
+   "scenario": "F_C16",
+   "model": {
+    "esr": 25,
+    "outlier": 7,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C16",
+   "weighted_max_A": 2.962767921471325,
+   "worst_J6_incl_DC_within_18A": 17.069009383393414,
+   "same_phase_worst_A": 2.147804070152238,
+   "opposite_phase_worst_A": 2.1478040701522385,
+   "max_A": 2.1478040701522385,
+   "at_10_A": 1.7898367251268654,
+   "source_harm_A": 3.6560829157188564,
+   "port_rms_mV": 67.60333330138606
+  },
+  {
+   "scenario": "F_C16",
+   "model": {
+    "esr": 25,
+    "outlier": 7,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C16",
+   "weighted_max_A": 2.7101530157572333,
+   "worst_J6_incl_DC_within_18A": 17.05523961149455,
+   "same_phase_worst_A": 1.9509322991881388,
+   "opposite_phase_worst_A": 1.9509322991881388,
+   "max_A": 1.9509322991881388,
+   "at_10_A": 1.6257769159901156,
+   "source_harm_A": 2.5237971076081847,
+   "port_rms_mV": 50.266505328304504
+  },
+  {
+   "scenario": "F_C17",
+   "model": {
+    "esr": 25,
+    "outlier": 8,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 60,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 3.3176077186837105,
+   "worst_J6_incl_DC_within_18A": 17.064975495045303,
+   "same_phase_worst_A": 2.42824272807591,
+   "opposite_phase_worst_A": 2.42824272807591,
+   "max_A": 2.42824272807591,
+   "at_10_A": 2.023535606729925,
+   "source_harm_A": 3.6505297411610336,
+   "port_rms_mV": 67.77987269282508
+  },
+  {
+   "scenario": "F_C17",
+   "model": {
+    "esr": 25,
+    "outlier": 8,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 3.0327396775753983,
+   "worst_J6_incl_DC_within_18A": 17.05193464601584,
+   "same_phase_worst_A": 2.2014962424654434,
+   "opposite_phase_worst_A": 2.2014962424654434,
+   "max_A": 2.2014962424654434,
+   "at_10_A": 1.8345802020545363,
+   "source_harm_A": 2.5217335712444306,
+   "port_rms_mV": 49.42477612043596
+  },
+  {
+   "scenario": "F_C18",
+   "model": {
+    "esr": 25,
+    "outlier": 9,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 0,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C18",
+   "weighted_max_A": 3.268600615779945,
+   "worst_J6_incl_DC_within_18A": 17.06870527525954,
+   "same_phase_worst_A": 2.386255438540388,
+   "opposite_phase_worst_A": 2.3862554385403882,
+   "max_A": 2.3862554385403882,
+   "at_10_A": 1.988546198783657,
+   "source_harm_A": 3.6554790312571788,
+   "port_rms_mV": 67.49055111059948
+  },
+  {
+   "scenario": "F_C18",
+   "model": {
+    "esr": 25,
+    "outlier": 9,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C18",
+   "weighted_max_A": 2.99308879826713,
+   "worst_J6_incl_DC_within_18A": 17.054873096355173,
+   "same_phase_worst_A": 2.1681707906591137,
+   "opposite_phase_worst_A": 2.1681707906591137,
+   "max_A": 2.1681707906591137,
+   "at_10_A": 1.806808992215928,
+   "source_harm_A": 2.5194475388527353,
+   "port_rms_mV": 50.17060229051587
+  },
+  {
+   "scenario": "F_C19",
+   "model": {
+    "esr": 25,
+    "outlier": 10,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C19",
+   "weighted_max_A": 2.88811277725695,
+   "worst_J6_incl_DC_within_18A": 17.06929477270956,
+   "same_phase_worst_A": 2.089635456537104,
+   "opposite_phase_worst_A": 2.0896354565371045,
+   "max_A": 2.0896354565371045,
+   "at_10_A": 1.7413628804475871,
+   "source_harm_A": 3.6580914005828524,
+   "port_rms_mV": 67.67139825011006
+  },
+  {
+   "scenario": "F_C19",
+   "model": {
+    "esr": 25,
+    "outlier": 10,
+    "mult": 0.6,
+    "rwire": 5,
+    "lwire": 100
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C19",
+   "weighted_max_A": 2.644684304721211,
+   "worst_J6_incl_DC_within_18A": 17.055477344589434,
+   "same_phase_worst_A": 1.9008224778408929,
+   "opposite_phase_worst_A": 1.900822477840893,
+   "max_A": 1.900822477840893,
+   "at_10_A": 1.5840187315340777,
+   "source_harm_A": 2.525087851341503,
+   "port_rms_mV": 50.358248434297906
+  },
+  {
+   "scenario": "X_C1",
+   "model": {
+    "esr": 25,
+    "outlier": 0,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 60,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C1",
+   "weighted_max_A": 3.1293461274785055,
+   "worst_J6_incl_DC_within_18A": 17.743872159843164,
+   "same_phase_worst_A": 2.2954384213196084,
+   "opposite_phase_worst_A": 2.295438421319609,
+   "max_A": 2.295438421319609,
+   "at_10_A": 1.912865351099674,
+   "source_harm_A": 7.635385784662407,
+   "port_rms_mV": 63.095620776366474
+  },
+  {
+   "scenario": "X_C1",
+   "model": {
+    "esr": 25,
+    "outlier": 0,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C1",
+   "weighted_max_A": 2.8501299429575777,
+   "worst_J6_incl_DC_within_18A": 17.63008493158148,
+   "same_phase_worst_A": 2.072583466264817,
+   "opposite_phase_worst_A": 2.0725834662648164,
+   "max_A": 2.072583466264817,
+   "at_10_A": 1.7271528885540142,
+   "source_harm_A": 5.319964786830993,
+   "port_rms_mV": 49.38236380369328
+  },
+  {
+   "scenario": "X_C2",
+   "model": {
+    "esr": 25,
+    "outlier": 1,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 60,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C2",
+   "weighted_max_A": 3.0765786451501334,
+   "worst_J6_incl_DC_within_18A": 17.744273068620455,
+   "same_phase_worst_A": 2.2520521671361653,
+   "opposite_phase_worst_A": 2.2520521671361653,
+   "max_A": 2.2520521671361653,
+   "at_10_A": 1.8767101392801377,
+   "source_harm_A": 7.626494608491047,
+   "port_rms_mV": 63.05665262341237
+  },
+  {
+   "scenario": "X_C2",
+   "model": {
+    "esr": 25,
+    "outlier": 1,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C2",
+   "weighted_max_A": 2.8096368361716877,
+   "worst_J6_incl_DC_within_18A": 17.63028624679888,
+   "same_phase_worst_A": 2.0396517124881037,
+   "opposite_phase_worst_A": 2.0396517124881037,
+   "max_A": 2.0396517124881037,
+   "at_10_A": 1.6997097604067533,
+   "source_harm_A": 5.313680281912405,
+   "port_rms_mV": 49.37706892696255
+  },
+  {
+   "scenario": "X_C3",
+   "model": {
+    "esr": 25,
+    "outlier": 2,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C3",
+   "weighted_max_A": 3.2191020184266725,
+   "worst_J6_incl_DC_within_18A": 17.75378149733697,
+   "same_phase_worst_A": 2.3478957920655636,
+   "opposite_phase_worst_A": 2.3478957920655636,
+   "max_A": 2.3478957920655636,
+   "at_10_A": 1.956579826721303,
+   "source_harm_A": 7.5695017873567005,
+   "port_rms_mV": 61.613916624872196
+  },
+  {
+   "scenario": "X_C3",
+   "model": {
+    "esr": 25,
+    "outlier": 2,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C3",
+   "weighted_max_A": 2.9377446564770437,
+   "worst_J6_incl_DC_within_18A": 17.636775328747305,
+   "same_phase_worst_A": 2.126511501888723,
+   "opposite_phase_worst_A": 2.126511501888723,
+   "max_A": 2.126511501888723,
+   "at_10_A": 1.7720929182406024,
+   "source_harm_A": 5.2631400794136285,
+   "port_rms_mV": 48.38694105687069
+  },
+  {
+   "scenario": "X_C4",
+   "model": {
+    "esr": 25,
+    "outlier": 3,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 3.2887658032120086,
+   "worst_J6_incl_DC_within_18A": 17.752699361058696,
+   "same_phase_worst_A": 2.4030314220005704,
+   "opposite_phase_worst_A": 2.40303142200057,
+   "max_A": 2.4030314220005704,
+   "at_10_A": 2.0025261850004754,
+   "source_harm_A": 7.569554314068121,
+   "port_rms_mV": 61.49414323119068
+  },
+  {
+   "scenario": "X_C4",
+   "model": {
+    "esr": 25,
+    "outlier": 3,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    180,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C4",
+   "weighted_max_A": 2.9933179769855722,
+   "worst_J6_incl_DC_within_18A": 17.63579513482589,
+   "same_phase_worst_A": 2.1699018220716386,
+   "opposite_phase_worst_A": 2.169901822071639,
+   "max_A": 2.169901822071639,
+   "at_10_A": 1.8082515183930326,
+   "source_harm_A": 5.26247159708589,
+   "port_rms_mV": 48.308178793857785
+  },
+  {
+   "scenario": "X_C13",
+   "model": {
+    "esr": 25,
+    "outlier": 4,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 0,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C13",
+   "weighted_max_A": 3.1187445156321894,
+   "worst_J6_incl_DC_within_18A": 17.750169321182124,
+   "same_phase_worst_A": 2.2789995922541366,
+   "opposite_phase_worst_A": 2.2789995922541366,
+   "max_A": 2.2789995922541366,
+   "at_10_A": 1.8991663268784473,
+   "source_harm_A": 7.586920227997577,
+   "port_rms_mV": 62.46209712718619
+  },
+  {
+   "scenario": "X_C13",
+   "model": {
+    "esr": 25,
+    "outlier": 4,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    240,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C13",
+   "weighted_max_A": 2.847156146821371,
+   "worst_J6_incl_DC_within_18A": 17.634538576193652,
+   "same_phase_worst_A": 2.063864226164306,
+   "opposite_phase_worst_A": 2.0638642261643056,
+   "max_A": 2.063864226164306,
+   "at_10_A": 1.7198868551369217,
+   "source_harm_A": 5.28252291339564,
+   "port_rms_mV": 48.94177292467126
+  },
+  {
+   "scenario": "X_C14",
+   "model": {
+    "esr": 25,
+    "outlier": 5,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 0,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C14",
+   "weighted_max_A": 3.217716476674788,
+   "worst_J6_incl_DC_within_18A": 17.75342666995974,
+   "same_phase_worst_A": 2.3493687618664136,
+   "opposite_phase_worst_A": 2.3493687618664136,
+   "max_A": 2.3493687618664136,
+   "at_10_A": 1.9578073015553448,
+   "source_harm_A": 7.569298844279554,
+   "port_rms_mV": 61.641689101836924
+  },
+  {
+   "scenario": "X_C14",
+   "model": {
+    "esr": 25,
+    "outlier": 5,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C14",
+   "weighted_max_A": 2.9409801877112822,
+   "worst_J6_incl_DC_within_18A": 17.636539804942643,
+   "same_phase_worst_A": 2.1311296509356294,
+   "opposite_phase_worst_A": 2.1311296509356294,
+   "max_A": 2.1311296509356294,
+   "at_10_A": 1.7759413757796914,
+   "source_harm_A": 5.263606342122819,
+   "port_rms_mV": 48.36197371569245
+  },
+  {
+   "scenario": "X_C15",
+   "model": {
+    "esr": 25,
+    "outlier": 6,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C15",
+   "weighted_max_A": 2.966642600894957,
+   "worst_J6_incl_DC_within_18A": 17.754480482255047,
+   "same_phase_worst_A": 2.158803698136907,
+   "opposite_phase_worst_A": 2.158803698136907,
+   "max_A": 2.158803698136907,
+   "at_10_A": 1.799003081780756,
+   "source_harm_A": 7.583226080603284,
+   "port_rms_mV": 62.540079922095636
+  },
+  {
+   "scenario": "X_C15",
+   "model": {
+    "esr": 25,
+    "outlier": 6,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C15",
+   "weighted_max_A": 2.7054319331901473,
+   "worst_J6_incl_DC_within_18A": 17.638172851962114,
+   "same_phase_worst_A": 1.9540287859361078,
+   "opposite_phase_worst_A": 1.954028785936108,
+   "max_A": 1.954028785936108,
+   "at_10_A": 1.6283573216134235,
+   "source_harm_A": 5.280473171215776,
+   "port_rms_mV": 49.11678672600349
+  },
+  {
+   "scenario": "X_C16",
+   "model": {
+    "esr": 25,
+    "outlier": 7,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C16",
+   "weighted_max_A": 2.860327891359032,
+   "worst_J6_incl_DC_within_18A": 17.757615336550394,
+   "same_phase_worst_A": 2.075655979315279,
+   "opposite_phase_worst_A": 2.075655979315279,
+   "max_A": 2.075655979315279,
+   "at_10_A": 1.7297133160960658,
+   "source_harm_A": 7.582486089582722,
+   "port_rms_mV": 62.598408260873356
+  },
+  {
+   "scenario": "X_C16",
+   "model": {
+    "esr": 25,
+    "outlier": 7,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C16",
+   "weighted_max_A": 2.6067098198062526,
+   "worst_J6_incl_DC_within_18A": 17.640821871623874,
+   "same_phase_worst_A": 1.8782374934593318,
+   "opposite_phase_worst_A": 1.878237493459332,
+   "max_A": 1.878237493459332,
+   "at_10_A": 1.56519791121611,
+   "source_harm_A": 5.280288916959595,
+   "port_rms_mV": 49.24070552300107
+  },
+  {
+   "scenario": "X_C17",
+   "model": {
+    "esr": 25,
+    "outlier": 8,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 240,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 3.070632792902967,
+   "worst_J6_incl_DC_within_18A": 17.745790108112846,
+   "same_phase_worst_A": 2.2540649201942804,
+   "opposite_phase_worst_A": 2.2540649201942804,
+   "max_A": 2.2540649201942804,
+   "at_10_A": 1.8783874334952337,
+   "source_harm_A": 7.664881220194131,
+   "port_rms_mV": 63.23554137515642
+  },
+  {
+   "scenario": "X_C17",
+   "model": {
+    "esr": 25,
+    "outlier": 8,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C17",
+   "weighted_max_A": 2.8023642021977664,
+   "worst_J6_incl_DC_within_18A": 17.63166158725972,
+   "same_phase_worst_A": 2.0393218516939076,
+   "opposite_phase_worst_A": 2.0393218516939076,
+   "max_A": 2.0393218516939076,
+   "at_10_A": 1.6994348764115896,
+   "source_harm_A": 5.338911594284487,
+   "port_rms_mV": 49.48501384011456
+  },
+  {
+   "scenario": "X_C18",
+   "model": {
+    "esr": 25,
+    "outlier": 9,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C18",
+   "weighted_max_A": 3.237125252392882,
+   "worst_J6_incl_DC_within_18A": 17.753439988639848,
+   "same_phase_worst_A": 2.3633908554404734,
+   "opposite_phase_worst_A": 2.3633908554404734,
+   "max_A": 2.3633908554404734,
+   "at_10_A": 1.969492379533728,
+   "source_harm_A": 7.568960815712457,
+   "port_rms_mV": 61.58911474458936
+  },
+  {
+   "scenario": "X_C18",
+   "model": {
+    "esr": 25,
+    "outlier": 9,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    0,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C18",
+   "weighted_max_A": 2.9546498472824547,
+   "worst_J6_incl_DC_within_18A": 17.636503655254167,
+   "same_phase_worst_A": 2.1407071777747086,
+   "opposite_phase_worst_A": 2.1407071777747086,
+   "max_A": 2.1407071777747086,
+   "at_10_A": 1.7839226481455905,
+   "source_harm_A": 5.262897169081563,
+   "port_rms_mV": 48.34575449002419
+  },
+  {
+   "scenario": "X_C19",
+   "model": {
+    "esr": 25,
+    "outlier": 10,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "angle",
+   "angles": 180,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    60,
+    180
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C19",
+   "weighted_max_A": 2.7788034084673052,
+   "worst_J6_incl_DC_within_18A": 17.759488943997162,
+   "same_phase_worst_A": 2.0126960412438137,
+   "opposite_phase_worst_A": 2.012696041243814,
+   "max_A": 2.012696041243814,
+   "at_10_A": 1.677246701036512,
+   "source_harm_A": 7.584314663775948,
+   "port_rms_mV": 62.64363293915043
+  },
+  {
+   "scenario": "X_C19",
+   "model": {
+    "esr": 25,
+    "outlier": 10,
+    "mult": 0.6,
+    "rwire": 2,
+    "lwire": 30
+   },
+   "mode": "rotate",
+   "angles": -1,
+   "case": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0,
+    0,
+    240,
+    0
+   ],
+   "Imean_A": 16.97056274847714,
+   "port": "C19",
+   "weighted_max_A": 2.535599970024157,
+   "worst_J6_incl_DC_within_18A": 17.642382785558446,
+   "same_phase_worst_A": 1.8241898860021892,
+   "opposite_phase_worst_A": 1.824189886002189,
+   "max_A": 1.8241898860021892,
+   "at_10_A": 1.5201582383351577,
+   "source_harm_A": 5.281491449348086,
+   "port_rms_mV": 49.32357351378537
+  }
+ ],
+ "mesh_absolute_delta_mOhm": 0.029779901200000652,
+ "mesh_relative_diagonal_delta_percent": 0.6309084634136095
+}

@@ -1,0 +1,6 @@
+﻿对应接口,制造商,线端型号,立创编号,参考净用量,线端另配 不计入板上 BOM,采购参考
+J2、J3,AMASS,MR60-F.G.Y,C3040681,2,线端三极母头，金触点，黄色线端。板座为黑色 MR60PW-M.G.B。核对实物防呆、护套与锁定位置,https://www.lcsc.com/product-detail/C3040681.html
+J7、J8,JST,ZHR-8,C160381,2,1.50 mm 八位。7 与 8 独立走线接电机 NTC,https://jlcpcb.com/partdetail/JST-ZHR8/C160381
+J7、J8,JST,SZH-002T-P0.5,C246761,16,两头共 16 芯。AWG 28~26，按 JST 端子规格核对绝缘外径和压接模具,https://item.szlcsc.com/243971.html
+J1、J10、J11、J12,Molex,50375043,C505063,4,Mini-SPOX 5264-04 四位，2.50 mm，锁扣定向,https://www.lcsc.com/product-detail/C505063.html
+J1、J10、J11、J12,Molex,08-70-1039,C294057,16,5263PBT，AWG 28~22。若不传电源，不插 1 脚,https://www.lcsc.com/product-detail/C294057.html

@@ -1,0 +1,315 @@
+{
+  "limits": "Instruction-level model, scripted register readbacks. No physical clock, interrupt latency, signal, thermal or drive qualification.",
+  "images": [
+    {
+      "image": "R5_144_Jumpers",
+      "bin_sha256": "853f6a426ab182307399d095a753324e96248db1edbb8c832bab8dc61973124f",
+      "passed": true,
+      "oscillator_MHz": 16,
+      "cpu_MHz": 144,
+      "passive": false,
+      "mask_codes": [
+        0,
+        1
+      ],
+      "adc_clk_MHz": 72,
+      "raw_UVW": [
+        2056,
+        2013,
+        2055,
+        2016,
+        2093,
+        2123
+      ],
+      "aux_order": [
+        10,
+        11,
+        12,
+        13,
+        6
+      ],
+      "preempt_rank": [
+        [
+          2,
+          5
+        ],
+        [
+          1,
+          4
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "scopes": 251,
+      "uart": "R5,144000000,1,251,251,0,0,2056,2013,2055,2016,2093,2123,1897,23995,2100,2001,1011,1055,15,3,13,0,9,0,0,0,0,0,8,1",
+      "bit_timing_hex": "0x811c0008",
+      "CAN_bits_per_s": 500000,
+      "sample_point": 0.875,
+      "TX_mailbox_writes": 0,
+      "stream_timeout_ms": 30,
+      "probing": [
+        "late",
+        "repeat",
+        "old_hello",
+        "new_hello",
+        "stop",
+        "short",
+        "long",
+        "extended",
+        "remote"
+      ],
+      "injected": [
+        "sync",
+        "overrun",
+        "ready",
+        "osc",
+        "pll",
+        "wire",
+        "stuff",
+        "passive",
+        "bus_off",
+        "FIFO_full_overrun",
+        "open_motor_A",
+        "short_motor_B",
+        "board_NTC_range",
+        "CLR_high"
+      ],
+      "dangerous_gpio_sets": 0,
+      "pwm_af_selections": 0
+    },
+    {
+      "image": "R5_144_Passive",
+      "bin_sha256": "bbb062a1c2e17a6ccc93a359f63cd4a10db1471f4ba3dfea61e21749f3b204b5",
+      "passed": true,
+      "oscillator_MHz": 16,
+      "cpu_MHz": 144,
+      "passive": true,
+      "mask_codes": [
+        0,
+        1
+      ],
+      "adc_clk_MHz": 72,
+      "raw_UVW": [
+        2056,
+        2013,
+        2055,
+        2016,
+        2093,
+        2123
+      ],
+      "aux_order": [
+        10,
+        11,
+        12,
+        13,
+        6
+      ],
+      "preempt_rank": [
+        [
+          2,
+          5
+        ],
+        [
+          1,
+          4
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "scopes": 251,
+      "uart": "R5,144000000,1,251,251,0,0,2056,2013,2055,2016,2093,2123,1897,23995,2100,2001,1011,1055,15,0,13,0,9,0,0,0,5,3,8,1",
+      "bit_timing_hex": "0x811c0008",
+      "CAN_bits_per_s": 500000,
+      "sample_point": 0.875,
+      "TX_mailbox_writes": 0,
+      "stream_timeout_ms": 30,
+      "probing": [
+        "late",
+        "repeat",
+        "old_hello",
+        "new_hello",
+        "stop",
+        "short",
+        "long",
+        "extended",
+        "remote"
+      ],
+      "injected": [
+        "sync",
+        "overrun",
+        "ready",
+        "osc",
+        "pll",
+        "stuff",
+        "passive",
+        "bus_off",
+        "FIFO_full_overrun",
+        "open_motor_A",
+        "short_motor_B",
+        "board_NTC_range",
+        "CLR_high"
+      ],
+      "dangerous_gpio_sets": 0,
+      "pwm_af_selections": 0
+    },
+    {
+      "image": "R5_288_Jumpers",
+      "bin_sha256": "1fcbeb3693f11ae6b80c243a6143dcf994e6a5c30fc7c18b285a33364bb69aed",
+      "passed": true,
+      "oscillator_MHz": 16,
+      "cpu_MHz": 288,
+      "passive": false,
+      "mask_codes": [
+        0,
+        1
+      ],
+      "adc_clk_MHz": 72,
+      "raw_UVW": [
+        2056,
+        2013,
+        2055,
+        2016,
+        2093,
+        2123
+      ],
+      "aux_order": [
+        10,
+        11,
+        12,
+        13,
+        6
+      ],
+      "preempt_rank": [
+        [
+          2,
+          5
+        ],
+        [
+          1,
+          4
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "scopes": 251,
+      "uart": "R5,288000000,1,251,251,0,0,2056,2013,2055,2016,2093,2123,1897,23995,2100,2001,1011,1055,15,3,13,0,9,0,0,0,0,0,8,1",
+      "bit_timing_hex": "0x811c0011",
+      "CAN_bits_per_s": 500000,
+      "sample_point": 0.875,
+      "TX_mailbox_writes": 0,
+      "stream_timeout_ms": 30,
+      "probing": [
+        "late",
+        "repeat",
+        "old_hello",
+        "new_hello",
+        "stop",
+        "short",
+        "long",
+        "extended",
+        "remote"
+      ],
+      "injected": [
+        "sync",
+        "overrun",
+        "ready",
+        "osc",
+        "pll",
+        "wire",
+        "stuff",
+        "passive",
+        "bus_off",
+        "FIFO_full_overrun",
+        "open_motor_A",
+        "short_motor_B",
+        "board_NTC_range",
+        "CLR_high"
+      ],
+      "dangerous_gpio_sets": 0,
+      "pwm_af_selections": 0
+    },
+    {
+      "image": "R5_288_Passive",
+      "bin_sha256": "68d31653daaa7e9a1905ffbb43b5aab914836a8bc8abbffffd2130e1b3874908",
+      "passed": true,
+      "oscillator_MHz": 16,
+      "cpu_MHz": 288,
+      "passive": true,
+      "mask_codes": [
+        0,
+        1
+      ],
+      "adc_clk_MHz": 72,
+      "raw_UVW": [
+        2056,
+        2013,
+        2055,
+        2016,
+        2093,
+        2123
+      ],
+      "aux_order": [
+        10,
+        11,
+        12,
+        13,
+        6
+      ],
+      "preempt_rank": [
+        [
+          2,
+          5
+        ],
+        [
+          1,
+          4
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "scopes": 251,
+      "uart": "R5,288000000,1,251,251,0,0,2056,2013,2055,2016,2093,2123,1897,23995,2100,2001,1011,1055,15,0,13,0,9,0,0,0,5,3,8,1",
+      "bit_timing_hex": "0x811c0011",
+      "CAN_bits_per_s": 500000,
+      "sample_point": 0.875,
+      "TX_mailbox_writes": 0,
+      "stream_timeout_ms": 30,
+      "probing": [
+        "late",
+        "repeat",
+        "old_hello",
+        "new_hello",
+        "stop",
+        "short",
+        "long",
+        "extended",
+        "remote"
+      ],
+      "injected": [
+        "sync",
+        "overrun",
+        "ready",
+        "osc",
+        "pll",
+        "stuff",
+        "passive",
+        "bus_off",
+        "FIFO_full_overrun",
+        "open_motor_A",
+        "short_motor_B",
+        "board_NTC_range",
+        "CLR_high"
+      ],
+      "dangerous_gpio_sets": 0,
+      "pwm_af_selections": 0
+    }
+  ]
+}

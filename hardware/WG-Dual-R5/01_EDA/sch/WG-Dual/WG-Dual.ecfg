@@ -1,0 +1,3 @@
+{"type":"DOCHEAD"}||{"docType":"SCH","client":"c64b7cb41359884f","uuid":"a23ee5ca4b5d4e8c","updateTime":1798373684765,"version":"1798373684765","editVersion":"2.3.0","user":{}}|
+{"type":"META","ticket":1,"id":"META"}||{"title":"WG-Dual","source":"","board":"bb79360b248edae6","zIndex":null}|
+{"type":"RULE","ticket":2,"id":"[\"RULE\",\"TRACK\",\"copperThickness1oz\"]"}||{"ruleState":"DEFAULT","ruleContext":{"unit":"mm","track":{"isOpen":true,"content":[{"layerId":1,"stroDef":0.254,"stroMin":0.1524,"stroMax":8.000000002}]}}}|

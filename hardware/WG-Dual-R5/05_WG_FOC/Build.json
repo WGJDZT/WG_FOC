@@ -1,0 +1,143 @@
+{
+  "WG_FOC": "f677f9b1f2f544eef566a18ae3bb98188a6012d7",
+  "Artery": "e170ffdbc9f19037a85f93d936db9d0c75238b78",
+  "native_gcc": "15.2.0",
+  "host": [
+    "fixed PASS",
+    "float PASS"
+  ],
+  "ARM": [
+    {
+      "name": "R5_144_Passive",
+      "compiler": "15.2.1",
+      "size": [
+        8132,
+        4,
+        584
+      ],
+      "hex": "30836c2a5a676397620708c74f94590b835a515d5cb27a0d8042adba5f28bf14",
+      "bin": "bbb062a1c2e17a6ccc93a359f63cd4a10db1471f4ba3dfea61e21749f3b204b5"
+    },
+    {
+      "name": "R5_144_Jumpers",
+      "compiler": "15.2.1",
+      "size": [
+        8808,
+        4,
+        584
+      ],
+      "hex": "2383a14f46cac1b25723e040040eeb5ebfdd248ee588ed842cdae2c43f7144d6",
+      "bin": "853f6a426ab182307399d095a753324e96248db1edbb8c832bab8dc61973124f"
+    },
+    {
+      "name": "R5_288_Passive",
+      "compiler": "15.2.1",
+      "size": [
+        8136,
+        4,
+        584
+      ],
+      "hex": "2b2b1c15538accb81ec86197ba0088da35338f4c28f16be3e49e9dd2600cafb7",
+      "bin": "68d31653daaa7e9a1905ffbb43b5aab914836a8bc8abbffffd2130e1b3874908"
+    },
+    {
+      "name": "R5_288_Jumpers",
+      "compiler": "15.2.1",
+      "size": [
+        8812,
+        4,
+        584
+      ],
+      "hex": "d0e9f098c2db4556af0081a6a4b6a07f03610e6dd482508c34f38f6deb98bd10",
+      "bin": "1fcbeb3693f11ae6b80c243a6143dcf994e6a5c30fc7c18b285a33364bb69aed"
+    }
+  ],
+  "RS485": [
+    {
+      "name": "R5_144_CDCTL",
+      "compiler": "15.2.1",
+      "size": [
+        9544,
+        4,
+        616
+      ],
+      "hex": "0d60452bf34502341d3cbdc242b717336e60a0990ada6a3e4cec4dde7b601eeb",
+      "bin": "03c70fee19d94e3313eb9359eec766d6346d00d0d61b59b477d52789658e005b"
+    },
+    {
+      "name": "R5_144_Bypass",
+      "compiler": "15.2.1",
+      "size": [
+        8816,
+        4,
+        624
+      ],
+      "hex": "6c2872462e3aa2457773fdf1f4b29c2a88990c3bf10ab4fbb303071a5bc3f587",
+      "bin": "4f4b8b921b4415deeacf5b5692ddb0fe616aa15550cbf8cba971dfad0fcde6d4"
+    },
+    {
+      "name": "R5_288_CDCTL",
+      "compiler": "15.2.1",
+      "size": [
+        9548,
+        4,
+        616
+      ],
+      "hex": "837637095d6794b7ed88f894ed09ad8f00bdaf677470ce7ac52b947dc4c83915",
+      "bin": "51517c41ed6c0c9cd1d7f7049d9100d10826916a7621b4885cad402085db834d"
+    },
+    {
+      "name": "R5_288_Bypass",
+      "compiler": "15.2.1",
+      "size": [
+        8820,
+        4,
+        624
+      ],
+      "hex": "3393b32e5640b3f0734a0da6351b3651f0e1558be4b584bfb817bc672298feb7",
+      "bin": "92882b8e1595e7a661a10d1dab94dc0d4c5bff6d64a05cde61cd24308bdf2537"
+    }
+  ],
+  "rs485_report_sha256": "1d2253b8b97a57072e75407d95357823391a5e57db0b5a23c94214839b8d1e48",
+  "serial_offline": [
+    "PASS 24 serial fragment modes, 248 single-bit corruptions, wrong key/interface/length and echoed query.",
+    "cdctl 0d 0c 04 52 35 3f 79 e6 68",
+    "bypass 52 35 3f 79 d0 80"
+  ],
+  "host_coverage": {
+    "adc_codes": 4096,
+    "stale_sequences": 65536,
+    "new_sequences": 65535,
+    "valid_sample_masks_per_axis": 8,
+    "axes": 2,
+    "ADC_hal": true,
+    "Clarke_from_user_repo": true
+  },
+  "wg_foc_sha256": {
+    "hal/hal_adc.h": "3f79b7b0e194820618f0d2ebcdfa63799cccff71def58c5efb4416ffb6938252",
+    "core/types.h": "406cfe3cf902ef31d4d2db90008a4b50314ef25ccb6fb132eb3d8d1e1d7564df",
+    "core/transform.c": "6ac10b299e01735ea4b4c29747d9cb77272bfed91cff65971cf41569d6ca969a",
+    "core/transform.h": "a920f82164034e562efd562996e0a80799137955e6c28bcfdc460cfbe2f10961",
+    "foc_config.h": "cb9373655cd0b3fc998673e57105958829703345e35a323283571f7e0bd42ed8"
+  },
+  "source_sha256": {
+    "bench/bench.c": "4b3e03dc4297a1e4e6ec87520008e4b6ef5577a4e1e082c3662ed206fdfabc03",
+    "bench/buscheck.h": "1985ba81497ea268a19f0a7446feab8cf3a2201d3c49841265b70d68cd516f23",
+    "bench/bench.ld": "a2ab9746e2d3db22694f66d59e79d113e77261bde83f27b7a15e78bc2c49f8a3",
+    "bench/at32f435_437_conf.h": "925db7948e9972a119acb1a7fce4b493bd5d8387f8de05cd53d301e8e8b21fd3",
+    "bench/link.h": "f93f66313ade7f2c0f94470d4a4ff72b0a59514ba9d95d77a9d46f8096e90197",
+    "bench/snapshot.h": "87a2002e79cea0aa04e68d2924b8d6ce796fdaddddfd1c87d353ce6ecb65ad32",
+    "bench/hal_readout.c": "818c299eb2878e3133e05ade952063dab76fdcc3d1457aa736e949b65d0ecd61",
+    "bench/hal_readout.h": "22881465d5a815aa42d7600bbf16a2ff3bdfaa76dfe4daac0932c7998f5cb357",
+    "wg_r5_pins.h": "b9c07b3585621d2f61717443117084f6659e831aa7c73fd9f36d230af71287a6",
+    "wg_r5_ntc.h": "a8669d4745174647117400f14567985c09632c2c77ac91843732aea41e691044",
+    "bench/build.py": "b929f0031db5307ec0b32cd33c099de54b766205928ed7cea67da32d73c315fb",
+    "bench/verify.py": "4e97b91379b7f3f50e54a4171f38e2749c467ce4657fc711d314180c6f9048e5",
+    "bench/tools/host.c": "fabfa77beba8e31b60b9fb248ad3f6be55c8ac9ba2fdec3fc2b8a3cc0d1ecd53",
+    "bench/tools/arm_model.py": "45c99807fbee975591a116ee643414030452160f720786db39ca8d0c77bed393",
+    "bench/tools/test_bus.py": "5052bdcbb8c2315078a5561a7a0f5ec8063624d3fe6491d4a5ff3bdfe0211eb4",
+    "bench/query.py": "f1730ad9ec17b71628fb69c5b215a30d9ab133245e2e479d71a1597725d7a6d1"
+  },
+  "arm_report_sha256": "c003d3e9d2010a1571f4213d551e7633caa967faa88448e88b5489448b996f37",
+  "limit": "SW only. No flashing, power, measured timings or real motor control."
+}
