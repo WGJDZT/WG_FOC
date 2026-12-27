@@ -361,10 +361,326 @@ int main(void)
 		}
 	}
 
+	/* 9. WG-CDNP v2 扩展协议全覆盖验证（端口 0x10..0x14 + 0x0500..0x073F 零 RAM SI 寄存器） */
+	{
+		uint8_t frame[260];
+		uint8_t pl[240];
+		wg_cdnp_hooks_t cdnp_hooks;
+		uint16_t crc;
+		size_t body;
+
+		/* 辅助发送宏：向当前节点 proto.mac (0x12) 或广播发送一帧并清空接收缓存 */
+		memset(&cdnp_hooks, 0, sizeof(cdnp_hooks));
+		foc_protocol_set_loop_meta(&proto, 20000UL, 1000UL, 0U, 0x0431U);
+		foc_protocol_record_isr_us(&proto, 14U);
+		foc_protocol_record_isr_us(&proto, 22U);
+
+		/* 9.1 端口 0x10 CAPABILITY：校验 32B 能力快照、路径 ID、Schema 哈希与特征位图 */
+		frame[0] = 0x00U;
+		frame[1] = proto.mac;
+		frame[2] = 2U;
+		frame[3] = 0x40U;
+		frame[4] = WG_CDNP_PORT_CAPABILITY;
+		crc = kpcd_crc16(frame, 5U);
+		kpcd_wr_u16(&frame[5], crc);
+		comm_ctx.tx_len = 0U;
+		foc_protocol_feed_bytes(&proto, frame, 7U);
+		if (comm_ctx.tx_len != 39U || comm_ctx.tx_buf[3] != WG_CDNP_PORT_CAPABILITY ||
+		    kpcd_rd_u16(&comm_ctx.tx_buf[5]) != WG_CDNP_PROTO_VER ||
+		    comm_ctx.tx_buf[7] != (uint8_t)FOC_CTRL_PATH ||
+		    kpcd_rd_u32(&comm_ctx.tx_buf[13]) != WG_CDNP_SCHEMA_HASH ||
+		    kpcd_rd_u32(&comm_ctx.tx_buf[17]) != 20000UL ||
+		    kpcd_rd_u32(&comm_ctx.tx_buf[21]) != 1000UL) {
+			fprintf(stderr, "FAIL: 端口 0x10 CAPABILITY 能力自发现应答校验失败\n");
+			g_failures++;
+		}
+
+		/* 9.2 扩展 SI 寄存器写/读：电压模型切换 + 死区补偿 + 摩擦 + 陷波 + 谐波 PR + S型
+		 * Jerk */
+		{
+			/* 写 WG_REG_USE_VOLTAGE_MODEL (0x0501) = 1 */
+			pl[0] = KPCD_REG_CMD_WRITE;
+			kpcd_wr_u16(&pl[1], WG_REG_USE_VOLTAGE_MODEL);
+			pl[3] = 1U;
+			frame[0] = 0x00U;
+			frame[1] = proto.mac;
+			frame[2] = 6U;
+			frame[3] = 0x40U;
+			frame[4] = KPCD_PORT_REG;
+			memcpy(&frame[5], pl, 4U);
+			kpcd_wr_u16(&frame[9], kpcd_crc16(frame, 9U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 11U);
+			if (comm_ctx.tx_len != 8U || (comm_ctx.tx_buf[5] & 0x0FU) != 0U ||
+			    !motor.use_voltage_model) {
+				fprintf(stderr, "FAIL: 写 WG_REG_USE_VOLTAGE_MODEL 失败\n");
+				g_failures++;
+			}
+
+			/* 写 WG_REG_NOTCH0_F0_HZ (0x0584) = 135.0f, 再使能 WG_REG_NOTCH0_EN
+			 * (0x0580) = 1 */
+			pl[0] = KPCD_REG_CMD_WRITE;
+			kpcd_wr_u16(&pl[1], WG_REG_NOTCH0_F0_HZ);
+			kpcd_wr_f32(&pl[3], 135.0f);
+			frame[2] = 9U;
+			memcpy(&frame[5], pl, 7U);
+			kpcd_wr_u16(&frame[12], kpcd_crc16(frame, 12U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 14U);
+			pl[0] = KPCD_REG_CMD_WRITE;
+			kpcd_wr_u16(&pl[1], WG_REG_NOTCH0_EN);
+			pl[3] = 1U;
+			frame[2] = 6U;
+			memcpy(&frame[5], pl, 4U);
+			kpcd_wr_u16(&frame[9], kpcd_crc16(frame, 9U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 11U);
+			if (comm_ctx.tx_len != 8U || (comm_ctx.tx_buf[5] & 0x0FU) != 0U ||
+			    !motor.iq_notch[0].enabled ||
+			    fabsf(proto.cdnp.notch_f0[0] - 135.0f) > 0.01f) {
+				fprintf(stderr, "FAIL: 写 WG_REG_NOTCH0 参数失败\n");
+				g_failures++;
+			}
+
+			/* 写 WG_REG_HPR_EN (0x05A0) = 1 + WG_REG_TRAJ_MAX_JERK (0x064C) = 800.0f */
+			pl[0] = KPCD_REG_CMD_WRITE;
+			kpcd_wr_u16(&pl[1], WG_REG_HPR_EN);
+			pl[3] = 1U;
+			frame[2] = 6U;
+			memcpy(&frame[5], pl, 4U);
+			kpcd_wr_u16(&frame[9], kpcd_crc16(frame, 9U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 11U);
+			pl[0] = KPCD_REG_CMD_WRITE;
+			kpcd_wr_u16(&pl[1], WG_REG_TRAJ_MAX_JERK);
+			kpcd_wr_f32(&pl[3], 800.0f);
+			frame[2] = 9U;
+			memcpy(&frame[5], pl, 7U);
+			kpcd_wr_u16(&frame[12], kpcd_crc16(frame, 12U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 14U);
+			if (!motor.hpr_q.enabled ||
+			    fabsf(FOC_TO_FLOAT(foc_ctrl_path_get_traj(&motor.ctrl)->max_jerk_ms) *
+				      1000.0f -
+				  800.0f) > 1.0f) {
+				fprintf(stderr,
+					"FAIL: 写 WG_REG_HPR_EN 或 WG_REG_TRAJ_MAX_JERK 失败\n");
+				g_failures++;
+			}
+
+			/* 批量一次读 64B 全 SI 遥测块 (0x0700 len=64) 并验证只读保护 */
+			motor.tel.v_bus = FOC_R(24.5);
+			motor.tel.mech_turns = 12;
+			pl[0] = KPCD_REG_CMD_READ;
+			kpcd_wr_u16(&pl[1], WG_REG_TEL_ID_A);
+			pl[3] = 64U;
+			frame[2] = 6U;
+			memcpy(&frame[5], pl, 4U);
+			kpcd_wr_u16(&frame[9], kpcd_crc16(frame, 9U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 11U);
+			if (comm_ctx.tx_len != 72U || (comm_ctx.tx_buf[5] & 0x0FU) != 0U ||
+			    kpcd_rd_i32(&comm_ctx.tx_buf[6U + 32U]) != 12 ||
+			    fabsf(kpcd_rd_f32(&comm_ctx.tx_buf[6U + 40U]) - 24.5f) > 0.05f ||
+			    kpcd_rd_u32(&comm_ctx.tx_buf[6U + 60U]) != 22UL) {
+				fprintf(stderr,
+					"FAIL: 批量读取 64B 扩展 SI 遥测区 (0x0700) 失败\n");
+				g_failures++;
+			}
+
+			/* 写只读寄存器 0x0700 须返回错误码 1 */
+			pl[0] = KPCD_REG_CMD_WRITE;
+			kpcd_wr_u16(&pl[1], WG_REG_TEL_ID_A);
+			kpcd_wr_f32(&pl[3], 1.23f);
+			frame[2] = 9U;
+			memcpy(&frame[5], pl, 7U);
+			kpcd_wr_u16(&frame[12], kpcd_crc16(frame, 12U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 14U);
+			if (comm_ctx.tx_len != 8U || (comm_ctx.tx_buf[5] & 0x0FU) == 0U) {
+				fprintf(stderr, "FAIL: 写入只读扩展寄存器未拒绝\n");
+				g_failures++;
+			}
+		}
+
+		/* 9.3 端口 0x13 DIAG：校验 32B 实时故障、黑匣子与 ISR 峰值耗时快照 */
+		{
+			foc_fault_raise(&motor.fault, FOC_FAULT_DRV_FAULT);
+			foc_blackbox_record(&motor.blackbox, &motor.tel, motor.fault.latched_flags,
+					    true);
+			frame[0] = 0x00U;
+			frame[1] = proto.mac;
+			frame[2] = 2U;
+			frame[3] = 0x40U;
+			frame[4] = WG_CDNP_PORT_DIAG;
+			kpcd_wr_u16(&frame[5], kpcd_crc16(frame, 5U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 7U);
+			if (comm_ctx.tx_len != 39U ||
+			    (kpcd_rd_u32(&comm_ctx.tx_buf[9]) & FOC_FAULT_DRV_FAULT) == 0UL ||
+			    kpcd_rd_u16(&comm_ctx.tx_buf[29]) != 22U || comm_ctx.tx_buf[24] < 1U) {
+				fprintf(stderr, "FAIL: 端口 0x13 DIAG 诊断快照校验失败\n");
+				g_failures++;
+			}
+		}
+
+		/* 9.4 端口 0x12 BLOB：单线分片写 256B 齿槽表 + CRC16 校验提交 + 回读一致性 +
+		 * 读二进制黑匣子 */
+		{
+			uint8_t lut_tx[256];
+			uint8_t lut_rx[256];
+			uint16_t lut_crc;
+			size_t i;
+
+			for (i = 0U; i < 256U; i++)
+				lut_tx[i] = (uint8_t)((int8_t)((int)(i % 100U) - 50));
+			lut_crc = kpcd_crc16(lut_tx, 256U);
+
+			/* 分 2 片写入（128B + 128B） */
+			for (i = 0U; i < 2U; i++) {
+				uint16_t off = (uint16_t)(i * 128U);
+
+				pl[0] = WG_BLOB_CMD_WRITE;
+				pl[1] = WG_BLOB_ID_ANTICOG_LUT;
+				kpcd_wr_u16(&pl[2], off);
+				memcpy(&pl[4], &lut_tx[off], 128U);
+				body = 5U + 132U;
+				frame[0] = 0x00U;
+				frame[1] = proto.mac;
+				frame[2] = (uint8_t)(132U + 2U);
+				frame[3] = 0x40U;
+				frame[4] = WG_CDNP_PORT_BLOB;
+				memcpy(&frame[5], pl, 132U);
+				kpcd_wr_u16(&frame[body], kpcd_crc16(frame, body));
+				comm_ctx.tx_len = 0U;
+				foc_protocol_feed_bytes(&proto, frame, body + 2U);
+				if (comm_ctx.tx_len < 10U || comm_ctx.tx_buf[5] != 0U) {
+					fprintf(stderr, "FAIL: BLOB 分片写齿槽表失败\n");
+					g_failures++;
+				}
+			}
+
+			/* 提交错误 CRC 应被拒绝 (err=2) */
+			pl[0] = WG_BLOB_CMD_COMMIT;
+			pl[1] = WG_BLOB_ID_ANTICOG_LUT;
+			kpcd_wr_u16(&pl[2], (uint16_t)(lut_crc ^ 0xFFFFU));
+			frame[2] = 6U;
+			memcpy(&frame[5], pl, 4U);
+			kpcd_wr_u16(&frame[9], kpcd_crc16(frame, 9U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 11U);
+			if (comm_ctx.tx_len != 10U || comm_ctx.tx_buf[5] != 2U) {
+				fprintf(stderr, "FAIL: BLOB 提交错误 CRC 未拒绝\n");
+				g_failures++;
+			}
+
+			/* 提交正确 CRC + max_iq=0.35f */
+			pl[0] = WG_BLOB_CMD_COMMIT;
+			pl[1] = WG_BLOB_ID_ANTICOG_LUT;
+			kpcd_wr_u16(&pl[2], lut_crc);
+			kpcd_wr_f32(&pl[4], 0.35f);
+			frame[2] = 10U;
+			memcpy(&frame[5], pl, 8U);
+			kpcd_wr_u16(&frame[13], kpcd_crc16(frame, 13U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 15U);
+			if (comm_ctx.tx_len != 10U || comm_ctx.tx_buf[5] != 0U ||
+			    kpcd_rd_u16(&comm_ctx.tx_buf[6]) != lut_crc) {
+				fprintf(stderr, "FAIL: BLOB 提交正确 CRC 齿槽表失败\n");
+				g_failures++;
+			}
+
+			/* 分 2 片回读 256B 并逐字节核对 */
+			for (i = 0U; i < 2U; i++) {
+				uint16_t off = (uint16_t)(i * 128U);
+
+				pl[0] = WG_BLOB_CMD_READ;
+				pl[1] = WG_BLOB_ID_ANTICOG_LUT;
+				kpcd_wr_u16(&pl[2], off);
+				pl[4] = 128U;
+				frame[2] = 7U;
+				memcpy(&frame[5], pl, 5U);
+				kpcd_wr_u16(&frame[10], kpcd_crc16(frame, 10U));
+				comm_ctx.tx_len = 0U;
+				foc_protocol_feed_bytes(&proto, frame, 12U);
+				if (comm_ctx.tx_len != 138U || comm_ctx.tx_buf[5] != 0U) {
+					fprintf(stderr, "FAIL: BLOB 回读齿槽表失败\n");
+					g_failures++;
+				} else {
+					memcpy(&lut_rx[off], &comm_ctx.tx_buf[8], 128U);
+				}
+			}
+			if (memcmp(lut_tx, lut_rx, 256U) != 0) {
+				fprintf(stderr, "FAIL: BLOB 写入与回读齿槽表内容不一致\n");
+				g_failures++;
+			}
+
+			/* 端口 0x11 RPC: REARM_BB 解除黑匣子触发态 */
+			pl[0] = WG_RPC_CMD_START;
+			pl[1] = WG_RPC_TASK_REARM_BB;
+			frame[0] = 0x00U;
+			frame[1] = proto.mac;
+			frame[2] = 4U;
+			frame[3] = 0x40U;
+			frame[4] = WG_CDNP_PORT_RPC;
+			memcpy(&frame[5], pl, 2U);
+			kpcd_wr_u16(&frame[7], kpcd_crc16(frame, 7U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 9U);
+			if (comm_ctx.tx_len != 9U || comm_ctx.tx_buf[5] != 0U ||
+			    motor.blackbox.state != FOC_BB_ARMED) {
+				fprintf(stderr, "FAIL: 端口 0x11 RPC REARM_BB 失败\n");
+				g_failures++;
+			}
+		}
+
+		/* 9.5 端口 0x14 SYNC：先清除故障、单播预装速度 15.0 rad/s，再广播 0xFF
+		 * 同步生效且静默 */
+		{
+			(void)foc_clear_fault(&motor);
+			pl[0] = WG_SYNC_CMD_ARM_TARGET;
+			pl[1] = KPCD_STATE_SPEED;
+			kpcd_wr_f32(&pl[2], 15.0f);
+			frame[0] = 0x00U;
+			frame[1] = proto.mac;
+			frame[2] = 8U;
+			frame[3] = 0x40U;
+			frame[4] = WG_CDNP_PORT_SYNC;
+			memcpy(&frame[5], pl, 6U);
+			kpcd_wr_u16(&frame[11], kpcd_crc16(frame, 11U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 13U);
+			if (comm_ctx.tx_len != 9U || comm_ctx.tx_buf[5] != 0U ||
+			    !proto.cdnp.sync_armed) {
+				fprintf(stderr, "FAIL: 端口 0x14 SYNC ARM_TARGET 失败\n");
+				g_failures++;
+			}
+
+			/* 广播 0xFF EXEC_SYNC（seq=0x1234）应静默立即生效目标转速 */
+			pl[0] = WG_SYNC_CMD_EXEC_SYNC;
+			kpcd_wr_u16(&pl[1], 0x1234U);
+			frame[0] = 0x00U;
+			frame[1] = KPCD_MAC_BROADCAST;
+			frame[2] = 5U;
+			frame[3] = 0x40U;
+			frame[4] = WG_CDNP_PORT_SYNC;
+			memcpy(&frame[5], pl, 3U);
+			kpcd_wr_u16(&frame[8], kpcd_crc16(frame, 8U));
+			comm_ctx.tx_len = 0U;
+			foc_protocol_feed_bytes(&proto, frame, 10U);
+			if (comm_ctx.tx_len != 0U || proto.cdnp.sync_armed ||
+			    proto.cdnp.sync_last_seq != 0x1234U || motor.mode != FOC_MODE_SPEED ||
+			    fabsf(FOC_TO_FLOAT(motor.target_speed) - 15.0f) > 0.05f) {
+				fprintf(stderr, "FAIL: 端口 0x14 广播 SYNC 同步生效验证失败\n");
+				g_failures++;
+			}
+		}
+	}
+
 	if (g_failures == 0) {
-		printf("PASS: test_kpcd_protocol [FOC_USE_FLOAT=%d] (all PDF Rev4.4 vectors "
-		       "matched)\n",
-		       FOC_USE_FLOAT);
+		printf("PASS: test_kpcd_protocol [FOC_USE_FLOAT=%d, PATH=%d] (PDF Rev4.4 + WG-CDNP "
+		       "v2)\n",
+		       FOC_USE_FLOAT, FOC_CTRL_PATH);
 		return EXIT_SUCCESS;
 	}
 	fprintf(stderr, "FAILED: test_kpcd_protocol (%d failures)\n", g_failures);

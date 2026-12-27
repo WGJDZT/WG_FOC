@@ -156,6 +156,263 @@ static void app_on_kpcd_encoder_cali(void *ctx)
 	(void)foc_app_start_encoder_calib((foc_app_t *)ctx);
 }
 
+/* ==================== WG-CDNP v2 异步校准 RPC / 惯量 / 动态示波器回调 ==================== */
+
+/**
+ * app_cdnp_rpc_start() - 响应 WG-CDNP 端口 0x11 异步校准与系统任务启动请求
+ * @ctx: 顶层应用实例指针（foc_app_t *）
+ * @task_id: 任务编号（WG_RPC_TASK_*）
+ * @args: 可选扩展参数载荷指针
+ * @arg_len: 扩展参数字节数
+ *
+ * Return: 成功启动返回 FOC_OK，不支持或状态非法返回对应错误码
+ */
+static foc_err_t app_cdnp_rpc_start(void *ctx, uint8_t task_id, const uint8_t *args, size_t arg_len)
+{
+	foc_app_t *app = (foc_app_t *)ctx;
+	foc_err_t err = FOC_ERR_UNSUPPORTED;
+
+	(void)args;
+	(void)arg_len;
+	if (app == NULL)
+		return FOC_ERR_INVALID_ARG;
+
+	switch (task_id) {
+	case WG_RPC_TASK_CALIB_OFFSET:
+		err = foc_app_start_offset_calib(app);
+		break;
+	case WG_RPC_TASK_CALIB_MOTOR:
+		err = foc_app_start_motor_calib(app);
+		break;
+	case WG_RPC_TASK_CALIB_ENC:
+		err = foc_app_start_encoder_calib(app);
+		break;
+	case WG_RPC_TASK_CALIB_FLUX:
+		err = foc_app_start_flux_calib(app, NULL);
+		break;
+	case WG_RPC_TASK_CALIB_COG:
+		err = foc_app_start_anticog_calib(app);
+		break;
+	case WG_RPC_TASK_CALIB_INERTIA:
+		err = foc_app_start_inertia_calib(app, NULL);
+		break;
+	case WG_RPC_TASK_RECALC_LQR:
+#if FOC_CTRL_PATH == FOC_CTRL_PATH_HYBRID_LQR
+		app->lqr_design_pending = true;
+		err = FOC_OK;
+#else
+		err = FOC_ERR_UNSUPPORTED;
+#endif
+		break;
+	default:
+		err = FOC_ERR_UNSUPPORTED;
+		break;
+	}
+	if (err == FOC_OK)
+		app->rpc_active_task = task_id;
+	return err;
+}
+
+/**
+ * app_cdnp_rpc_abort() - 响应端口 0x11 中止命令，安全停机并退出当前校准状态
+ * @ctx: 顶层应用实例指针（foc_app_t *）
+ */
+static void app_cdnp_rpc_abort(void *ctx)
+{
+	foc_app_t *app = (foc_app_t *)ctx;
+
+	if (app == NULL)
+		return;
+	app->cal_flux.stage = FOC_FCAL_IDLE;
+	app->cal_inertia.stage = FOC_ICAL_IDLE;
+	app->rpc_active_task = WG_RPC_TASK_NONE;
+	foc_disable(&app->motor);
+}
+
+/**
+ * app_cdnp_rpc_query() - 查询当前异步校准任务的执行阶段、进度百分比与辨识物理结果
+ * @ctx: 顶层应用实例指针（foc_app_t *）
+ * @out: 异步状态输出结构体指针
+ */
+static void app_cdnp_rpc_query(void *ctx, wg_cdnp_rpc_status_t *out)
+{
+	const foc_app_t *app = (const foc_app_t *)ctx;
+
+	if (app == NULL || out == NULL)
+		return;
+	memset(out, 0, sizeof(*out));
+	out->task_id = app->rpc_active_task;
+
+	switch (app->rpc_active_task) {
+	case WG_RPC_TASK_CALIB_OFFSET:
+		if (app->motor.fsm.state == FOC_STATE_CALIB_OFFSET) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 50U;
+		} else {
+			out->state =
+			    app->cal_offset.passed ? WG_RPC_STATE_DONE : WG_RPC_STATE_ERROR;
+			out->progress_pct = 100U;
+			out->result[0] = app->params.adc_offset_a;
+			out->result[1] = app->params.adc_offset_b;
+			out->result[2] = app->params.adc_offset_c;
+		}
+		break;
+	case WG_RPC_TASK_CALIB_MOTOR:
+		if (app->cal_motor.stage == FOC_MCAL_MEASURE_RS) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 30U;
+		} else if (app->cal_motor.stage == FOC_MCAL_DISCHARGE) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 55U;
+		} else if (app->cal_motor.stage == FOC_MCAL_MEASURE_LS) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 80U;
+		} else if (app->cal_motor.stage == FOC_MCAL_DONE) {
+			out->state = WG_RPC_STATE_DONE;
+			out->progress_pct = 100U;
+			out->result[0] = FOC_TO_FLOAT(app->cal_motor.rs_est);
+			out->result[1] = FOC_TO_FLOAT(app->cal_motor.ls_est);
+		} else if (app->cal_motor.stage == FOC_MCAL_FAILED) {
+			out->state = WG_RPC_STATE_ERROR;
+			out->err_code = 1U;
+		}
+		break;
+	case WG_RPC_TASK_CALIB_ENC:
+		if (app->cal_encoder.stage == FOC_ECAL_ALIGN_HOLD) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 20U;
+		} else if (app->cal_encoder.stage == FOC_ECAL_SWEEP_FWD) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 55U;
+		} else if (app->cal_encoder.stage == FOC_ECAL_SWEEP_REV) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 85U;
+		} else if (app->cal_encoder.stage == FOC_ECAL_DONE) {
+			out->state = WG_RPC_STATE_DONE;
+			out->progress_pct = 100U;
+			out->result[0] = (float)app->cal_encoder.detected_dir;
+			out->result[1] = FOC_TO_FLOAT(app->cal_encoder.detected_elec_offset);
+		} else if (app->cal_encoder.stage == FOC_ECAL_FAILED) {
+			out->state = WG_RPC_STATE_ERROR;
+			out->err_code = 1U;
+		}
+		break;
+	case WG_RPC_TASK_CALIB_FLUX:
+		if (app->cal_flux.stage == FOC_FCAL_SETTLE) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 35U;
+		} else if (app->cal_flux.stage == FOC_FCAL_MEASURE) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 75U;
+		} else if (app->cal_flux.stage == FOC_FCAL_DONE) {
+			out->state = WG_RPC_STATE_DONE;
+			out->progress_pct = 100U;
+			out->result[0] = FOC_TO_FLOAT(app->cal_flux.flux_est);
+			out->result[1] = 1.5f * (float)app->motor.param.pole_pairs * out->result[0];
+		} else if (app->cal_flux.stage == FOC_FCAL_FAILED) {
+			out->state = WG_RPC_STATE_ERROR;
+			out->err_code = 1U;
+		}
+		break;
+	case WG_RPC_TASK_CALIB_COG:
+		if (app->cal_anticog.stage == FOC_ACAL_SWEEP_FWD) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 40U;
+		} else if (app->cal_anticog.stage == FOC_ACAL_SWEEP_REV) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 80U;
+		} else if (app->cal_anticog.stage == FOC_ACAL_DONE) {
+			out->state = WG_RPC_STATE_DONE;
+			out->progress_pct = 100U;
+			out->result[0] = FOC_TO_FLOAT(app->cal_anticog.out_max_iq);
+		} else if (app->cal_anticog.stage == FOC_ACAL_FAILED) {
+			out->state = WG_RPC_STATE_ERROR;
+			out->err_code = 1U;
+		}
+		break;
+	case WG_RPC_TASK_CALIB_INERTIA:
+		if (app->cal_inertia.stage == FOC_ICAL_WARMUP) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 30U;
+		} else if (app->cal_inertia.stage == FOC_ICAL_MEASURE) {
+			out->state = WG_RPC_STATE_RUNNING;
+			out->progress_pct = 70U;
+		} else if (app->cal_inertia.stage == FOC_ICAL_DONE) {
+			out->state = WG_RPC_STATE_DONE;
+			out->progress_pct = 100U;
+			out->result[0] = app->inertia_j_est;
+			out->result[1] = app->damping_b_est;
+		} else if (app->cal_inertia.stage == FOC_ICAL_FAILED) {
+			out->state = WG_RPC_STATE_ERROR;
+			out->err_code = 1U;
+		}
+		break;
+	case WG_RPC_TASK_RECALC_LQR:
+		out->state = app->lqr_design_pending ? WG_RPC_STATE_RUNNING : WG_RPC_STATE_DONE;
+		out->progress_pct = app->lqr_design_pending ? 50U : 100U;
+		break;
+	default:
+		out->state = WG_RPC_STATE_IDLE;
+		break;
+	}
+}
+
+/**
+ * app_cdnp_read_inertia() - 读取当前应用层持有的机械转动惯量 J 与粘滞阻尼 B
+ * @ctx: 顶层应用实例指针（foc_app_t *）
+ * @j_out: 转动惯量 J 输出指针
+ * @b_out: 粘滞阻尼 B 输出指针
+ */
+static void app_cdnp_read_inertia(void *ctx, float *j_out, float *b_out)
+{
+	const foc_app_t *app = (const foc_app_t *)ctx;
+
+	if (app == NULL)
+		return;
+	if (j_out != NULL && app->inertia_j_est > 0.0f)
+		*j_out = app->inertia_j_est;
+	if (b_out != NULL && app->damping_b_est >= 0.0f)
+		*b_out = app->damping_b_est;
+}
+
+/**
+ * app_cdnp_write_inertia() - 更新应用层持有的机械转动惯量 J 与粘滞阻尼 B
+ * @ctx: 顶层应用实例指针（foc_app_t *）
+ * @j_val: 新转动惯量 J (kg*m^2)
+ * @b_val: 新粘滞阻尼 B (N*m*s/rad)
+ */
+static void app_cdnp_write_inertia(void *ctx, float j_val, float b_val)
+{
+	foc_app_t *app = (foc_app_t *)ctx;
+
+	if (app == NULL)
+		return;
+	if (j_val > 0.0f)
+		app->inertia_j_est = j_val;
+	if (b_val >= 0.0f)
+		app->damping_b_est = b_val;
+}
+
+/**
+ * app_cdnp_on_scope_cfg() - 动态同步高速示波器降采样分频系数（通道由快环直接读取 scope_ch_sel）
+ * @ctx: 顶层应用实例指针（foc_app_t *）
+ * @ch_sel: 4 通道信号 ID 打包字
+ * @decimation: 波形降采样分频比
+ */
+static void app_cdnp_on_scope_cfg(void *ctx, uint32_t ch_sel, uint16_t decimation)
+{
+	foc_app_t *app = (foc_app_t *)ctx;
+
+	(void)ch_sel;
+	if (app == NULL)
+		return;
+#if FOC_ENABLE_SCOPE
+	app->scope.decimation = (decimation > 0U) ? decimation : 1U;
+#else
+	(void)decimation;
+#endif
+}
+
 /* ==================== 初始化与任务调度入口 ==================== */
 
 /**
@@ -349,6 +606,26 @@ foc_err_t foc_app_init(foc_app_t *app, const foc_app_hw_t *hw)
 	kpcd_hooks.on_save_conf = app_on_kpcd_save_conf;
 	kpcd_hooks.on_encoder_cali = app_on_kpcd_encoder_cali;
 	foc_protocol_set_hooks(&app->proto, &kpcd_hooks);
+
+	/* 装配 WG-CDNP v2 协议扩展元数据与异步校准/惯量/动态波形钩子 */
+	foc_protocol_set_loop_meta(&app->proto, (uint32_t)(fast_hz + 0.5f),
+				   (uint32_t)(med_hz + 0.5f), (uint8_t)hw->elec_sensor_type,
+				   0x0431U);
+	app->proto.cdnp.curr_bw_hz =
+	    (app->params.curr_bw_hz > 0.0f) ? app->params.curr_bw_hz : 600.0f;
+	{
+		wg_cdnp_hooks_t cdnp_hooks;
+
+		memset(&cdnp_hooks, 0, sizeof(cdnp_hooks));
+		cdnp_hooks.ctx = app;
+		cdnp_hooks.rpc_start = app_cdnp_rpc_start;
+		cdnp_hooks.rpc_abort = app_cdnp_rpc_abort;
+		cdnp_hooks.rpc_query = app_cdnp_rpc_query;
+		cdnp_hooks.on_scope_cfg = app_cdnp_on_scope_cfg;
+		cdnp_hooks.read_inertia = app_cdnp_read_inertia;
+		cdnp_hooks.write_inertia = app_cdnp_write_inertia;
+		foc_protocol_set_cdnp_hooks(&app->proto, &cdnp_hooks);
+	}
 
 	app->diag_comm = hw->scope_comm;
 #if FOC_ENABLE_SCOPE
@@ -745,8 +1022,13 @@ void foc_app_fast_isr(foc_app_t *app)
 
 #if FOC_ENABLE_SCOPE
 	{
-		foc_real_t ch[4] = {app->motor.tel.i_dq.d, app->motor.tel.i_dq.q,
-				    app->motor.tel.elec_angle, app->motor.tel.mech_speed};
+		uint32_t sel = app->proto.cdnp.scope_ch_sel;
+		foc_real_t ch[4] = {
+		    wg_cdnp_sample_signal(&app->motor, (uint8_t)(sel & 0xFFU)),
+		    wg_cdnp_sample_signal(&app->motor, (uint8_t)((sel >> 8U) & 0xFFU)),
+		    wg_cdnp_sample_signal(&app->motor, (uint8_t)((sel >> 16U) & 0xFFU)),
+		    wg_cdnp_sample_signal(&app->motor, (uint8_t)((sel >> 24U) & 0xFFU)),
+		};
 
 		foc_scope_capture(&app->scope, ch, 4U);
 	}

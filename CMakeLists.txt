@@ -73,6 +73,7 @@ set(WG_FOC_SOURCES
     protection/blackbox.c
     comm/kpcd_regmap.c
     comm/kpcd_protocol.c
+    comm/wg_cdnp.c
     comm/scope.c
     comm/can_mit.c
     app/param_store.c

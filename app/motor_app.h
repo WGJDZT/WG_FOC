@@ -50,6 +50,7 @@ typedef struct {
 	float inertia_j_est;	  /* 最近一次正弦辨识得到的转动惯量 J (kg*m^2) */
 	float damping_b_est;	  /* 最近一次正弦辨识得到的粘滞阻尼 B (N*m*s/rad) */
 	volatile bool lqr_design_pending; /* 惯量辨识完成后在慢环离线求解 DARE */
+	uint8_t rpc_active_task; /* 最近一次由 WG-CDNP 端口 0x11 启动的异步任务 ID */
 } foc_app_t;
 
 typedef struct {

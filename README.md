@@ -621,13 +621,19 @@ WG_FOC/
 ├── comm/                            # 【通信与调试层】
 │   ├── comm_if.h                    # UART/RS-485/USB/CAN 传输抽象接口
 │   ├── kpcd_regmap.h / .c           # KPCD Rev4.4 寄存器表、Flash 稀疏默认表、临界区双向同步与应答后总线改参/软复位延迟派发
-│   ├── kpcd_protocol.h / .c         # KPCD 帧重组、端口路由、错峰条件查找与超时看门狗
-│   ├── scope.h / .c                 # VOFA+ JustFloat 波形上报（快环零浮点 8 帧无锁 SPSC 环形队列、慢环批量发送）
+│   ├── kpcd_protocol.h / .c         # KPCD/CDBUS L0 帧重组、端口路由（兼容 0x01..0x0A + WG-CDNP v2 0x10..0x14）与超时看门狗
+│   ├── wg_cdnp_schema.json          # WG-CDNP v2 单一真相源协议 Schema（与上位机共享 SHA-256 指纹，scripts/gen_wg_cdnp.py 生成 C/Python）
+│   ├── wg_cdnp_defs.h               # 由 Schema 自动生成的 WG-CDNP v2 端口、25 位能力掩码与 0x0500..0x073F 扩展 SI 寄存器地址表
+│   ├── wg_cdnp.h / .c               # WG-CDNP v2 协议扩展引擎（能力自发现、零 RAM 稀疏 SI 寄存器、RPC、BLOB、DIAG 与多轴广播 SYNC）
+│   ├── scope.h / .c                 # VOFA+ JustFloat 波形上报（快环零浮点 8 帧无锁 SPSC 环形队列、支持 16 路动态信号切换）
 │   └── can_mit.h / .c               # 机器人关节 CAN 8 字节 MIT 运控协议编解码（使能/失能/设零/阻抗控制与状态回包）
+│
+├── scripts/
+│   └── gen_wg_cdnp.py               # 单一真相源协议代码生成器（同步输出固件 C 头文件与 WG_FOC_Studio Python 定义）
 │
 ├── app/                             # 【应用集成层】
 │   ├── param_store.h / .c           # 带 CRC32 的掉电参数表 v4（PID/LQR/ADRC、Rs 参考温度、摩擦、256 点齿槽表与 64 点编码器 INL 表持久化）
-│   ├── motor_app.h / .c             # 单轴顶层装配入口（独立 scope_comm、六类自校准/磁链/惯量自整定、查找表冷启还原与零 printf 黑匣子导出）
+│   ├── motor_app.h / .c             # 单轴顶层装配入口（独立 scope_comm、六类自校准/磁链/惯量自整定、WG-CDNP v2 RPC/动态示波器与零 printf 黑匣子导出）
 │   └── dual_motor.h / .c            # 双轴 FOC 错相 180° 同步调度、跨轴故障联动急停与总母线电流估算
 │
 ├── .github/workflows/ci.yml         # GitHub Actions CI（9 任务：六矩阵构建/测试/零浮点 + 宏裁剪 + ARM M4F/M3 交叉编译与弱磁零软浮点 + clang-format）
@@ -636,17 +642,19 @@ WG_FOC/
     ├── sim_pmsm.h / .c              # RK4 PMSM 连续物理模型（含编码器与线性霍尔模拟）
     ├── test_transform_svpwm.c       # 数学库、变换、SVPWM、弱磁电流圆、补偿、S/T 轨迹、单电阻、MIT、谐波 PR、黑匣子与 CDFOC 全链路/Flash v4 单测
     ├── test_closedloop.c            # 磁编 + 3路/2路线性霍尔完整三环闭环仿真测试
-    ├── test_kpcd_protocol.c         # KPCD Rev4.4 官方文档十六进制报文与应答后改参/软复位时序逐字节测试
+    ├── test_kpcd_protocol.c         # KPCD Rev4.4 官方十六进制报文 + WG-CDNP v2 能力/SI寄存器/BLOB/RPC/DIAG/SYNC 全套单元测试
     └── test_sensorless_calib.c      # 无感磁链/SMO 切环 + Rs/Ls、永磁磁链 psi_f、编码器对齐、惯量 J 辨识 + 电压型 FOC + 飞车启动仿真
 ```
 
 ---
 
-## 通信协议与板级支持包（KPCD / CAN MIT / CDFOC v4.3.1）
+## 通信协议与板级支持包（KPCD + WG-CDNP v2 / CAN MIT / CDFOC v4.3.1）
 
-### 1. KPCD Rev4.4 串口 / RS-485 CDBUS 协议速查
+> **官方配套桌面调试上位机**：**[WG_FOC_Studio](https://github.com/WGJDZT/WG_FOC_Studio)**（PySide6 + pyqtgraph 跨平台界面 & 零 Qt 产测 CLI `wg-foc-cli`，完整支持下方 KPCD Rev4.4 + WG-CDNP v2 + VOFA+ + CAN MIT 协议，并内置单轴/3 轴虚拟仿真免硬件体验）。
 
-帧格式（小端模式，Modbus CRC-16 覆盖包头到负载；在 CDFOC v4.3.1 上由 [bsp_cdfoc_v4_cdbus.c](bsp/cdfoc_v4/bsp_cdfoc_v4_cdbus.c) 自动与 `CDCTL01A` 硬件 CRC 无缝桥接）：
+### 1. KPCD Rev4.4 + WG-CDNP v2 双层向后兼容协议（串口 / RS-485 CDBUS）
+
+帧格式（100% 沿用 Duke CDBUS/CDNET L0，Modbus CRC-16 覆盖包头到负载；在 CDFOC v4.3.1 上由 [bsp_cdfoc_v4_cdbus.c](bsp/cdfoc_v4/bsp_cdfoc_v4_cdbus.c) 自动与 `CDCTL01A` 硬件 CRC 无缝桥接）：
 
 ```text
 +---------+---------+-----+----------+----------+-----------------+-------+-------+
@@ -654,16 +662,20 @@ WG_FOC/
 +---------+---------+-----+----------+----------+-----------------+-------+-------+
 ```
 
-| 端口 | 名称 | 核心功能 |
-| :---: | :--- | :--- |
-| `0x01` | 信息查询与查找 | 空包查询设备型号/序列号/版本；子命令 `0x10` 支持按地址段与字符串查找并静音非目标设备端口 `0x05` |
-| `0x05` | 寄存器读写 | 支持 `read (0x00)`、`read_dft (0x01)`、`write (0x20)`、`write_nr (0xA0)`，写 `MAC`/`BAUD_RATE`/`DO_REBOOT` 时严格先发 ACK 再触发硬件钩子 |
-| `0x06` | 寄存器快速读写 | 单轴 `write` 与多轴组播 `write_multi`（`src_port bit4`），支持部分写入与无回复位（`bit3`） |
-| `0x08` | IAP 固件升级 | 支持 `erase (0x2F)`、`write (0x20)`、`write_nr (0xA0)`、`read (0x00)`、`cal_crc (0x10)` |
-| `0x09` | 调试打印上报 | `dbg_en != 0` 时主动向主机上报文本日志 |
-| `0x0A` | 波形调试上报 | `dbg_raw_en != 0` 时按波形号 `index` 主动上报 Type 0 / Type 1 波形数据 |
+| 端口 | 名称 | 归属 | 核心功能 |
+| :---: | :--- | :-: | :--- |
+| `0x01` | 信息查询与查找 | KPCD 兼容 | 空包查询设备型号/序列号/版本；子命令 `0x10` 支持按地址段与字符串错峰查找 |
+| `0x05` | 寄存器读写 | 兼容 + 扩展 | `0x0000..0x04B4` 100% 兼容原版；**`0x0500..0x073F` 零 RAM 稀疏映射 WG_FOC 全量 SI 物理寄存器**（电机模型/温补、LQR/ADRC 专属增益、2 级陷波、谐波 PR、死区/摩擦/齿槽/INL、S 型 Jerk、动态 4 通道波形选择与 64B 连续 SI 遥测） |
+| `0x06` | 寄存器快速读写 | KPCD 兼容 | 单轴 `write` 与多轴组播 `write_multi`（`src_port bit4`），支持部分写入与无回复位 |
+| `0x08` | IAP 固件升级 | KPCD 兼容 | 支持 `erase (0x2F)`、`write (0x20)`、`write_nr (0xA0)`、`read (0x00)`、`cal_crc (0x10)` |
+| `0x09` / `0x0A` | 调试打印 / 波形 | KPCD 兼容 | 文本日志上报与 Type 0 / Type 1 二进制波形上报 |
+| **`0x10`** | **`CAPABILITY`** | **WG-CDNP v2** | **32B 结构化能力自发现**：连接 1 帧返回协议版本、编译控制路径、电角度源、25 位 `WG_CAP_*` 编译特征位图、Schema SHA-256 指纹与快/中环频率，上位机毫秒级自动适配 |
+| **`0x11`** | **`RPC`** | **WG-CDNP v2** | **统一异步校准/系统任务 RPC**：`START / STATUS / ABORT` 调度 6 类自校准、转动惯量 $J/B$ 辨识、离线重算 LQR DARE 与重装黑匣子，实时返回进度 `0..100%` 与辨识结果 |
+| **`0x12`** | **`BLOB`** | **WG-CDNP v2** | **分片大块二进制对象传输（带 CRC-16）**：单根 RS-485 线直接拉取 64 帧二进制黑匣子（`BLOB_ID=1`），双向读写并校验提交 256 点齿槽表（`BLOB_ID=2`）与 64 点 INL 表（`BLOB_ID=3`） |
+| **`0x13`** | **`DIAG`** | **WG-CDNP v2** | **32B 实时诊断快照**：原子返回 32 位活动/锁存故障、DRV8323RS SPI `0x00`/`0x01`、状态机/模式、黑匣子状态、温升降额系数与快环 ISR 平均/峰值耗时（$\mu\text{s}$） |
+| **`0x14`** | **`SYNC`** | **WG-CDNP v2** | **多轴同步触发**：各轴单播 `ARM_TARGET` 预装 SI 模式与目标值，主站 1 帧广播 `0xFF EXEC_SYNC` 实现全总线微秒级同步启动 |
 
-> 常用控制寄存器：`0x0400 state`（0 悬空 / 1 电压开环 / 2 电流环 / 3 速度环 / 4 位置环 / 5 梯形/S 规划 / 6 阻抗模式）、`0x0150 tp_pos`、`0x0440 tgt_pos`、`0x0444 tgt_speed`、`0x0448 tgt_iq`、`0x00B0..0x00BD` 线性霍尔标定、`0x00E0..0x00E6` 消齿槽转矩、`0x0480..0x04A4` 实时遥测。
+> 单一真相源维护：修改 [comm/wg_cdnp_schema.json](comm/wg_cdnp_schema.json) 后运行 `python3 scripts/gen_wg_cdnp.py`，即可同步刷新固件 [comm/wg_cdnp_defs.h](comm/wg_cdnp_defs.h) 与上位机 `wg_cdnp_defs.py`，杜绝协议偏移漂移。
 
 ### 2. 机器人关节 CAN 8 字节 MIT 运控协议（[comm/can_mit.h](comm/can_mit.h)）
 - **控制帧（8B 大端位打包）**：`pos[16] | vel[12] | kp[12] | kd[12] | torque_ff[12]`；

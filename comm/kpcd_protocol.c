@@ -161,8 +161,22 @@ static void handle_port_reg(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port
 		if (payload_len < 4U)
 			return;
 		rlen = payload[3];
-		if ((uint32_t)offset + (uint32_t)rlen > KPCD_REG_MEM_SIZE ||
-		    (size_t)rlen + 1U > sizeof(resp)) {
+		if ((size_t)rlen + 1U > sizeof(resp)) {
+			resp[0] = kpcd_build_ret8(p, 1U);
+			kpcd_send_frame(p, src_mac, KPCD_PORT_REG, src_port, resp, 1U);
+			return;
+		}
+		if (offset >= WG_CDNP_EXT_REG_BASE) {
+			uint8_t err =
+			    wg_cdnp_reg_read(&p->regmap, &p->cdnp, offset,
+					     subcmd == KPCD_REG_CMD_READ_DFT, &resp[1], rlen);
+
+			resp[0] = kpcd_build_ret8(p, err);
+			kpcd_send_frame(p, src_mac, KPCD_PORT_REG, src_port, resp,
+					(err == 0U) ? ((size_t)rlen + 1U) : 1U);
+			return;
+		}
+		if ((uint32_t)offset + (uint32_t)rlen > KPCD_REG_MEM_SIZE) {
 			resp[0] = kpcd_build_ret8(p, 1U);
 			kpcd_send_frame(p, src_mac, KPCD_PORT_REG, src_port, resp, 1U);
 			return;
@@ -177,6 +191,14 @@ static void handle_port_reg(foc_protocol_t *p, uint8_t src_mac, uint8_t src_port
 		size_t wlen = payload_len - 3U;
 		uint8_t err = 0U;
 
+		if (offset >= WG_CDNP_EXT_REG_BASE) {
+			err = wg_cdnp_reg_write(&p->regmap, &p->cdnp, offset, &payload[3], wlen);
+			if (subcmd == KPCD_REG_CMD_WRITE) {
+				resp[0] = kpcd_build_ret8(p, err);
+				kpcd_send_frame(p, src_mac, KPCD_PORT_REG, src_port, resp, 1U);
+			}
+			return;
+		}
 		p->regmap.defer_post_ack = (subcmd == KPCD_REG_CMD_WRITE);
 		if ((uint32_t)offset + wlen > KPCD_REG_MEM_SIZE) {
 			err = 1U;
@@ -401,6 +423,52 @@ static void dispatch_frame(foc_protocol_t *p, const uint8_t *frame)
 	case KPCD_PORT_IAP:
 		handle_port_iap(p, src_mac, src_port, payload, payload_len);
 		break;
+	case WG_CDNP_PORT_CAPABILITY: {
+		uint8_t resp[WG_CDNP_CAPABILITY_LEN];
+		size_t n = wg_cdnp_encode_capability(&p->cdnp, resp, sizeof(resp));
+
+		if (n > 0U)
+			kpcd_send_frame(p, src_mac, WG_CDNP_PORT_CAPABILITY, src_port, resp, n);
+		break;
+	}
+	case WG_CDNP_PORT_RPC: {
+		uint8_t resp[32];
+		size_t n = wg_cdnp_handle_rpc(&p->regmap, &p->cdnp, payload, payload_len, resp,
+					      sizeof(resp));
+
+		if (n > 0U)
+			kpcd_send_frame(p, src_mac, WG_CDNP_PORT_RPC, src_port, resp, n);
+		break;
+	}
+	case WG_CDNP_PORT_BLOB: {
+		uint8_t resp[KPCD_MAX_PAYLOAD_LEN];
+		size_t n = wg_cdnp_handle_blob(&p->regmap, &p->cdnp, payload, payload_len, resp,
+					       sizeof(resp));
+
+		if (n > 0U)
+			kpcd_send_frame(p, src_mac, WG_CDNP_PORT_BLOB, src_port, resp, n);
+		break;
+	}
+	case WG_CDNP_PORT_DIAG: {
+		uint8_t resp[WG_CDNP_DIAG_LEN];
+		size_t n;
+
+		kpcd_regmap_sync_from_motor(&p->regmap);
+		n = wg_cdnp_encode_diag(&p->regmap, &p->cdnp, resp, sizeof(resp));
+		if (n > 0U)
+			kpcd_send_frame(p, src_mac, WG_CDNP_PORT_DIAG, src_port, resp, n);
+		break;
+	}
+	case WG_CDNP_PORT_SYNC: {
+		uint8_t resp[8];
+		bool is_bcast = (dst_mac == KPCD_MAC_BROADCAST);
+		size_t n = wg_cdnp_handle_sync(&p->regmap, &p->cdnp, is_bcast, payload, payload_len,
+					       resp, sizeof(resp));
+
+		if (n > 0U)
+			kpcd_send_frame(p, src_mac, WG_CDNP_PORT_SYNC, src_port, resp, n);
+		break;
+	}
 	default:
 		break;
 	}
@@ -445,7 +513,7 @@ static void try_parse_rx_buffer(foc_protocol_t *p)
 /* ==================== 公共 API ==================== */
 
 /**
- * foc_protocol_init() - 初始化 KPCD Rev4.4 协议栈实例、默认节点地址与寄存器映射表
+ * foc_protocol_init() - 初始化 KPCD Rev4.4 + WG-CDNP v2 协议栈实例、默认节点地址与寄存器表
  * @proto: 协议实例结构体指针（NULL 时直接返回）
  * @comm: 底层通信收发接口句柄
  * @motor: 绑定的电机控制器实例指针
@@ -459,9 +527,10 @@ void foc_protocol_init(foc_protocol_t *proto, foc_comm_if_t comm, foc_motor_t *m
 	proto->mac = KPCD_MAC_SLAVE_DEFAULT;
 	proto->multicast_mac = KPCD_MAC_BROADCAST;
 	proto->host_mac = KPCD_MAC_HOST_DEFAULT;
-	(void)strncpy(proto->info_str, "M: wgfoc; S: 00000001; HW: v1.0; BL: v1.0; SW: v1.0",
+	(void)strncpy(proto->info_str, "M: wgfoc; S: 00000001; HW: v1.0; BL: v1.0; SW: v2.0",
 		      sizeof(proto->info_str) - 1U);
 	kpcd_regmap_init(&proto->regmap, motor, &proto->hooks);
+	wg_cdnp_init(&proto->cdnp);
 }
 
 /**
@@ -519,6 +588,51 @@ void foc_protocol_set_hooks(foc_protocol_t *proto, const kpcd_hooks_t *hooks)
 	if (proto == NULL || hooks == NULL)
 		return;
 	proto->hooks = *hooks;
+}
+
+/**
+ * foc_protocol_set_cdnp_hooks() - 注册 WG-CDNP v2 异步校准 RPC、DRV8323 SPI 与波形配置回调
+ * @proto: 协议实例结构体指针（NULL 时直接返回）
+ * @hooks: WG-CDNP 扩展回调钩子结构体指针（NULL 时直接返回）
+ */
+void foc_protocol_set_cdnp_hooks(foc_protocol_t *proto, const wg_cdnp_hooks_t *hooks)
+{
+	if (proto == NULL || hooks == NULL)
+		return;
+	proto->cdnp.hooks = *hooks;
+}
+
+/**
+ * foc_protocol_set_loop_meta() - 设置环路频率、电角度源类型与硬件版本号供能力自发现上报
+ * @proto: 协议实例结构体指针（NULL 时直接返回）
+ * @fast_hz: 快环电流环执行频率 (Hz)
+ * @medium_hz: 中环速度/位置环执行频率 (Hz)
+ * @elec_sensor_type: 电角度源类型 (0=磁编, 1=线性霍尔)
+ * @hw_rev: 硬件版本号（如 0x0431）
+ */
+void foc_protocol_set_loop_meta(foc_protocol_t *proto, uint32_t fast_hz, uint32_t medium_hz,
+				uint8_t elec_sensor_type, uint16_t hw_rev)
+{
+	if (proto == NULL)
+		return;
+	if (fast_hz > 0UL)
+		proto->cdnp.fast_loop_hz = fast_hz;
+	if (medium_hz > 0UL)
+		proto->cdnp.medium_loop_hz = medium_hz;
+	proto->cdnp.elec_sensor_type = elec_sensor_type;
+	proto->cdnp.hw_rev = hw_rev;
+}
+
+/**
+ * foc_protocol_record_isr_us() - 记录快环中断耗时统计，供端口 0x13 DIAG 与 0x073C 上报
+ * @proto: 协议实例结构体指针（NULL 时直接返回）
+ * @elapsed_us: 本拍快环 ISR 执行耗时 (us)
+ */
+void foc_protocol_record_isr_us(foc_protocol_t *proto, uint16_t elapsed_us)
+{
+	if (proto == NULL)
+		return;
+	wg_cdnp_record_isr_us(&proto->cdnp, elapsed_us);
 }
 
 /**

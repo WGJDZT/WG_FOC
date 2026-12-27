@@ -12,6 +12,7 @@
 
 #include "comm/comm_if.h"
 #include "comm/kpcd_regmap.h"
+#include "comm/wg_cdnp.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -48,6 +49,7 @@ typedef struct {
 	foc_comm_if_t comm;
 	kpcd_hooks_t hooks;
 	kpcd_regmap_t regmap;
+	wg_cdnp_ctx_t cdnp; /* WG-CDNP v2 协议扩展上下文（0x10..0x14 端口与 0x0500+ SI 寄存器） */
 
 	uint8_t mac;	       /* 本机单播地址（默认 0xFE） */
 	uint8_t multicast_mac; /* 可选组播地址（0xFF 表示未启用） */
@@ -72,7 +74,7 @@ typedef struct {
 /* 计算 Modbus CRC-16（委托公共 foc_crc16_modbus） */
 uint16_t kpcd_crc16(const uint8_t *data, size_t len);
 
-/* 初始化 KPCD Rev4.4 协议栈与默认 FOC Servo 寄存器表 */
+/* 初始化 KPCD Rev4.4 + WG-CDNP v2 协议栈与默认 FOC Servo 寄存器表 */
 void foc_protocol_init(foc_protocol_t *proto, foc_comm_if_t comm, foc_motor_t *motor);
 
 /* 绑定可选磁编/线性霍尔实例，使能 bias_encoder 与 hall_* 寄存器联动 */
@@ -85,10 +87,20 @@ void foc_protocol_set_info(foc_protocol_t *proto, const char *info_str);
 /* 绑定 IAP Flash、保存配置、重启与校准回调 */
 void foc_protocol_set_hooks(foc_protocol_t *proto, const kpcd_hooks_t *hooks);
 
+/* 绑定 WG-CDNP v2 扩展钩子（异步校准 RPC、DRV8323 SPI 诊断与动态波形配置） */
+void foc_protocol_set_cdnp_hooks(foc_protocol_t *proto, const wg_cdnp_hooks_t *hooks);
+
+/* 设置快/中环频率与传感器类型元数据，供端口 0x10 能力自发现与陷波/死区换算使用 */
+void foc_protocol_set_loop_meta(foc_protocol_t *proto, uint32_t fast_hz, uint32_t medium_hz,
+				uint8_t elec_sensor_type, uint16_t hw_rev);
+
+/* 记录快环 ISR 实际执行耗时 (us)，实时上报至端口 0x13 DIAG 与 0x073C */
+void foc_protocol_record_isr_us(foc_protocol_t *proto, uint16_t elapsed_us);
+
 /* 直接喂入接收字节流（适用于 DMA 环形缓冲或单元测试） */
 void foc_protocol_feed_bytes(foc_protocol_t *proto, const uint8_t *data, size_t len);
 
-/* 慢环轮询：同步实时遥测寄存器并处理收到的 KPCD 帧 */
+/* 慢环轮询：同步实时遥测寄存器并处理收到的 KPCD / WG-CDNP 帧 */
 void foc_protocol_poll(foc_protocol_t *proto);
 
 /* 推进延时回复与通讯超时看门狗计时（建议在 1 kHz 中环调用） */
