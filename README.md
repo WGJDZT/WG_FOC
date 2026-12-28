@@ -11,14 +11,25 @@
 ![Protocol](https://img.shields.io/badge/Protocol-KPCD%20Rev4.4%20%7C%20CAN%20MIT-FF6F00?style=flat-square)
 ![Build](https://img.shields.io/badge/Build-CMake%20%2B%20CTest-064F8C?style=flat-square&logo=cmake)
 
-</div>
+<a href="hardware/WG-Dual-R5/02_Drawings/look-front.png">
+  <img src="hardware/WG-Dual-R5/02_Drawings/look-front.png" width="560" alt="WG Dual FOC R5 三维装配图，顶边从左到右是 A 轴电机、A 轴编码器、B 轴编码器、B 轴电机，左侧为电源和 RS-485，右侧为 CAN，底边为 USB-C">
+</a>
 
-**配套硬件**　[WG Dual FOC R5 双轴控制板](hardware/WG-Dual-R5/) · AT32F435RGT7，288 MHz，四层板。含嘉立创工程、原理图、BOM、制板资料及首件验证说明。当前为未投板的工程样板。
+**[WG Dual FOC R5 双轴控制板](hardware/WG-Dual-R5/)** · AT32F435RGT7 · 最高 288 MHz · 12–24 V DC · 99 × 98 mm
+
+<sub>三维装配渲染图 · 工程样板，尚未投板验证 · 点击图片查看原图</sub>
+
+[硬件参数](#r5-双轴控制板) · [接口与线序](#电机与反馈接口) · [通信与调试](#通信与调试接口) · [嘉立创工程](hardware/WG-Dual-R5/01_EDA/WG-Dual-R5-JLCEDA.zip?raw=true) · [原理图](hardware/WG-Dual-R5/02_Drawings/Schematic.pdf) · [软件框架](#核心特性)
+
+</div>
 
 ---
 
 ## 目录
 
+- [R5 双轴控制板](#r5-双轴控制板)
+  - [电机与反馈接口](#电机与反馈接口)
+  - [通信与调试接口](#通信与调试接口)
 - [核心特性](#核心特性)
 - [总体分层架构](#总体分层架构)
 - [控制路径详解（逐条剖析）](#控制路径详解逐条剖析)
@@ -40,6 +51,77 @@
 - [PC 端编译与物理仿真验收](#pc-端编译与物理仿真验收)
 - [静态内存占用基线（RAM）与 MCU 算力评估](#静态内存占用基线ram与-mcu-算力评估)
 - [MCU 移植指南](#mcu-移植指南)
+
+---
+
+## R5 双轴控制板
+
+R5 用一颗主控驱动两台三相 PMSM / BLDC 电机。两轴共用直流母线，各有独立的三相桥、电流采样、反馈接口和故障关断电路。每轴可选 SPI 磁编码器、ABZ 增量编码器或数字霍尔，也可用相电流和母线电压做无感观测。
+
+[硬件资料首页](hardware/WG-Dual-R5/) · [四层走线](hardware/WG-Dual-R5/02_Drawings/Layers.pdf) · [装配位号](hardware/WG-Dual-R5/02_Drawings/Assembly.pdf) · [BOM 与贴装坐标](hardware/WG-Dual-R5/04_BOM/) · [制板要求](hardware/WG-Dual-R5/03_CAM/) · [首件检查表](hardware/WG-Dual-R5/02_Drawings/Bringup.pdf)
+
+| 硬件参数 | R5 设计 |
+|---|---|
+| 主控 | [雅特力 AT32F435RGT7](https://www.arterychip.com/en/product/AT32F435.jsp)，LQFP64，Cortex-M4F，单精度 FPU，最高 288 MHz，1 MB Flash，默认 384 KB SRAM |
+| PCB | 99 × 98 mm，四层，板厚 1.6 mm，内外层均为 1 oz 铜。卧插连接器及插头需在板框外留空间 |
+| 供电 | J6 输入 12–24 V DC，11 颗 220 µF / 50 V 母线电容。LMR51610 降压至 5 V，TLV1117LV33 提供 3.3 V |
+| 功率级 | 每轴 1 颗 [DRV8323H](https://www.ti.com/product/DRV8323) 和 6 颗 S125N06F MOSFET，采用 3 路 PWM 控制。两轴按 20 kHz 中心对齐 PWM 设计 |
+| 相电流 | 每轴 3 个 5 mΩ 低侧分流电阻，标称增益 10 V/V，灵敏度 50 mV/A。三个 12 位 ADC 同步采集同一轴的 U、V、W 相电流，先 A 轴再 B 轴 |
+| 慢速采样 | PC2 采集母线电压，PC0 / PC1 测 A / B 轴电机温度，PC3 / PA6 测 A / B 轴功率区板温。连同六路相电流，共 11 路信号接入片内 ADC |
+
+> **每轴 10 A 是正弦相电流有效值的设计目标。** 双轴连续带载、堵转和温升尚待实测。[散热分析](hardware/WG-Dual-R5/02_Drawings/Cooling.pdf)按风冷、绝缘导热垫与共用铝底板建模。J6 初步按两轴及附件合计平均电流不超过 18 A 规划，需外接限流、熔断、防反接、预充、放电、回灌吸能和独立断电措施。详见[供电与保护](hardware/WG-Dual-R5/06_Checks/Power_limits.md)。
+
+### 电机与反馈接口
+
+按上图方向看，**板顶由左到右为 J2、J7、J8、J3**。三相输出采用 AMASS MR60PW-M.G.B 卧插，反馈和测温共用 JST ZH 1.5 mm 八芯卧插。J6 是左侧的主电源焊线位，1 脚接直流正极，2 脚接地。下表按板端脚号列出，制作线束时请对照[插口正视图](hardware/WG-Dual-R5/02_Drawings/Wiring-01-03.pdf)和[对插件清单](hardware/WG-Dual-R5/04_BOM/Harness_parts.csv)。
+
+| 功能 | A 轴 | B 轴 |
+|---|---|---|
+| 三相输出 | J2，1 / 2 / 3 脚为 U / V / W | J3，1 / 2 / 3 脚为 U / V / W |
+| 反馈与测温 | J7，SPI1 | J8，SPI3 |
+| PWM 通道 CH1 / CH2 / CH3 | TMR4，PB6 / PB7 / PB8 对应 W / V / U | TMR1，PA8 / PA9 / PA10 对应 W / V / U |
+| 使能 EN / 低有效故障输入 | PC4 / PC14 | PC8 / PC7 |
+
+**J7 和 J8 在 SPI 模式下线序相同，切换到 ABZ 或数字霍尔时线序不同。** 两座均用 3.3 V 单端信号，每轴传感器供电按 40 mA 预算。每轴独立选择一种反馈模式，差分编码器和线性霍尔需要外部接口电路。
+
+| 脚号 | 两轴 SPI | J7 · ABZ / 霍尔 | J8 · ABZ / 霍尔 |
+|:---:|---|---|---|
+| 1 | 3.3 V | 3.3 V | 3.3 V |
+| 2 | GND | GND | GND |
+| 3 | CS，低有效 | Z / H3 | A / H1 |
+| 4 | SCK | 留空 | B / H2 |
+| 5 | MISO，编码器输出 | A / H1 | Z / H3 |
+| 6 | MOSI，主控输出 | B / H2 | 留空 |
+| 7 | NTC 回线，板上接地 | NTC 回线 | NTC 回线 |
+| 8 | 电机 NTC 输入 | PC0 | PC1 |
+
+7、8 脚跨接与电机绕组绝缘的 NTC，默认按 10 kΩ、B3950 换算。无感模式可只接这两脚保留测温。双轴适配示例默认检查两只电机探头和两路板温。详见[逐芯核线表](hardware/WG-Dual-R5/04_BOM/Harness_Check.csv)和[主控引脚表](hardware/WG-Dual-R5/05_WG_FOC/U1_Pinout.csv)。
+
+### 通信与调试接口
+
+左右两侧均用 Molex Mini-SPOX 2.50 mm 四芯卧插座。同侧两个插座共用一条总线，便于串接下一块板。通信与调试口共地，未做电气隔离。**左侧 1 脚在上，右侧 1 脚在下。**
+
+| 总线 | 板端插座 | 1 → 4 脚 | 读图方向 |
+|---|---|---|---|
+| RS-485 | J1 / J10 | V、GND、485A、485B | 左侧从上往下 |
+| CAN | J11 / J12 | V、GND、CANL、CANH | 右侧从下往上 |
+
+- **RS-485**　主控通过 SPI2 连接 U6 [CDCTL01A](https://dukelec.com/en/cdctl01a.html)，由它处理 CDBUS 仲裁、组帧和校验。U4 THVD1420 负责半双工差分收发。
+- **CAN**　CAN2 通过 U7 TJA1051T/3 收发经典 CAN 2.0A/B 帧，最高 1 Mbit/s。主控不支持 CAN FD 帧。
+- **级联供电**　四个 V 脚各经独立保险接 12–24 V 母线。每口下游辅助负载合计按不超过 1 A 规划。只通信时 1 脚留空，禁止从这里给电机供电或并联独立电源。
+- **终端电阻**　JP1 对应 RS-485，JP2 对应 CAN。短接后接入 120 Ω，仅在各自总线的两端启用。
+- **普通串口接入 RS-485**　默认装 U6，R80、R81、R82 留空。改用 USART3 直连 U4 时，须移除 U6、装入三只 0 Ω 电阻并换用匹配固件。两种装法互斥，见[装配说明](hardware/WG-Dual-R5/04_BOM/README.md)。
+
+| 调试点 | 用法 |
+|---|---|
+| J5 · USB-C | CH343P 转 USART6。诊断程序按 115200 bit/s、8N1 每 250 ms 输出一行 CSV，可查母线电压、温度和故障。USB 不给主板供电 |
+| J4 · SWD | 1–6 脚依次为 NRST、3.3 V 参考、GND、PA15、SWCLK、SWDIO。2 脚仅供读取参考电压。逻辑分析仪高阻输入接 4 脚，地线接 3 脚，用于测量中断脉宽 |
+| D2 / D6 · 0603 指示灯 | D2 绿灯接 PB1，D6 红灯接 PB2。诊断程序每 250 ms 翻转绿灯，启动、故障锁存或板温越限时点亮红灯 |
+
+[调试口与测点图](hardware/WG-Dual-R5/02_Drawings/Wiring-04.pdf) · [无电机上电诊断](hardware/WG-Dual-R5/05_WG_FOC/bench/README.md) · [双轴控制适配](hardware/WG-Dual-R5/05_WG_FOC/README.md) · [采样时序](hardware/WG-Dual-R5/06_Checks/Sampling.md)
+
+- **首次调试**　R5 诊断程序保持两轴禁用。绿灯闪烁表示软件节拍在运行，PA15 默认标记 SysTick。测 FOC 中断用时，可在双轴控制中断入口拉高 PA15、退出前拉低，读取高电平脉宽。
+- **闭环与停机**　R5 使用独立的 [AT32 适配代码](hardware/WG-Dual-R5/05_WG_FOC/)，闭环运行前仍需完成板级驱动、采样同步、传感器标定和保护验证。软件停机先撤两轴 EN，再停止 PWM 并清除命令。每轴保留独立硬件故障关断，板上没有 STOP 跳线。
 
 ---
 
@@ -612,6 +694,15 @@ WG_FOC/
 │
 ├── hal/                             # 【硬件抽象接口层】纯头文件契约
 │   └── hal_{pwm,adc,encoder,time}.h # PWM、ADC、编码器/霍尔（含硬件周期捕获）、微秒时间与临界区接口
+│
+├── hardware/WG-Dual-R5/             # AT32F435RGT7 双轴控制板（四层，12–24 V）
+│   ├── 01_EDA/                      # 嘉立创 EDA 专业版工程及独立 ZIP
+│   ├── 02_Drawings/                 # 三维渲染、原理图、铜层、装配、线序和首件检查表
+│   ├── 03_CAM/                      # Gerber、钻孔、钢网与工艺说明
+│   ├── 04_BOM/                      # 采购清单、贴装坐标、线束和成本估算
+│   ├── 05_WG_FOC/                   # 双轴适配、上电诊断和主机测试
+│   ├── 06_Checks/                   # 电气、制造、采样时序和验证记录
+│   └── 07_Source/                   # 手工走线、过孔与铜区坐标
 │
 ├── bsp/                             # 【板级移植模板与实机支持包】
 │   ├── template/                    # 最小编译验证桩模板（bsp_board_cfg.h, bsp_*.c）
