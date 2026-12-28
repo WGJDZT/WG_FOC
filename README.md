@@ -707,7 +707,8 @@ WG_FOC/
 ├── bsp/                             # 【板级移植模板与实机支持包】
 │   ├── template/                    # 最小编译验证桩模板（bsp_board_cfg.h, bsp_*.c）
 │   ├── stm32g4/                     # STM32G4 通用参考 BSP（6x 互补 PWM + ADC 注入 + DWT 自动开启/微秒延时 + SPI 磁编 + Hall 捕获）
-│   └── cdfoc_v4/                    # CDFOC v4.3.1 实机 BSP + 上板完整工程（cdfoc_v4_app_example.h/.c、DRV8323RS CSA 短接校准/nFAULT、TLE5014、CDCTL01A、A/B Flash）
+│   ├── cdfoc_v4/                    # CDFOC v4.3.1 单轴实机 BSP（STM32G431 + DRV8323RS + TLE5014 + CDCTL01A + A/B Flash）
+│   └── wg_dual_r5/                  # WG Dual FOC R5 双轴实机 BSP（AT32F435RGT7 + 双 DRV8323H ARM 联锁 + SPI/ABZ/霍尔有感 + 双 MAC 路由 + 一键参数辨识 + 双轴 A/B Flash）
 │
 ├── comm/                            # 【通信与调试层】
 │   ├── comm_if.h                    # UART/RS-485/USB/CAN 传输抽象接口
@@ -734,18 +735,19 @@ WG_FOC/
     ├── test_transform_svpwm.c       # 数学库、变换、SVPWM、弱磁电流圆、补偿、S/T 轨迹、单电阻、MIT、谐波 PR、黑匣子与 CDFOC 全链路/Flash v4 单测
     ├── test_closedloop.c            # 磁编 + 3路/2路线性霍尔完整三环闭环仿真测试
     ├── test_kpcd_protocol.c         # KPCD Rev4.4 官方十六进制报文 + WG-CDNP v2 能力/SI寄存器/BLOB/RPC/DIAG/SYNC 全套单元测试
-    └── test_sensorless_calib.c      # 无感磁链/SMO 切环 + Rs/Ls、永磁磁链 psi_f、编码器对齐、惯量 J 辨识 + 电压型 FOC + 飞车启动仿真
+    ├── test_sensorless_calib.c      # 无感磁链/SMO 切环 + Rs/Ls、永磁磁链 psi_f、编码器对齐、惯量 J 辨识 + 电压型 FOC + 飞车启动仿真
+    └── test_wg_dual_r5.c            # WG Dual FOC R5 安全联锁、5 款 SPI 磁编/ABZ/霍尔、双轴 Flash、双 MAC 路由与全自动一键有感参数辨识闭环测试
 ```
 
 ---
 
-## 通信协议与板级支持包（KPCD + WG-CDNP v2 / CAN MIT / CDFOC v4.3.1）
+## 通信协议与板级支持包（KPCD + WG-CDNP v2 / CAN MIT / 实机 BSP）
 
 > **官方配套桌面调试上位机**：**[WG_FOC_Studio](https://github.com/WGJDZT/WG_FOC_Studio)**（PySide6 + pyqtgraph 跨平台界面 & 零 Qt 产测 CLI `wg-foc-cli`，完整支持下方 KPCD Rev4.4 + WG-CDNP v2 + VOFA+ + CAN MIT 协议，并内置单轴/3 轴虚拟仿真免硬件体验）。
 
 ### 1. KPCD Rev4.4 + WG-CDNP v2 双层向后兼容协议（串口 / RS-485 CDBUS）
 
-帧格式（100% 沿用 Duke CDBUS/CDNET L0，Modbus CRC-16 覆盖包头到负载；在 CDFOC v4.3.1 上由 [bsp_cdfoc_v4_cdbus.c](bsp/cdfoc_v4/bsp_cdfoc_v4_cdbus.c) 自动与 `CDCTL01A` 硬件 CRC 无缝桥接）：
+帧格式（100% 沿用 Duke CDBUS/CDNET L0，Modbus CRC-16 覆盖包头到负载；在 CDFOC v4.3.1 与 WG Dual FOC R5 上自动与 `CDCTL01A` 硬件 CRC 无缝桥接）：
 
 ```text
 +---------+---------+-----+----------+----------+-----------------+-------+-------+
@@ -761,9 +763,9 @@ WG_FOC/
 | `0x08` | IAP 固件升级 | KPCD 兼容 | 支持 `erase (0x2F)`、`write (0x20)`、`write_nr (0xA0)`、`read (0x00)`、`cal_crc (0x10)` |
 | `0x09` / `0x0A` | 调试打印 / 波形 | KPCD 兼容 | 文本日志上报与 Type 0 / Type 1 二进制波形上报 |
 | **`0x10`** | **`CAPABILITY`** | **WG-CDNP v2** | **32B 结构化能力自发现**：连接 1 帧返回协议版本、编译控制路径、电角度源、25 位 `WG_CAP_*` 编译特征位图、Schema SHA-256 指纹与快/中环频率，上位机毫秒级自动适配 |
-| **`0x11`** | **`RPC`** | **WG-CDNP v2** | **统一异步校准/系统任务 RPC**：`START / STATUS / ABORT` 调度 6 类自校准、转动惯量 $J/B$ 辨识、离线重算 LQR DARE 与重装黑匣子，实时返回进度 `0..100%` 与辨识结果 |
+| **`0x11`** | **`RPC`** | **WG-CDNP v2** | **统一异步校准/系统任务 RPC**：`START / STATUS / ABORT` 调度 6 类自校准、转动惯量 $J/B$ 辨识、离线重算 LQR DARE 与重装黑匣子（WG Dual FOC R5 另扩展 `0x10` 一键全套有感参数辨识），实时返回进度 `0..100%` 与辨识结果 |
 | **`0x12`** | **`BLOB`** | **WG-CDNP v2** | **分片大块二进制对象传输（带 CRC-16）**：单根 RS-485 线直接拉取 64 帧二进制黑匣子（`BLOB_ID=1`），双向读写并校验提交 256 点齿槽表（`BLOB_ID=2`）与 64 点 INL 表（`BLOB_ID=3`） |
-| **`0x13`** | **`DIAG`** | **WG-CDNP v2** | **32B 实时诊断快照**：原子返回 32 位活动/锁存故障、DRV8323RS SPI `0x00`/`0x01`、状态机/模式、黑匣子状态、温升降额系数与快环 ISR 平均/峰值耗时（$\mu\text{s}$） |
+| **`0x13`** | **`DIAG`** | **WG-CDNP v2** | **32B 实时诊断快照**：原子返回 32 位活动/锁存故障、DRV8323 状态/R5 联锁码、状态机/模式、黑匣子状态、温升降额系数与快环 ISR 平均/峰值耗时（$\mu\text{s}$） |
 | **`0x14`** | **`SYNC`** | **WG-CDNP v2** | **多轴同步触发**：各轴单播 `ARM_TARGET` 预装 SI 模式与目标值，主站 1 帧广播 `0xFF EXEC_SYNC` 实现全总线微秒级同步启动 |
 
 > 单一真相源维护：修改 [comm/wg_cdnp_schema.json](comm/wg_cdnp_schema.json) 后运行 `python3 scripts/gen_wg_cdnp.py`，即可同步刷新固件 [comm/wg_cdnp_defs.h](comm/wg_cdnp_defs.h) 与上位机 `wg_cdnp_defs.py`，杜绝协议偏移漂移。
@@ -773,8 +775,14 @@ WG_FOC/
 - **特殊指令帧**（前 7 字节全 `0xFF`）：`0xFC` 使能、`0xFD` 失能、`0xFE` 设当前位置为零位；
 - **反馈帧（8B）**：`id[8] | pos[16] | vel[12] | torque[12] | temp_mos[8] | fault_low[8]`。
 
-### 3. 实机板级支持包：[bsp/cdfoc_v4/](bsp/cdfoc_v4/README.md)（CDFOC v4.3.1 + TLE5014 + CDCTL01A）
-- **硬件规格**：`STM32G431CBUx` (170 MHz M4F，自动开启 `DWT->CYCCNT` 与微秒延时) + `DRV8323RS` (ISR 安全寄存器 SPI3 Mode 1, **3x PWM 模式**，反序映射 `A=PA10/CH3, B=PA9/CH2, C=PA8/CH1`，支持 `0x06 CSA_CAL` 内部短接高精度零偏校准与 `PB6 nFAULT` EXTI 微秒级封波联动) + 三相 `20 mΩ` 下桥电流采样（默认 `10 V/V` CSA）+ `75K/4.7K` 母线分压 + `10K` NTC + `TLE5014SP16` 15 位磁编（SPI1 寄存器直采 / DMA 零等待提前采样缓存 + SAE J1850 CRC-8）+ `CDCTL01A` CDBUS RS-485（SPI2 4 帧发送环 + 100~150 MHz PLL + KPCD 动态改 MAC/波特率/安全封波软复位联动）+ `PB10 DBG_TX` 独立 VOFA+/黑匣子诊断口 + STM32G431 末两页 **A/B 双页乒乓防掉电写坏 Flash 存储（完整落盘参数表 v4 含 256 点齿槽 + 64 点 INL 表）**，并附带开箱即用上板完整工程 [cdfoc_v4_app_example.c](bsp/cdfoc_v4/cdfoc_v4_app_example.c)。
+### 3. 实机板级支持包对比
+
+| 板级支持包 | 主控 MCU | 轴数与功率级 | 有感反馈支持 | 通信与掉电存储 | 一键特色功能 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **[`bsp/wg_dual_r5/`](bsp/wg_dual_r5/README.md)**（**WG Dual FOC R5**） | `AT32F435RGT7` (144/288 MHz M4F, 1 MB Flash) | **双轴** `2× DRV8323H` (3x PWM `TMR4`/`TMR1`, `EN->ARM->PWM` 单边沿锁存, `50 mV/A` 3-ADC 同步采样) | **SPI 磁编** (`AS5047P`/`MT6816`/`MT6825`/`MA730`/`TLE5014`) + **ABZ** (`TMR3`/`TMR5`, ES0003 防错向) + **120° 开关霍尔** | USB-C (`USART6`) / RS-485 (`CDCTL01A` 16 MHz 双 MAC 滤波 & `USART3`) / `CAN2` + 双轴独立 `4×4 KB` A/B Flash | **一键有感参数辨识流水线**（1024 帧零偏→`Rs/Ls`→自动极对数发现与零偏/霍尔 6 扇区学习→`psi_f/Kt/KV`→`J/B`→落盘 Flash + USB-C 报告） |
+| **[`bsp/cdfoc_v4/`](bsp/cdfoc_v4/README.md)**（CDFOC v4.3.1） | `STM32G431CBUx` (170 MHz M4F, 128 KB Flash) | 单轴 `DRV8323RS` (SPI3 + 3x PWM `TIM1` + `0x06 CSA_CAL` 短接零偏 + `PB6 nFAULT`) | `TLE5014SP16` 15 位 SPI1 磁编（直采/DMA 零等待 + CRC-8） | `CDCTL01A` 12 MHz RS-485 + `PB10 DBG_TX` + 末两页 `2×2 KB` A/B Flash | 开箱上板例程 `cdfoc_v4_app_example.c` + CSA 内部短接高精度校准 |
+| **[`bsp/stm32g4/`](bsp/stm32g4/README.md)** | STM32G4 通用 | 6x 互补 PWM + 注入采样 | SPI 磁编 + Hall 捕获 | 通用参考模板 | 快速移植至任意 STM32G4 自研板 |
+
 - **推荐构建路径**：`FOC_USE_FLOAT=1` + `FOC_ENABLE_CURRENT_LOOP=1` + 任意一条控制路径（`CASCADE_PID` / `HYBRID_LQR` / `ADRC`）。
 
 ---

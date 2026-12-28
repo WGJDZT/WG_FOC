@@ -1,0 +1,864 @@
+/*
+ * test_wg_dual_r5.c - WG Dual FOC R5 (AT32F435RGT7) 完整板级安全、有感驱动与一键参数辨识闭环测试
+ *
+ * 覆盖验证项：
+ *  1. 功率级安全不变量：W/V/U 占空比映射、34 点板载 NTC 查表、裸电机可选绕组 NTC、
+ *     6 通道实测 DC 斜率、2/3 相电流重构、禁用 brake 跳闸与 CAN2 ES0003 错误锁死；
+ *  2. 共享 PC9 ARM 单边沿原子授权：双轴同步使能仅发 1 次上升沿脉冲，运行期禁止二次授权；
+ *  3. 五款 SPI 磁编解码与容错（AS5047P/MT6816/MT6825/MA730/TLE5014）+ ES0003 安全 ABZ 展开；
+ *  4. 双轴独立 4 KB AT32F435 内部 Flash A/B 乒乓存储与掉电写坏自动回退；
+ *  5. 单物理口双 MAC (0x01/0x02) + 0xFF 广播共享总线路由与 WG-CDNP v2 能力发现 + 16 MHz CDCTL PLL；
+ *  6. 端到端闭环有感电机参数辨识（SPI 磁编反转 + 未知电角度零偏 + 故意猜错极对数 5->7 自动发现）：
+ *     1024 帧零偏 -> Rs/Ls -> 编码器方向/极对数/零偏 -> 磁链 psi_f/Kt -> 惯量 J/B -> Flash 保存 ->
+ *     模拟重启零手工配置直接闭环调速 40 rad/s；
+ *  7. 120° 开关霍尔 6 扇区正反转自动学习 + 磁链辨识闭环验证。
+ */
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "bsp/wg_dual_r5/wg_dual_r5_app.h"
+#include "comm/wg_cdnp_defs.h"
+#include "core/math_util.h"
+#include "tests/sim_pmsm.h"
+
+static int g_failures = 0;
+
+/**
+ * check_true() - 断言布尔条件为真，失败时打印错误并累加失败计数
+ * @cond: 断言条件表达式
+ * @msg: 断言描述字符串
+ */
+static void check_true(bool cond, const char *msg)
+{
+	if (!cond) {
+		fprintf(stderr, "FAIL: %s\n", msg);
+		g_failures++;
+	}
+}
+
+/**
+ * check_near() - 断言浮点测量值在目标容差范围内
+ * @actual: 实测值
+ * @expected: 期望值
+ * @tol: 允许绝对误差上限
+ * @msg: 断言描述字符串
+ */
+static void check_near(float actual, float expected, float tol, const char *msg)
+{
+	if (!isfinite(actual) || fabsf(actual - expected) > tol) {
+		fprintf(stderr, "FAIL: %s (actual=%.6f, expected=%.6f, tol=%.6f)\n", msg,
+			(double)actual, (double)expected, (double)tol);
+		g_failures++;
+	}
+}
+
+/**
+ * wrap_angle_err() - 计算两弧度角之间的最小有符号角差 [-pi, pi)
+ * @a: 实测角度 (rad)
+ * @b: 目标角度 (rad)
+ *
+ * Return: 折返后的角差 (rad)
+ */
+static float wrap_angle_err(float a, float b)
+{
+	float d = fmodf(a - b + 3.14159265f, 6.28318530f);
+
+	if (d < 0.0f)
+		d += 6.28318530f;
+	return d - 3.14159265f;
+}
+
+/* ==================== 1. 硬件安全、PWM、NTC、斜率与重构测试 ==================== */
+
+/**
+ * test_r5_safety_pwm_ntc_slopes() - 验证 W/V/U 比较值、34 点 NTC、可选电机 NTC 与 2/3 相重构
+ */
+static void test_r5_safety_pwm_ntc_slopes(void)
+{
+	bsp_wg_r5_board_t b;
+	bsp_wg_r5_port_t p;
+	bsp_wg_r5_slopes_t sl;
+	foc_pwm_duty_t d;
+	uint16_t cc[3] = {0, 0, 0};
+	float tc = 0.0f;
+	foc_hal_pwm_t pwm;
+	foc_hal_adc_t adc;
+	foc_abc_t iabc;
+	bsp_wg_r5_frame_t f;
+	int32_t ra, rb, rc;
+	uint32_t k;
+
+	/* 1. W/V/U 通道顺序与 [0.10, 0.90] 占空比保护 */
+	d.ta = FOC_R(0.80); /* U -> cc[2] */
+	d.tb = FOC_R(0.50); /* V -> cc[1] */
+	d.tc = FOC_R(0.20); /* W -> cc[0] */
+	check_true(bsp_wg_r5_pwm_counts(&d, 7200U, cc), "valid duty counts");
+	check_true(cc[0] == 1440U && cc[1] == 3600U && cc[2] == 5760U,
+		   "W/V/U compare order CH1=W CH2=V CH3=U");
+	d.ta = FOC_R(0.95);
+	check_true(!bsp_wg_r5_pwm_counts(&d, 7200U, cc), "reject duty > 0.90");
+	d.ta = FOC_R(0.05);
+	check_true(!bsp_wg_r5_pwm_counts(&d, 7200U, cc), "reject duty < 0.10");
+
+	/* 2. 板载 34 点 NTC 与电机 10k B3950 NTC */
+	check_true(bsp_wg_r5_board_ntc_c(2048U, &tc), "board NTC 25C code");
+	check_near(tc, 25.0f, 0.2f, "board NTC 25C value");
+	check_true(bsp_wg_r5_board_ntc_c(3981U, &tc), "board NTC -40C code");
+	check_near(tc, -40.0f, 0.2f, "board NTC -40C value");
+	check_true(!bsp_wg_r5_board_ntc_c(4095U, &tc), "board NTC open rejected");
+	check_true(!bsp_wg_r5_board_ntc_c(50U, &tc), "board NTC short rejected");
+	check_true(bsp_wg_r5_motor_ntc_c(2048U, &tc), "motor NTC 25C code");
+	check_near(tc, 25.0f, 0.2f, "motor NTC 25C value");
+
+	/* 3. 初始化、6 通道实测斜率与裸电机可选绕组 NTC */
+	bsp_wg_r5_sim_hw_reset();
+	p = bsp_wg_r5_default_port();
+	check_true(bsp_wg_r5_init(&b, &p, 7200U, 20000.0f, 3.3f), "board init ok");
+	sl.bus_ratio = 15.8f;
+	sl.mv_per_amp[0][0] = 49.5f;
+	sl.mv_per_amp[0][1] = 50.0f;
+	sl.mv_per_amp[0][2] = 50.5f;
+	sl.mv_per_amp[1][0] = 50.0f;
+	sl.mv_per_amp[1][1] = 50.0f;
+	sl.mv_per_amp[1][2] = 50.0f;
+	check_true(bsp_wg_r5_set_slopes(&b, &sl), "set valid DC slopes once");
+	check_true(!bsp_wg_r5_set_slopes(&b, &sl), "second slope write trips board");
+	check_true(b.error == BSP_WG_R5_ERR_BAD_BIND, "slope double-write error code");
+
+	/* 裸电机可选绕组 NTC 策略测试 */
+	check_true(bsp_wg_r5_init(&b, &p, 7200U, 20000.0f, 3.3f), "reinit board ok");
+	bsp_wg_r5_set_policy(&b, false, true);
+	/* bus=1897 (~24V), board NTC=2048 (25C), motor NTC=4095 (未接开路) -> 允许回退 25C */
+	check_true(bsp_wg_r5_housekeeping(&b, 1897U, 2048U, 2048U, 4095U, 4095U),
+		   "bare-motor housekeeping passes without motor NTC");
+	check_near(b.bus, 24.0f, 0.3f, "vbus ~ 24V");
+	check_near(b.axis[0].winding, 25.0f, 0.1f, "missing motor NTC fallback 25C");
+	/* 板载功率区过温 (code=455 -> 80C >= 75C) 必须依然跳闸 */
+	check_true(!bsp_wg_r5_housekeeping(&b, 1897U, 455U, 2048U, 4095U, 4095U),
+		   "board overtemp still trips even when motor NTC optional");
+	check_true(b.error == BSP_WG_R5_ERR_BAD_NTC, "board overtemp error code");
+
+	/* 4. 1024 帧零偏 + 2/3 相重构 + 禁 brake 跳闸 */
+	check_true(bsp_wg_r5_init(&b, &p, 7200U, 20000.0f, 3.3f), "reinit for 2/3 shunt");
+	bsp_wg_r5_set_policy(&b, false, true);
+	check_true(bsp_wg_r5_housekeeping(&b, 1897U, 2048U, 2048U, 2048U, 2048U), "hk ok");
+	adc = bsp_wg_r5_adc_hal(&b, BSP_WG_R5_AXIS_A);
+	pwm = bsp_wg_r5_pwm_hal(&b, BSP_WG_R5_AXIS_A);
+	for (k = 0U; k < BSP_WG_R5_MIN_ZERO_FRAMES; k++) {
+		f.index = k + 1U;
+		f.u = 2048U;
+		f.v = 2050U;
+		f.w = 2046U;
+		f.valid = BSP_WG_R5_UVW_OK;
+		check_true(bsp_wg_r5_push_frame(&b, BSP_WG_R5_AXIS_A, &f), "push zero frame");
+		check_true(adc.ops->read_currents_raw(adc.ctx, &ra, &rb, &rc) == FOC_OK,
+			   "read zero raw");
+	}
+	adc.ops->set_current_offsets(adc.ctx, 2048.0f, 2050.0f, 2046.0f);
+	check_true(b.axis[0].calibrated && b.error == BSP_WG_R5_OK, "1024-frame zero calib passed");
+
+	/* 2/3 相重构：仅 V/W 有效 (valid=6? 不，bit0=U, bit1=V, bit2=W -> V+W=6) */
+	f.index = BSP_WG_R5_MIN_ZERO_FRAMES + 1U;
+	f.u = 2048U; /* 忽略 */
+	f.v = 2110U; /* +60 cnt -> +0.9668 A */
+	f.w = 1986U; /* -60 cnt -> -0.9668 A */
+	f.valid = (uint8_t)(BSP_WG_R5_V_OK | BSP_WG_R5_W_OK);
+	check_true(bsp_wg_r5_push_frame(&b, BSP_WG_R5_AXIS_A, &f), "push 2-of-3 frame");
+	check_true(adc.ops->get_phase_currents(adc.ctx, 1U, &iabc) == FOC_OK,
+		   "reconstruct 2-of-3 phase currents");
+	check_near(FOC_TO_FLOAT(iabc.a) + FOC_TO_FLOAT(iabc.b) + FOC_TO_FLOAT(iabc.c), 0.0f, 1e-4f,
+		   "Kirchhoff ia+ib+ic == 0");
+	check_near(FOC_TO_FLOAT(iabc.b), 60.0f * b.axis[0].amp_per_count[1], 1e-3f,
+		   "non-inverted +SO -> +current");
+
+	/* 禁用 brake 触发跳闸 */
+	pwm.ops->set_brake(pwm.ctx);
+	check_true(b.error == BSP_WG_R5_ERR_BRAKE_UNSUPPORTED, "brake trips unsupported error");
+
+	/* CAN2 ES0003 错误锁死 */
+	check_true(bsp_wg_r5_init(&b, &p, 7200U, 20000.0f, 3.3f), "reinit for CAN2 lock");
+	bsp_wg_r5_on_can2_error_irq(&b);
+	check_true(b.can_locked && b.error == BSP_WG_R5_ERR_CAN_LOCKED, "CAN2 ES0003 error lock");
+}
+
+/* ==================== 2. 共享 ARM 单边沿双轴同步使能联锁测试 ==================== */
+
+/**
+ * test_r5_shared_arm_interlock() - 验证双轴同步武装仅发 1 次 PC9 ARM 脉冲且运行期禁二次授权
+ */
+static void test_r5_shared_arm_interlock(void)
+{
+	wg_dual_r5_app_t app;
+	wg_dual_r5_app_cfg_t cfg;
+	bsp_wg_r5_sim_hw_t *hw;
+	bsp_wg_r5_frame_t fa, fb;
+	uint32_t k;
+
+	bsp_wg_r5_sim_hw_reset();
+	wg_dual_r5_app_default_cfg(&cfg);
+	cfg.enable_flash = false;
+	check_true(wg_dual_r5_app_init(&app, &cfg) == FOC_OK, "dual app init for ARM test");
+	check_true(bsp_wg_r5_housekeeping(&app.board, 1897U, 2048U, 2048U, 4095U, 4095U),
+		   "dual hk ok");
+
+	/* 双轴同步完成 1024 帧零偏（同时注入有效编码器反馈） */
+	bsp_wg_r5_sim_set_sensor_raw(&app.board, BSP_WG_R5_AXIS_A, 1000U, true);
+	bsp_wg_r5_sim_set_sensor_raw(&app.board, BSP_WG_R5_AXIS_B, 2000U, true);
+	check_true(wg_dual_r5_app_start_zero_calib(&app, BSP_WG_R5_AXIS_A) == FOC_OK,
+		   "start axis A zero");
+	check_true(wg_dual_r5_app_start_zero_calib(&app, BSP_WG_R5_AXIS_B) == FOC_OK,
+		   "start axis B zero");
+	wg_dual_r5_app_medium_isr(&app);
+
+	for (k = 0U; k < BSP_WG_R5_MIN_ZERO_FRAMES; k++) {
+		fa.index = k + 1U;
+		fa.u = 2048U;
+		fa.v = 2048U;
+		fa.w = 2048U;
+		fa.valid = BSP_WG_R5_UVW_OK;
+		fb = fa;
+		check_true(wg_dual_r5_app_fast_isr(&app, BSP_WG_R5_AXIS_A, &fa), "zero fast A");
+		check_true(wg_dual_r5_app_fast_isr(&app, BSP_WG_R5_AXIS_B, &fb), "zero fast B");
+		if ((k % 20U) == 19U) {
+			(void)bsp_wg_r5_housekeeping(&app.board, 1897U, 2048U, 2048U, 4095U, 4095U);
+			wg_dual_r5_app_medium_isr(&app);
+		}
+	}
+	/* 零偏满 1024 帧后推进一次中环使状态机从 CALIB_OFFSET 切回 IDLE */
+	(void)bsp_wg_r5_housekeeping(&app.board, 1897U, 2048U, 2048U, 4095U, 4095U);
+	wg_dual_r5_app_medium_isr(&app);
+	check_true(app.board.axis[0].calibrated && app.board.axis[1].calibrated &&
+		       app.axis_app[0].motor.fsm.state == FOC_STATE_IDLE &&
+		       app.axis_app[1].motor.fsm.state == FOC_STATE_IDLE,
+		   "both axes calibrated and idle");
+
+	hw = bsp_wg_r5_sim_hw_state();
+	check_true(hw->arm_pulse_count == 0U, "no ARM pulse during zero calib");
+
+	/* 同步授权双轴并进入闭环，验证共享 PC9 仅产生唯一一次上升沿 */
+	(void)foc_set_mode(&app.axis_app[0].motor, FOC_MODE_TORQUE_IQ);
+	(void)foc_set_mode(&app.axis_app[1].motor, FOC_MODE_TORQUE_IQ);
+	check_true(wg_dual_r5_app_arm_and_enable(&app, BSP_WG_R5_AXIS_MASK_BOTH) == FOC_OK,
+		   "dual grant_once + enable");
+	wg_dual_r5_app_medium_isr(&app);
+
+	fa.index++;
+	fb.index++;
+	check_true(wg_dual_r5_app_fast_isr(&app, BSP_WG_R5_AXIS_A, &fa), "arm fast A (staged)");
+	check_true(hw->arm_pulse_count == 0U, "wait for peer axis before pulsing ARM");
+	check_true(wg_dual_r5_app_fast_isr(&app, BSP_WG_R5_AXIS_B, &fb), "arm fast B (fires ARM)");
+	check_true(hw->arm_pulse_count == 1U && hw->last_arm_mask == BSP_WG_R5_AXIS_MASK_BOTH,
+		   "EXACTLY ONE shared PC9 ARM pulse for both axes");
+	check_true(app.board.axis[0].running && app.board.axis[1].running, "both axes running");
+	check_true(!bsp_wg_r5_grant_once(&app.board, BSP_WG_R5_AXIS_MASK_A),
+		   "reject second grant while running");
+}
+
+/* ==================== 3. 五款 SPI 磁编解码与 ES0003 安全 ABZ 测试 ==================== */
+
+/**
+ * make_as5047p_word() - 构造带偶校验的 AS5047P 16 位测试字
+ * @angle_14b: 14 位原始角度
+ * @ef: 错误标志位
+ *
+ * Return: 16 位 AS5047P 帧字
+ */
+static uint16_t make_as5047p_word(uint16_t angle_14b, bool ef)
+{
+	uint16_t w = (uint16_t)((angle_14b & 0x3FFFU) | (ef ? 0x4000U : 0U));
+	uint16_t tmp = w;
+	uint8_t p = 0U;
+
+	while (tmp != 0U) {
+		p ^= (uint8_t)(tmp & 1U);
+		tmp >>= 1U;
+	}
+	if (p != 0U)
+		w |= 0x8000U;
+	return w;
+}
+
+/**
+ * test_r5_sensored_decoders() - 验证五款 SPI 磁编解码容错与 ES0003 防错向 ABZ 跨回绕展开
+ */
+static void test_r5_sensored_decoders(void)
+{
+	uint32_t raw = 0U;
+	uint16_t w;
+	uint8_t r03, r04, r05;
+	uint8_t crc_buf[5];
+	uint16_t saf;
+	bsp_wg_r5_sensor_t s;
+
+	/* AS5047P (14-bit) */
+	w = make_as5047p_word(12345U, false);
+	check_true(bsp_wg_r5_decode_as5047p(w, &raw) && raw == 12345U, "AS5047P valid decode");
+	check_true(!bsp_wg_r5_decode_as5047p((uint16_t)(w ^ 0x8000U), &raw),
+		   "AS5047P parity error rejected");
+	check_true(!bsp_wg_r5_decode_as5047p(make_as5047p_word(12345U, true), &raw),
+		   "AS5047P EF error rejected");
+
+	/* MT6816 (14-bit) */
+	{
+		uint16_t ang = 10000U;
+		uint16_t comb = (uint16_t)(ang << 2U);
+		uint16_t tmp = comb;
+		uint8_t p = 0U;
+
+		while (tmp != 0U) {
+			p ^= (uint8_t)(tmp & 1U);
+			tmp >>= 1U;
+		}
+		comb |= p;
+		r03 = (uint8_t)(comb >> 8U);
+		r04 = (uint8_t)(comb & 0xFFU);
+		check_true(bsp_wg_r5_decode_mt6816(r03, r04, &raw) && raw == ang,
+			   "MT6816 valid decode");
+		check_true(!bsp_wg_r5_decode_mt6816(r03, (uint8_t)(r04 | 0x02U), &raw),
+			   "MT6816 NO_MAG rejected");
+		check_true(!bsp_wg_r5_decode_mt6816(r03, (uint8_t)(r04 ^ 0x01U), &raw),
+			   "MT6816 parity error rejected");
+	}
+
+	/* MT6825 (18-bit) */
+	{
+		uint32_t ang18 = 200123U;
+		uint16_t hi16;
+		uint16_t tmp;
+		uint8_t p1 = 0U;
+		uint8_t p2 = 0U;
+		uint8_t lo6;
+
+		r03 = (uint8_t)((ang18 >> 10U) & 0xFFU);
+		r04 = (uint8_t)(((ang18 >> 4U) & 0x3FU) << 2U);
+		hi16 = (uint16_t)(((uint16_t)r03 << 8U) | r04);
+		tmp = hi16;
+		while (tmp != 0U) {
+			p1 ^= (uint8_t)(tmp & 1U);
+			tmp >>= 1U;
+		}
+		r04 |= p1;
+
+		r05 = (uint8_t)((ang18 & 0x0FU) << 4U);
+		lo6 = (uint8_t)(r05 >> 2U);
+		while (lo6 != 0U) {
+			p2 ^= (uint8_t)(lo6 & 1U);
+			lo6 >>= 1U;
+		}
+		r05 |= (uint8_t)(p2 << 2U);
+		check_true(bsp_wg_r5_decode_mt6825(r03, r04, r05, &raw) && raw == ang18,
+			   "MT6825 18-bit valid decode");
+		check_true(!bsp_wg_r5_decode_mt6825(r03, r04, (uint8_t)(r05 | 0x08U), &raw),
+			   "MT6825 OV_SPD rejected");
+		check_true(!bsp_wg_r5_decode_mt6825(r03, r04, (uint8_t)(r05 ^ 0x04U), &raw),
+			   "MT6825 PC2 parity error rejected");
+	}
+
+	/* MA730 (14-bit) */
+	check_true(bsp_wg_r5_decode_ma730((uint16_t)(9876U << 2U), &raw) && raw == 9876U,
+		   "MA730 14-bit decode");
+
+	/* TLE5014 (15-bit + SAE J1850 CRC-8) */
+	crc_buf[0] = 0x80U;
+	crc_buf[1] = 0x01U;
+	crc_buf[2] = (uint8_t)(21000U >> 8U);
+	crc_buf[3] = (uint8_t)(21000U & 0xFFU);
+	crc_buf[4] = 0xF0U;
+	saf = (uint16_t)(0xF000U | bsp_wg_r5_tle5014_crc8(crc_buf, 5U));
+	check_true(bsp_wg_r5_decode_tle5014(0x8001U, 21000U, saf, &raw) && raw == 21000U,
+		   "TLE5014 valid CRC-8 decode");
+	check_true(!bsp_wg_r5_decode_tle5014(0x8001U, 21000U, (uint16_t)(saf ^ 0x01U), &raw),
+		   "TLE5014 bad CRC rejected");
+
+	/* ES0003 安全 ABZ 正交编码器跨 16 位翻转正反转展开 */
+	memset(&s, 0, sizeof(s));
+	s.effective_cpr = 4000U;
+	check_true(bsp_wg_r5_abz_update(&s, 65530U) == (65530U % 4000U), "ABZ init mod");
+	{
+		uint32_t p0 = s.last_raw;
+		uint32_t p1 = bsp_wg_r5_abz_update(&s, 10U);	/* +16 步跨 65535->0 溢出 */
+		uint32_t p2 = bsp_wg_r5_abz_update(&s, 65530U); /* -16 步反向跨 0->65535 */
+
+		check_true(p1 == ((p0 + 16U) % 4000U), "ABZ forward 16-bit wrap exact");
+		check_true(p2 == p0, "ABZ reverse 16-bit wrap exact");
+	}
+}
+
+/* ==================== 4. 双轴独立 Flash A/B 乒乓存储与掉电回退测试 ==================== */
+
+/**
+ * test_r5_dual_axis_flash() - 验证双轴独立 A/B 乒乓写入、隔离性与掉电损坏自动回退
+ */
+static void test_r5_dual_axis_flash(void)
+{
+	foc_nv_storage_t st_a = bsp_wg_r5_flash_storage(BSP_WG_R5_AXIS_A);
+	foc_nv_storage_t st_b = bsp_wg_r5_flash_storage(BSP_WG_R5_AXIS_B);
+	foc_nv_params_t pa, pb, rd;
+	uint32_t seq = 0U;
+	uint8_t slot;
+
+	bsp_wg_r5_flash_sim_reset();
+	foc_param_set_defaults(&pa);
+	foc_param_set_defaults(&pb);
+	pa.pole_pairs = 7U;
+	pa.rs = 0.42f;
+	pb.pole_pairs = 11U;
+	pb.rs = 1.15f;
+
+	check_true(foc_param_save(&st_a, &pa) == FOC_OK, "Axis A save v1");
+	check_true(foc_param_save(&st_b, &pb) == FOC_OK, "Axis B save v1");
+	check_true(bsp_wg_r5_flash_active_slot(0U, &seq) == 0U && seq == 1U, "Axis A Slot0 seq=1");
+
+	/* 写入 Axis A v2 切至 Slot1，再模拟 Slot1 掉电写坏 -> 必须无缝回退至 v1 */
+	pa.rs = 0.55f;
+	check_true(foc_param_save(&st_a, &pa) == FOC_OK, "Axis A save v2");
+	slot = bsp_wg_r5_flash_active_slot(0U, &seq);
+	check_true(slot == 1U && seq == 2U, "Axis A ping-pong to Slot1 seq=2");
+
+	bsp_wg_r5_flash_sim_corrupt_slot(0U, 1U);
+	check_true(foc_param_load(&st_a, &rd) == FOC_OK, "Axis A fallback after slot1 corrupt");
+	check_near(rd.rs, 0.42f, 1e-4f, "Axis A recovered v1 Rs=0.42");
+
+	/* 确认 Axis B 独立槽位丝毫未受影响 */
+	check_true(foc_param_load(&st_b, &rd) == FOC_OK, "Axis B intact");
+	check_true(rd.pole_pairs == 11U, "Axis B pole_pairs=11");
+	check_near(rd.rs, 1.15f, 1e-4f, "Axis B Rs=1.15");
+}
+
+/* ==================== 5. 双轴共享总线路由器与 WG-CDNP v2 测试 ==================== */
+
+typedef struct {
+	uint8_t host_to_dev[1024];
+	size_t h2d_len;
+	size_t h2d_pos;
+	uint8_t dev_to_host[2048];
+	size_t d2h_len;
+} test_vbus_t;
+
+static size_t vbus_send(void *ctx, const uint8_t *data, size_t len)
+{
+	test_vbus_t *vb = (test_vbus_t *)ctx;
+	size_t space = sizeof(vb->dev_to_host) - vb->d2h_len;
+	size_t n = (len < space) ? len : space;
+
+	if (n > 0U) {
+		memcpy(&vb->dev_to_host[vb->d2h_len], data, n);
+		vb->d2h_len += n;
+	}
+	return n;
+}
+
+static size_t vbus_recv(void *ctx, uint8_t *buf, size_t max_len)
+{
+	test_vbus_t *vb = (test_vbus_t *)ctx;
+	size_t avail = vb->h2d_len - vb->h2d_pos;
+	size_t n = (avail < max_len) ? avail : max_len;
+
+	if (n > 0U) {
+		memcpy(buf, &vb->host_to_dev[vb->h2d_pos], n);
+		vb->h2d_pos += n;
+	}
+	return n;
+}
+
+static const foc_comm_ops_t k_vbus_ops = {.send = vbus_send, .recv = vbus_recv};
+
+static void vbus_push_kpcd_frame(test_vbus_t *vb, uint8_t src, uint8_t dst, uint8_t sport,
+				 uint8_t dport, const uint8_t *payload, size_t plen)
+{
+	uint8_t frame[KPCD_MAX_FRAME_LEN];
+	size_t body = 5U + plen;
+	uint16_t crc;
+
+	frame[0] = src;
+	frame[1] = dst;
+	frame[2] = (uint8_t)(plen + 2U);
+	frame[3] = sport;
+	frame[4] = dport;
+	if (payload != NULL && plen > 0U)
+		memcpy(&frame[5], payload, plen);
+	crc = foc_crc16_modbus(frame, body);
+	frame[body] = (uint8_t)(crc & 0xFFU);
+	frame[body + 1U] = (uint8_t)(crc >> 8U);
+	memcpy(&vb->host_to_dev[vb->h2d_len], frame, body + 2U);
+	vb->h2d_len += body + 2U;
+}
+
+/**
+ * test_r5_dual_mac_router_and_cdctl_pll() - 验证单物理总线双 MAC 分流、广播与 16 MHz CDCTL PLL
+ */
+static void test_r5_dual_mac_router_and_cdctl_pll(void)
+{
+	test_vbus_t vb;
+	wg_dual_r5_app_t app;
+	wg_dual_r5_app_cfg_t cfg;
+	uint32_t sys_5m;
+	bsp_wg_r5_cdctl_pll_t pll;
+	size_t pos;
+	bool saw_cap_a = false, saw_cap_b = false;
+	bool saw_info_a = false, saw_info_b = false;
+
+	/* 1. CDCTL01A 16 MHz 晶振直通与 5 Mbps PLL 求解验证 */
+	check_true(bsp_wg_r5_cdctl_sys_cal(115200UL) == BSP_WG_R5_CDCTL_OSC_HZ,
+		   "CDCTL 115200 uses direct 16MHz crystal");
+	sys_5m = bsp_wg_r5_cdctl_sys_cal(5000000UL);
+	pll = bsp_wg_r5_cdctl_pll_cal(BSP_WG_R5_CDCTL_OSC_HZ, sys_5m);
+	check_true(pll.freq >= 100000000UL && pll.freq <= 150000000UL,
+		   "CDCTL 16MHz PLL within 100..150 MHz");
+	check_true((pll.freq % 5000000UL) == 0UL, "CDCTL 16MHz PLL exact 5Mbps divider");
+
+	/* 2. 双 MAC 共享总线路由 + WG-CDNP v2 端口 0x10 能力发现 + 0xFF 广播发现 */
+	memset(&vb, 0, sizeof(vb));
+	bsp_wg_r5_sim_hw_reset();
+	wg_dual_r5_app_default_cfg(&cfg);
+	cfg.enable_flash = false;
+	cfg.comm.mode = BSP_WG_R5_BUS_CUSTOM;
+	cfg.comm.custom_phy.ctx = &vb;
+	cfg.comm.custom_phy.ops = &k_vbus_ops;
+	cfg.comm.mac_a = 0x01U;
+	cfg.comm.mac_b = 0x02U;
+	check_true(wg_dual_r5_app_init(&app, &cfg) == FOC_OK, "init app with custom router phy");
+
+	/* 依次发送 0x01 CAPABILITY、0x02 CAPABILITY、0xFF 广播 INFO */
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, WG_CDNP_PORT_CAPABILITY, NULL, 0U);
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x02U, 0x40U, WG_CDNP_PORT_CAPABILITY, NULL, 0U);
+	vbus_push_kpcd_frame(&vb, 0x00U, 0xFFU, 0x40U, KPCD_PORT_INFO, NULL, 0U);
+	wg_dual_r5_app_slow_loop(&app);
+
+	/* 解析回包，确认两轴各自独立响应且 hw_rev==0x0500, axis_count==2 */
+	pos = 0U;
+	while (pos + 5U <= vb.d2h_len) {
+		uint8_t src = vb.dev_to_host[pos];
+		uint8_t dlen = vb.dev_to_host[pos + 2U];
+		uint8_t sport = vb.dev_to_host[pos + 3U];
+		size_t flen = (size_t)dlen + 5U;
+		const uint8_t *pl = &vb.dev_to_host[pos + 5U];
+
+		check_true(pos + flen <= vb.d2h_len, "router reply frame intact");
+		if (sport == WG_CDNP_PORT_CAPABILITY && dlen == (2U + WG_CDNP_CAPABILITY_LEN)) {
+			uint8_t axes = pl[20];
+			uint16_t hw_rev = (uint16_t)pl[26] | (uint16_t)((uint16_t)pl[27] << 8U);
+
+			check_true(hw_rev == BSP_WG_R5_HW_REV && axes == 2U,
+				   "WG-CDNP capability reports R5 (0x0500) & 2 axes");
+			if (src == 0x01U)
+				saw_cap_a = true;
+			if (src == 0x02U)
+				saw_cap_b = true;
+		} else if (sport == KPCD_PORT_INFO) {
+			if (src == 0x01U && strstr((const char *)pl, "wg_dual_r5_A") != NULL)
+				saw_info_a = true;
+			if (src == 0x02U && strstr((const char *)pl, "wg_dual_r5_B") != NULL)
+				saw_info_b = true;
+		}
+		pos += flen;
+	}
+	check_true(saw_cap_a && saw_cap_b, "both MAC 0x01 and 0x02 answered WG-CDNP CAP");
+	check_true(saw_info_a && saw_info_b, "both axes answered 0xFF broadcast INFO");
+}
+
+/* ==================== 6. 端到端闭环有感参数辨识 + 重启重载闭环验证 ==================== */
+
+/**
+ * sim_step_r5_axis() - 将 sim_pmsm 物理仿真器与 WG Dual R5 20kHz/1kHz 中断闭环耦合推进 1 ms
+ * @app: R5 双轴应用实例
+ * @axis: 仿真轴索引（0/1）
+ * @sim: PMSM 物理模型指针
+ * @enc_dir_phys: 物理编码器安装方向 (+1 / -1)
+ * @elec_off_phys: 物理零点电角度偏移 (rad)
+ * @use_hall: true=注入 120° 开关霍尔电平, false=注入 14 位 SPI 磁编计数
+ * @frame_idx: 单调递增采样序号指针
+ */
+static void sim_step_r5_axis_ms(wg_dual_r5_app_t *app, uint8_t axis, sim_pmsm_t *sim,
+				int8_t enc_dir_phys, float elec_off_phys, bool use_hall,
+				uint32_t *frame_idx)
+{
+	const double dt_fast = 1.0 / 20000.0;
+	const bsp_wg_r5_sim_hw_t *hw = bsp_wg_r5_sim_hw_state();
+	int k;
+
+	/* 每毫秒刷新一次母线与板载 NTC 监视数据（裸电机不接电机 NTC=4095） */
+	(void)bsp_wg_r5_housekeeping(&app->board, 1897U, 2048U, 2048U, 4095U, 4095U);
+
+	for (k = 0; k < 20; k++) {
+		foc_abc_t i_abc;
+		bsp_wg_r5_frame_t f;
+		float inv_apc = 1.0f / app->board.axis[axis].amp_per_count[0];
+		double mech;
+		double cpr = (double)sim->cfg.encoder_cpr;
+
+		/* 从硬件影子 CCR1(W)/CCR2(V)/CCR3(U) 还原真实 PWM 占空比驱动物理电机 */
+		sim->pwm_enabled = hw->en_state[axis];
+		if (sim->pwm_enabled) {
+			sim->duty.ta =
+			    FOC_FROM_FLOAT((float)hw->staged_cc[axis][2] / (float)app->board.arr);
+			sim->duty.tb =
+			    FOC_FROM_FLOAT((float)hw->staged_cc[axis][1] / (float)app->board.arr);
+			sim->duty.tc =
+			    FOC_FROM_FLOAT((float)hw->staged_cc[axis][0] / (float)app->board.arr);
+		} else {
+			sim->duty.ta = FOC_HALF;
+			sim->duty.tb = FOC_HALF;
+			sim->duty.tc = FOC_HALF;
+		}
+		sim_pmsm_step(sim, dt_fast);
+
+		/* 生成 12 位量化三相电流帧（含 +-1 码微观热噪声，模拟真实 50 mV/A CSA） */
+		sim_pmsm_get_phase_currents(sim, &i_abc);
+		(*frame_idx)++;
+		f.index = *frame_idx;
+		{
+			int32_t jitter = (int32_t)((*frame_idx) % 3U) - 1;
+			int32_t cu =
+			    2048 + jitter + (int32_t)lroundf(FOC_TO_FLOAT(i_abc.a) * inv_apc);
+			int32_t cv =
+			    2048 - jitter + (int32_t)lroundf(FOC_TO_FLOAT(i_abc.b) * inv_apc);
+			int32_t cw = 2048 + (int32_t)lroundf(FOC_TO_FLOAT(i_abc.c) * inv_apc);
+
+			f.u = (uint16_t)cu;
+			f.v = (uint16_t)cv;
+			f.w = (uint16_t)cw;
+			f.valid = BSP_WG_R5_UVW_OK;
+		}
+
+		/* 生成物理有感反馈（SPI 磁编或 120° 开关霍尔） */
+		mech = sim->mech_angle;
+		if (!use_hall) {
+			/* 物理编码器读数：elec = dir * mech_raw * pp - elec_off => mech_raw = dir *
+			 * (mech + elec_off/pp) */
+			double raw_mech =
+			    (double)enc_dir_phys *
+			    (mech + (double)elec_off_phys / (double)sim->cfg.pole_pairs);
+			double norm = fmod(raw_mech, 6.28318530717958647692);
+
+			if (norm < 0.0)
+				norm += 6.28318530717958647692;
+			bsp_wg_r5_sim_set_sensor_raw(
+			    &app->board, axis,
+			    (uint32_t)(norm * cpr / 6.28318530717958647692) % sim->cfg.encoder_cpr,
+			    true);
+		} else {
+			/* 标准 120° 开关霍尔 6 扇区真值（带安装偏置 elec_off_phys） */
+			static const uint8_t k_hall_seq[6] = {5U, 1U, 3U, 2U, 6U, 4U};
+			double elec =
+			    fmod(mech * (double)sim->cfg.pole_pairs + (double)elec_off_phys,
+				 6.28318530717958647692);
+			int sec;
+
+			if (elec < 0.0)
+				elec += 6.28318530717958647692;
+			sec = (int)(elec / (6.28318530717958647692 / 6.0)) % 6;
+			bsp_wg_r5_sim_set_hall(&app->board, axis, k_hall_seq[sec], 0U);
+		}
+
+		bsp_wg_r5_sim_advance_us(50U);
+		(void)wg_dual_r5_app_fast_isr(app, axis, &f);
+	}
+
+	wg_dual_r5_app_medium_isr(app);
+	wg_dual_r5_app_slow_loop(app);
+}
+
+/**
+ * test_r5_sensored_spi_full_id_and_reboot() - 端到端一键有感参数辨识 + Flash 重启闭环调速验证
+ */
+static void test_r5_sensored_spi_full_id_and_reboot(void)
+{
+	wg_dual_r5_app_t app;
+	wg_dual_r5_app_cfg_t cfg;
+	wg_dual_r5_id_cfg_t id_cfg;
+	wg_dual_r5_id_result_t res;
+	sim_pmsm_cfg_t scfg;
+	sim_pmsm_t sim;
+	uint32_t frame_idx = 0U;
+	int ms;
+	char report[512];
+
+	/* 未知真实物理电机：7 极对、0.50 Ohm、0.45 mH、15 mWb (Kt=0.1575)、J=0.00035、B=0.00025 */
+	sim_pmsm_default_cfg(&scfg);
+	scfg.pole_pairs = 7U;
+	scfg.rs = 0.50;
+	scfg.ld = 0.00045;
+	scfg.lq = 0.00045;
+	scfg.flux_linkage = 0.015;
+	scfg.inertia_j = 0.00035;
+	scfg.friction_b = 0.00025;
+	scfg.v_bus = 24.0;
+	scfg.encoder_cpr = 16384U;
+	sim_pmsm_init(&sim, &scfg);
+
+	bsp_wg_r5_sim_hw_reset();
+	bsp_wg_r5_flash_sim_reset();
+	wg_dual_r5_app_default_cfg(&cfg);
+	cfg.peak_guard_a = 4.0f; /* 测试台电流守护 4 A */
+	cfg.init_pole_pairs[0] = 5U; /* 故意填错初始极对数 (5 != 7) 验证自动发现与复校！ */
+	cfg.require_motor_ntc = false;
+	cfg.rezero_on_disable = true; /* 启用最严格 R5 每次关管强制重测 1024 帧零偏模式 */
+	cfg.enable_flash = true;
+	check_true(wg_dual_r5_app_init(&app, &cfg) == FOC_OK, "init R5 app for full SPI ID");
+
+	/* 先喂 2 ms 空闲监视，随后一键启动有感全套参数辨识 */
+	for (ms = 0; ms < 2; ms++)
+		sim_step_r5_axis_ms(&app, BSP_WG_R5_AXIS_A, &sim, -1, 1.23f, false, &frame_idx);
+
+	wg_dual_r5_id_default_cfg(&id_cfg);
+	id_cfg.rs_test_current_a = 1.5f;
+	id_cfg.inertia_iq_amp_a = 1.0f;
+	id_cfg.auto_adopt_pole_pairs = true;
+	id_cfg.run_flux_id = true;
+	id_cfg.run_inertia_id = true;
+	id_cfg.save_to_flash = true;
+	check_true(wg_dual_r5_id_start(&app, BSP_WG_R5_AXIS_A, &id_cfg) == FOC_OK,
+		   "start one-click sensored ID");
+
+	for (ms = 0; ms < 14000; ms++) {
+		wg_dual_r5_id_stage_t st;
+
+		sim_step_r5_axis_ms(&app, BSP_WG_R5_AXIS_A, &sim, -1, 1.23f, false, &frame_idx);
+		st = wg_dual_r5_id_get_stage(&app, NULL);
+		if (st == WG_R5_ID_DONE || st == WG_R5_ID_FAILED)
+			break;
+	}
+
+	check_true(wg_dual_r5_id_get_stage(&app, NULL) == WG_R5_ID_DONE,
+		   "one-click SPI sensored ID completed (DONE)");
+	check_true(wg_dual_r5_id_get_result(&app, BSP_WG_R5_AXIS_A, &res), "fetch ID result");
+	check_true(res.valid && res.saved_to_flash, "ID valid and saved to AT32F435 Flash");
+	check_true(res.pole_pairs == 7U && res.detected_pole_pairs == 7U && res.pole_pairs_matched,
+		   "auto-discovered true pole_pairs=7 from wrong guess 5");
+	check_true(res.sensor_dir == -1, "auto-detected reversed encoder direction -1");
+	check_near(wrap_angle_err(res.elec_offset_rad, 1.23f), 0.0f, 0.10f,
+		   "elec_offset within 0.10 rad");
+	check_near(res.rs_ohm, 0.50f, 0.05f, "Rs within +-10% of 0.50 Ohm");
+	check_near(res.ld_h, 0.00045f, 0.00010f, "Ls within +-22% of 0.45 mH");
+	check_near(res.flux_linkage_wb, 0.015f, 0.0015f, "psi_f within +-10% of 15 mWb");
+	check_near(res.kt_nm_per_a, 0.1575f, 0.016f, "Kt within +-10% of 0.1575 Nm/A");
+	check_near(res.inertia_j, 0.00035f, 0.00007f, "Inertia J within +-20% of 0.00035");
+	check_near(res.adc_offset[0], 2048.0f, 2.0f, "ADC zero offset U ~ 2048");
+	check_true(wg_dual_r5_format_id_report(&res, report, sizeof(report)) > 120U &&
+		       strstr(report, "PASS") != NULL,
+		   "zero-printf ASCII ID report formatted");
+
+	/* 模拟断电重启：从 Flash 自动恢复全部参数（零手工配置），实测闭环调速 40 rad/s */
+	sim_pmsm_init(&sim, &scfg);
+	bsp_wg_r5_sim_hw_reset();
+	frame_idx = 0U;
+	cfg.init_pole_pairs[0] = 2U; /* 故意填错，确认完全以 Flash 持久化参数为准 */
+	check_true(wg_dual_r5_app_init(&app, &cfg) == FOC_OK, "cold-boot from saved Flash");
+	check_true(app.axis_app[0].motor.param.pole_pairs == 7U, "reloaded pole_pairs=7");
+	check_true(app.axis_app[0].encoder.cfg.direction == -1, "reloaded encoder_dir=-1");
+	check_true(!app.board.axis[0].calibrated,
+		   "Flash reload keeps calibrated=false until live 1024-frame zero check");
+
+	/* 上电快速 1024 帧零偏 -> 武装闭环 -> 速度 40 rad/s 跟踪验证 */
+	for (ms = 0; ms < 2; ms++)
+		sim_step_r5_axis_ms(&app, BSP_WG_R5_AXIS_A, &sim, -1, 1.23f, false, &frame_idx);
+	check_true(wg_dual_r5_app_start_zero_calib(&app, BSP_WG_R5_AXIS_A) == FOC_OK,
+		   "boot live zero calib");
+	for (ms = 0; ms < 80; ms++) {
+		sim_step_r5_axis_ms(&app, BSP_WG_R5_AXIS_A, &sim, -1, 1.23f, false, &frame_idx);
+		if (app.board.axis[0].calibrated &&
+		    app.axis_app[0].motor.fsm.state == FOC_STATE_IDLE)
+			break;
+	}
+	check_true(app.board.axis[0].calibrated, "boot live zero calib passed");
+
+	(void)foc_set_mode(&app.axis_app[0].motor, FOC_MODE_SPEED);
+	foc_set_target_speed(&app.axis_app[0].motor, FOC_R(40.0));
+	check_true(wg_dual_r5_app_arm_and_enable(&app, BSP_WG_R5_AXIS_MASK_A) == FOC_OK,
+		   "arm axis A after Flash reload");
+	for (ms = 0; ms < 2500; ms++)
+		sim_step_r5_axis_ms(&app, BSP_WG_R5_AXIS_A, &sim, -1, 1.23f, false, &frame_idx);
+	check_near((float)sim.mech_speed, 40.0f, 3.0f,
+		   "post-ID Flash-boot speed loop tracks 40 rad/s");
+}
+
+/* ==================== 7. 120° 开关霍尔 6 扇区自动学习与磁链辨识测试 ==================== */
+
+/**
+ * test_r5_digital_hall_learn_and_id() - 验证轴 B 120° 开关霍尔自动学习 6 扇区表与磁链辨识
+ */
+static void test_r5_digital_hall_learn_and_id(void)
+{
+	wg_dual_r5_app_t app;
+	wg_dual_r5_app_cfg_t cfg;
+	wg_dual_r5_id_cfg_t id_cfg;
+	wg_dual_r5_id_result_t res;
+	sim_pmsm_cfg_t scfg;
+	sim_pmsm_t sim;
+	uint32_t frame_idx = 0U;
+	int ms;
+
+	sim_pmsm_default_cfg(&scfg);
+	scfg.pole_pairs = 4U;
+	scfg.rs = 0.60;
+	scfg.ld = 0.0005;
+	scfg.lq = 0.0005;
+	scfg.flux_linkage = 0.018;
+	scfg.inertia_j = 0.0003;
+	scfg.friction_b = 0.0002;
+	scfg.v_bus = 24.0;
+	sim_pmsm_init(&sim, &scfg);
+
+	bsp_wg_r5_sim_hw_reset();
+	wg_dual_r5_app_default_cfg(&cfg);
+	cfg.enable_flash = false;
+	cfg.peak_guard_a = 4.0f;
+	cfg.init_pole_pairs[1] = 4U;
+	cfg.sensor[1].mode = BSP_WG_R5_FB_DIGITAL_HALL;
+	check_true(wg_dual_r5_app_init(&app, &cfg) == FOC_OK, "init R5 app with Axis B Hall120");
+
+	for (ms = 0; ms < 2; ms++)
+		sim_step_r5_axis_ms(&app, BSP_WG_R5_AXIS_B, &sim, 1, 0.70f, true, &frame_idx);
+
+	wg_dual_r5_id_default_cfg(&id_cfg);
+	id_cfg.rs_test_current_a = 1.5f;
+	id_cfg.run_flux_id = true;
+	id_cfg.run_inertia_id = false;
+	id_cfg.save_to_flash = false;
+	id_cfg.print_report = false;
+	check_true(wg_dual_r5_id_start(&app, BSP_WG_R5_AXIS_B, &id_cfg) == FOC_OK,
+		   "start Axis B Hall120 ID");
+
+	for (ms = 0; ms < 10000; ms++) {
+		wg_dual_r5_id_stage_t st;
+
+		sim_step_r5_axis_ms(&app, BSP_WG_R5_AXIS_B, &sim, 1, 0.70f, true, &frame_idx);
+		st = wg_dual_r5_id_get_stage(&app, NULL);
+		if (st == WG_R5_ID_DONE || st == WG_R5_ID_FAILED)
+			break;
+	}
+
+	check_true(wg_dual_r5_id_get_stage(&app, NULL) == WG_R5_ID_DONE,
+		   "Axis B Hall120 learn + flux ID completed");
+	check_true(wg_dual_r5_id_get_result(&app, BSP_WG_R5_AXIS_B, &res) && res.valid,
+		   "Axis B Hall120 ID result valid");
+	check_near(res.rs_ohm, 0.60f, 0.06f, "Hall axis Rs ~ 0.60 Ohm");
+	check_near(res.flux_linkage_wb, 0.018f, 0.0025f, "Hall axis psi_f ~ 18 mWb");
+}
+
+/**
+ * main() - 运行 WG Dual FOC R5 全部单元测试与有感参数辨识闭环仿真测试
+ *
+ * Return: 全部通过返回 0，否则返回 1
+ */
+int main(void)
+{
+	test_r5_safety_pwm_ntc_slopes();
+	test_r5_shared_arm_interlock();
+	test_r5_sensored_decoders();
+	test_r5_dual_axis_flash();
+	test_r5_dual_mac_router_and_cdctl_pll();
+	test_r5_sensored_spi_full_id_and_reboot();
+	test_r5_digital_hall_learn_and_id();
+
+	if (g_failures > 0) {
+		fprintf(stderr, "test_wg_dual_r5 FAILED with %d failure(s).\n", g_failures);
+		return 1;
+	}
+	printf("test_wg_dual_r5 PASSED (all 7 suites OK).\n");
+	return 0;
+}

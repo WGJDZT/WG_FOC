@@ -128,6 +128,19 @@ if(FOC_BUILD_BSP_TEMPLATE)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(wg_foc_bsp_cdfoc_v4 PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion)
     endif()
+    add_library(wg_foc_bsp_wg_dual_r5 STATIC
+        bsp/wg_dual_r5/bsp_wg_dual_r5_foc.c
+        bsp/wg_dual_r5/bsp_wg_dual_r5_comm.c
+        bsp/wg_dual_r5/bsp_wg_dual_r5_flash.c
+        bsp/wg_dual_r5/wg_dual_r5_app.c
+    )
+    target_include_directories(wg_foc_bsp_wg_dual_r5 PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/bsp/wg_dual_r5
+    )
+    target_link_libraries(wg_foc_bsp_wg_dual_r5 PUBLIC wg_foc_core)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(wg_foc_bsp_wg_dual_r5 PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion)
+    endif()
 endif()
 
 if(FOC_BUILD_TESTS)
@@ -168,4 +181,16 @@ if(FOC_BUILD_TESTS)
     )
     target_link_libraries(test_sensorless_calib PRIVATE wg_foc_core)
     add_test(NAME test_sensorless_calib COMMAND test_sensorless_calib)
+
+    if(TARGET wg_foc_bsp_wg_dual_r5)
+        add_executable(test_wg_dual_r5
+            tests/sim_pmsm.c
+            tests/test_wg_dual_r5.c
+        )
+        target_link_libraries(test_wg_dual_r5 PRIVATE wg_foc_bsp_wg_dual_r5 wg_foc_core)
+        if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(test_wg_dual_r5 PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion)
+        endif()
+        add_test(NAME test_wg_dual_r5 COMMAND test_wg_dual_r5)
+    endif()
 endif()
