@@ -686,9 +686,18 @@ void foc_protocol_poll(foc_protocol_t *proto)
 
 	if (proto->comm.ops == NULL || proto->comm.ops->recv == NULL)
 		return;
-	n = proto->comm.ops->recv(proto->comm.ctx, tmp, sizeof(tmp));
-	if (n > 0U)
-		foc_protocol_feed_bytes(proto, tmp, n);
+	{
+		uint8_t rounds;
+
+		for (rounds = 0U; rounds < 8U; rounds++) {
+			n = proto->comm.ops->recv(proto->comm.ctx, tmp, sizeof(tmp));
+			if (n == 0U)
+				break;
+			foc_protocol_feed_bytes(proto, tmp, n);
+			if (n < sizeof(tmp))
+				break;
+		}
+	}
 }
 
 /**

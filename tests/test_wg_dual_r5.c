@@ -1001,6 +1001,289 @@ static void test_r5_studio_bus_rpc_and_sync_arm(void)
 	check_true(saw_diag_ok, "port 0x13 DIAG reports R5 reg0=0 (OK), reg1=0x0F (all healthy)");
 }
 
+/* ==================== 9. CAN2 双轴 MIT 关节协议与 ES0003 永久锁死测试 ==================== */
+
+/**
+ * test_r5_can2_mit_and_es0003_lockout() - 验证 CAN2 MIT 使能门禁、阻抗控制、设零位与 ES0003 锁死
+ */
+static void test_r5_can2_mit_and_es0003_lockout(void)
+{
+	wg_dual_r5_app_t app;
+	wg_dual_r5_app_cfg_t cfg;
+	bsp_wg_r5_frame_t f0;
+	bsp_wg_r5_can_frame_t tx;
+	const bsp_wg_r5_sim_hw_t *hw = bsp_wg_r5_sim_hw_state();
+	static const uint8_t k_en[8] = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFCU};
+	static const uint8_t k_dis[8] = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFDU};
+	static const uint8_t k_zero[8] = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFEU};
+	uint8_t cmd_buf[8];
+	foc_can_mit_cmd_t cmd;
+	uint32_t k;
+
+	bsp_wg_r5_sim_hw_reset();
+	wg_dual_r5_app_default_cfg(&cfg);
+	cfg.enable_flash = false;
+	cfg.enable_can_mit = true;
+	check_true(wg_dual_r5_app_init(&app, &cfg) == FOC_OK, "init R5 app with CAN2 MIT enabled");
+	check_true(app.can.inited, "CAN2 MIT runtime initialized");
+
+	check_true(bsp_wg_r5_housekeeping(&app.board, 1897U, 2048U, 2048U, 4095U, 4095U),
+		   "CAN2 test housekeeping OK");
+	memset(&f0, 0, sizeof(f0));
+	f0.index = 1U;
+	f0.u = 2048U;
+	f0.v = 2048U;
+	f0.w = 2048U;
+	f0.valid = BSP_WG_R5_UVW_OK;
+	bsp_wg_r5_sim_set_sensor_raw(&app.board, 0U, 2048U, true);
+	bsp_wg_r5_sim_set_sensor_raw(&app.board, 1U, 4096U, true);
+	check_true(wg_dual_r5_app_fast_isr(&app, 0U, &f0), "CAN2 idle frame A");
+
+	/* 1. 未零偏前收到 MIT ENABLE -> R5 联锁必须拒绝使能且回传故障反馈帧 */
+	check_true(bsp_wg_r5_can_push_rx(&app.can, BSP_WG_R5_CAN_DEFAULT_ID_A, k_en, 8U),
+		   "push MIT ENABLE before zero calib");
+	wg_dual_r5_app_slow_loop(&app);
+	check_true(app.can.grant_denies == 1U && hw->arm_pulse_count == 0U &&
+		       !app.board.axis[0].running,
+		   "CAN2 MIT ENABLE safely denied before 1024-frame zero calib");
+	check_true(bsp_wg_r5_can_sim_pop_tx(&app.can, &tx) && tx.data[0] == 0x01U &&
+		       tx.data[7] != 0U,
+		   "CAN2 MIT denied feedback carries motor_id=1 and non-zero status");
+
+	/* 2. 完成轴 A 1024 帧静态零偏后，发送 MIT ENABLE + SET_ZERO + 阻抗控制帧 */
+	check_true(wg_dual_r5_app_start_zero_calib(&app, 0U) == FOC_OK, "start zero A for CAN2");
+	wg_dual_r5_app_medium_isr(&app);
+	for (k = 0U; k < BSP_WG_R5_MIN_ZERO_FRAMES + 4U; k++) {
+		if ((k % 20U) == 0U)
+			(void)bsp_wg_r5_housekeeping(&app.board, 1897U, 2048U, 2048U, 4095U, 4095U);
+		f0.index++;
+		check_true(wg_dual_r5_app_fast_isr(&app, 0U, &f0), "zero frame A for CAN2");
+		if ((k % 20U) == 19U)
+			wg_dual_r5_app_medium_isr(&app);
+	}
+	wg_dual_r5_app_medium_isr(&app);
+	check_true(app.board.axis[0].calibrated, "Axis A zero calibrated for CAN2");
+
+	check_true(bsp_wg_r5_can_push_rx(&app.can, BSP_WG_R5_CAN_DEFAULT_ID_A, k_en, 8U),
+		   "push MIT ENABLE after zero calib");
+	wg_dual_r5_app_slow_loop(&app);
+	wg_dual_r5_app_medium_isr(&app);
+	f0.index++;
+	check_true(wg_dual_r5_app_fast_isr(&app, 0U, &f0), "running frame A after CAN2 ENABLE");
+	check_true(app.board.axis[0].running && hw->arm_pulse_count == 1U,
+		   "CAN2 MIT ENABLE armed Axis A via single PC9 edge");
+	check_true(bsp_wg_r5_can_sim_pop_tx(&app.can, &tx) && tx.data[0] == 0x01U &&
+		       tx.data[7] == 0U,
+		   "CAN2 MIT ENABLE feedback reports healthy status");
+
+	check_true(bsp_wg_r5_can_push_rx(&app.can, BSP_WG_R5_CAN_DEFAULT_ID_A, k_zero, 8U),
+		   "push MIT SET_ZERO");
+	cmd.pos_rad = 1.5f;
+	cmd.vel_rad_s = 0.0f;
+	cmd.kp_nm_rad = 20.0f;
+	cmd.kd_nm_s_rad = 0.5f;
+	cmd.torque_ff_nm = 0.1f;
+	foc_can_mit_pack_cmd(&app.can.cfg.mit[0], &cmd, cmd_buf);
+	check_true(bsp_wg_r5_can_push_rx(&app.can, BSP_WG_R5_CAN_DEFAULT_ID_A, cmd_buf, 8U),
+		   "push MIT impedance control frame");
+	wg_dual_r5_app_slow_loop(&app);
+	check_true(app.axis_app[0].motor.mode == FOC_MODE_IMPEDANCE,
+		   "CAN2 MIT control frame switched Axis A to IMPEDANCE mode");
+	check_true(bsp_wg_r5_can_sim_pop_tx(&app.can, &tx) &&
+		       bsp_wg_r5_can_sim_pop_tx(&app.can, &tx),
+		   "CAN2 MIT emitted feedback frames for SET_ZERO and CONTROL");
+
+	check_true(bsp_wg_r5_can_push_rx(&app.can, BSP_WG_R5_CAN_DEFAULT_ID_A, k_dis, 8U),
+		   "push MIT DISABLE");
+	wg_dual_r5_app_slow_loop(&app);
+	wg_dual_r5_app_medium_isr(&app);
+	f0.index++;
+	check_true(wg_dual_r5_app_fast_isr(&app, 0U, &f0), "fast ISR executes MIT DISABLE");
+	check_true(!app.board.axis[0].running, "CAN2 MIT DISABLE stopped Axis A");
+	while (bsp_wg_r5_can_sim_pop_tx(&app.can, &tx))
+		;
+
+	/* 3. ES0003 CAN2 错误中断锁死后，后续一切 MIT 帧必须被丢弃且绝不再发包 */
+	bsp_wg_r5_on_can2_error_irq(&app.board);
+	check_true(app.board.can_locked && app.board.error == BSP_WG_R5_ERR_CAN_LOCKED,
+		   "ES0003 error IRQ latched can_locked");
+	check_true(bsp_wg_r5_can_push_rx(&app.can, BSP_WG_R5_CAN_DEFAULT_ID_A, k_en, 8U),
+		   "queue MIT frame after ES0003 lockout");
+	wg_dual_r5_app_slow_loop(&app);
+	check_true(!bsp_wg_r5_can_sim_pop_tx(&app.can, &tx) && app.can.rx_drops >= 1U,
+		   "locked CAN2 silently drops RX frames and emits zero TX frames");
+}
+
+/* ==================== 10. 端口 0x08 IAP 在线烧录与安全分区/运行态保护测试 ==================== */
+
+/**
+ * test_r5_port08_iap_and_protection() - 验证 0x08 IAP 擦写读/CRC16、Boot/NV
+ * 保护、运行态拦截与软复位
+ */
+static void test_r5_port08_iap_and_protection(void)
+{
+	test_vbus_t vb;
+	wg_dual_r5_app_t app;
+	wg_dual_r5_app_cfg_t cfg;
+	bsp_wg_r5_slopes_t slopes;
+	bsp_wg_r5_frame_t f0;
+	uint8_t img[64];
+	uint8_t pl[80];
+	uint16_t expected_crc;
+	uint16_t got_crc = 0U;
+	uint8_t status_byte = 0xFFU;
+	uint32_t k;
+	size_t pos;
+	bool saw_read_match = false;
+	bool saw_crc_match = false;
+
+	memset(&vb, 0, sizeof(vb));
+	bsp_wg_r5_sim_hw_reset();
+	bsp_wg_r5_flash_sim_reset();
+	wg_dual_r5_app_default_cfg(&cfg);
+	cfg.enable_flash = true;
+	cfg.comm.mode = BSP_WG_R5_BUS_CUSTOM;
+	cfg.comm.custom_phy.ctx = &vb;
+	cfg.comm.custom_phy.ops = &k_vbus_ops;
+	check_true(wg_dual_r5_app_init(&app, &cfg) == FOC_OK, "init R5 app for 0x08 IAP test");
+
+	/* 验证顶层斜率注入封装接口 */
+	for (k = 0U; k < 3U; k++) {
+		slopes.mv_per_amp[0][k] = 50.2f;
+		slopes.mv_per_amp[1][k] = 49.8f;
+	}
+	slopes.bus_ratio = 15.72f;
+	check_true(wg_dual_r5_app_apply_slopes(&app, &slopes),
+		   "wg_dual_r5_app_apply_slopes accepted valid 6ch calibration");
+
+	for (k = 0U; k < sizeof(img); k++)
+		img[k] = (uint8_t)(0xA5U ^ (k * 7U));
+	expected_crc = kpcd_crc16(img, sizeof(img));
+
+	/* 1. 尝试擦除 Bootloader (0x08000000) 与双轴 NV 参数区 (0x080FC000) -> 必须全部拒绝 */
+	pl[0] = KPCD_IAP_CMD_ERASE;
+	kpcd_wr_u32(&pl[1], BSP_WG_R5_BOOT_BASE);
+	kpcd_wr_u32(&pl[5], 2048UL);
+	vb.d2h_len = 0U;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, KPCD_PORT_IAP, pl, 9U);
+	wg_dual_r5_app_slow_loop(&app);
+	check_true(vb.d2h_len >= 6U && vb.dev_to_host[5] == 1U,
+		   "0x08 IAP rejects erasing protected BOOT region");
+
+	kpcd_wr_u32(&pl[1], BSP_WG_R5_NV_BASE);
+	vb.d2h_len = 0U;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, KPCD_PORT_IAP, pl, 9U);
+	wg_dual_r5_app_slow_loop(&app);
+	check_true(vb.d2h_len >= 6U && vb.dev_to_host[5] == 1U,
+		   "0x08 IAP rejects erasing protected 16KB NV_PARAM region");
+
+	/* 2. 在合法 APP 区 (0x08008000) 执行 擦除 -> 写入 -> 回读 -> CRC16 校验 */
+	kpcd_wr_u32(&pl[1], BSP_WG_R5_APP_BASE);
+	kpcd_wr_u32(&pl[5], 4096UL);
+	vb.d2h_len = 0U;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, KPCD_PORT_IAP, pl, 9U);
+	wg_dual_r5_app_slow_loop(&app);
+	check_true(vb.d2h_len >= 6U && vb.dev_to_host[5] == 0U,
+		   "0x08 IAP erase in APP region succeeded");
+
+	pl[0] = KPCD_IAP_CMD_WRITE;
+	kpcd_wr_u32(&pl[1], BSP_WG_R5_APP_BASE);
+	memcpy(&pl[5], img, sizeof(img));
+	vb.d2h_len = 0U;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, KPCD_PORT_IAP, pl, 5U + sizeof(img));
+	wg_dual_r5_app_slow_loop(&app);
+	check_true(vb.d2h_len >= 6U && vb.dev_to_host[5] == 0U,
+		   "0x08 IAP write 64 bytes into APP region succeeded");
+
+	pl[0] = KPCD_IAP_CMD_READ;
+	kpcd_wr_u32(&pl[1], BSP_WG_R5_APP_BASE);
+	pl[5] = (uint8_t)sizeof(img);
+	vb.d2h_len = 0U;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, KPCD_PORT_IAP, pl, 6U);
+	wg_dual_r5_app_slow_loop(&app);
+	pos = 0U;
+	while (pos + 5U <= vb.d2h_len) {
+		uint8_t dlen = vb.dev_to_host[pos + 2U];
+		uint8_t sport = vb.dev_to_host[pos + 3U];
+		const uint8_t *rpl = &vb.dev_to_host[pos + 5U];
+
+		if (sport == KPCD_PORT_IAP && dlen == (uint8_t)(3U + sizeof(img)) && rpl[0] == 0U &&
+		    memcmp(&rpl[1], img, sizeof(img)) == 0)
+			saw_read_match = true;
+		pos += (size_t)dlen + 5U;
+	}
+	check_true(saw_read_match, "0x08 IAP read-back matches programmed firmware bytes");
+
+	pl[0] = KPCD_IAP_CMD_CAL_CRC;
+	kpcd_wr_u32(&pl[1], BSP_WG_R5_APP_BASE);
+	kpcd_wr_u32(&pl[5], (uint32_t)sizeof(img));
+	vb.d2h_len = 0U;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, KPCD_PORT_IAP, pl, 9U);
+	wg_dual_r5_app_slow_loop(&app);
+	pos = 0U;
+	while (pos + 5U <= vb.d2h_len) {
+		uint8_t dlen = vb.dev_to_host[pos + 2U];
+		uint8_t sport = vb.dev_to_host[pos + 3U];
+		const uint8_t *rpl = &vb.dev_to_host[pos + 5U];
+
+		if (sport == KPCD_PORT_IAP && dlen == 5U && rpl[0] == 0U) {
+			got_crc = kpcd_rd_u16(&rpl[1]);
+			if (got_crc == expected_crc)
+				saw_crc_match = true;
+		}
+		pos += (size_t)dlen + 5U;
+	}
+	check_true(saw_crc_match, "0x08 IAP streaming CRC16 matches expected digest");
+
+	/* 3. 轴运行期间尝试 0x08 IAP 擦除 -> 必须被安全拒绝；写 DO_REBOOT=1 后自动关管并记录请求 */
+	check_true(bsp_wg_r5_housekeeping(&app.board, 1897U, 2048U, 2048U, 4095U, 4095U),
+		   "IAP running-guard housekeeping OK");
+	memset(&f0, 0, sizeof(f0));
+	f0.index = 1U;
+	f0.u = 2048U;
+	f0.v = 2048U;
+	f0.w = 2048U;
+	f0.valid = BSP_WG_R5_UVW_OK;
+	bsp_wg_r5_sim_set_sensor_raw(&app.board, 0U, 100U, true);
+	check_true(wg_dual_r5_app_start_zero_calib(&app, 0U) == FOC_OK, "zero A for IAP guard");
+	wg_dual_r5_app_medium_isr(&app);
+	for (k = 0U; k < BSP_WG_R5_MIN_ZERO_FRAMES + 4U; k++) {
+		if ((k % 20U) == 0U)
+			(void)bsp_wg_r5_housekeeping(&app.board, 1897U, 2048U, 2048U, 4095U, 4095U);
+		f0.index++;
+		check_true(wg_dual_r5_app_fast_isr(&app, 0U, &f0), "zero frame A for IAP guard");
+		if ((k % 20U) == 19U)
+			wg_dual_r5_app_medium_isr(&app);
+	}
+	wg_dual_r5_app_medium_isr(&app);
+	check_true(wg_dual_r5_app_arm_and_enable(&app, BSP_WG_R5_AXIS_MASK_A) == FOC_OK,
+		   "arm Axis A for IAP running-guard test");
+	wg_dual_r5_app_medium_isr(&app);
+	f0.index++;
+	check_true(wg_dual_r5_app_fast_isr(&app, 0U, &f0), "running frame A for IAP guard");
+	check_true(app.board.axis[0].running, "Axis A running before IAP erase attempt");
+
+	pl[0] = KPCD_IAP_CMD_ERASE;
+	kpcd_wr_u32(&pl[1], BSP_WG_R5_APP_BASE);
+	kpcd_wr_u32(&pl[5], 2048UL);
+	vb.d2h_len = 0U;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, KPCD_PORT_IAP, pl, 9U);
+	wg_dual_r5_app_slow_loop(&app);
+	if (vb.d2h_len >= 6U)
+		status_byte = vb.dev_to_host[5];
+	check_true(status_byte == 1U, "0x08 IAP erase blocked while motor axis is running");
+
+	/* 写 DO_REBOOT=1 (进 Bootloader) 须立即关管并记录 last_reboot_req=1 */
+	pl[0] = KPCD_REG_CMD_WRITE;
+	kpcd_wr_u16(&pl[1], KPCD_REG_DO_REBOOT);
+	pl[3] = 1U;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, KPCD_PORT_REG, pl, 4U);
+	wg_dual_r5_app_slow_loop(&app);
+	wg_dual_r5_app_medium_isr(&app);
+	check_true(!app.board.axis[0].running && app.last_reboot_req == 1U,
+		   "DO_REBOOT safely inhibited power stage and latched mode=1");
+}
+
 /**
  * main() - 运行 WG Dual FOC R5 全部单元测试与有感参数辨识闭环仿真测试
  *
@@ -1016,11 +1299,13 @@ int main(void)
 	test_r5_sensored_spi_full_id_and_reboot();
 	test_r5_digital_hall_learn_and_id();
 	test_r5_studio_bus_rpc_and_sync_arm();
+	test_r5_can2_mit_and_es0003_lockout();
+	test_r5_port08_iap_and_protection();
 
 	if (g_failures > 0) {
 		fprintf(stderr, "test_wg_dual_r5 FAILED with %d failure(s).\n", g_failures);
 		return 1;
 	}
-	printf("test_wg_dual_r5 PASSED (all 8 suites OK).\n");
+	printf("test_wg_dual_r5 PASSED (all 10 suites OK).\n");
 	return 0;
 }

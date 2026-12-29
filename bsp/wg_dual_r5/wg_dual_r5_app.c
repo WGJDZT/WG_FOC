@@ -8,6 +8,10 @@
 #include <math.h>
 #include <string.h>
 
+#ifdef WG_FOC_USE_AT32F435_HAL
+#include "at32f435_437.h"
+#endif
+
 /* ==================== 1. 零 stdio 轻量化辨识报告文本格式化 ==================== */
 
 /**
@@ -297,6 +301,106 @@ static void r5_kpcd_on_encoder_cali(void *ctx)
 	mask = (uint8_t)(1U << hc->axis);
 	if (bsp_wg_r5_grant_once(&hc->app->board, mask))
 		(void)foc_app_start_encoder_calib(&hc->app->axis_app[hc->axis]);
+}
+
+/**
+ * r5_iap_is_safe_to_modify() - 校验当前整板是否允许执行 0x08 IAP Flash 擦除或编程
+ * @app: R5 顶层应用指针
+ *
+ * 严禁在任意轴运行、已获 ARM 授权或正在执行参数辨识期间擦写内部 Flash。
+ *
+ * Return: 双轴均处于安全停机态返回 true，否则返回 false
+ */
+static bool r5_iap_is_safe_to_modify(const wg_dual_r5_app_t *app)
+{
+	if (app == NULL)
+		return false;
+	if (app->board.axis[0].running || app->board.axis[1].running || app->board.requested != 0U)
+		return false;
+	if (app->id.stage != WG_R5_ID_IDLE && app->id.stage != WG_R5_ID_DONE &&
+	    app->id.stage != WG_R5_ID_FAILED)
+		return false;
+	return true;
+}
+
+/**
+ * r5_kpcd_flash_erase() - 端口 0x08 IAP Flash 擦除钩子（拒绝运行中擦除并保护 Boot/NV 区）
+ * @ctx: r5_axis_hook_ctx_t 指针
+ * @addr: 目标起始物理地址
+ * @len: 擦除字节长度
+ *
+ * Return: 成功返回 FOC_OK，运行中返回 FOC_ERR_BUSY，地址越界返回 FOC_ERR_INVALID_ARG
+ */
+static foc_err_t r5_kpcd_flash_erase(void *ctx, uint32_t addr, uint32_t len)
+{
+	const r5_axis_hook_ctx_t *hc = (const r5_axis_hook_ctx_t *)ctx;
+
+	if (hc == NULL || hc->app == NULL)
+		return FOC_ERR_INVALID_ARG;
+	if (!r5_iap_is_safe_to_modify(hc->app))
+		return FOC_ERR_BUSY;
+	return bsp_wg_r5_iap_erase(addr, len);
+}
+
+/**
+ * r5_kpcd_flash_write() - 端口 0x08 IAP Flash 编程钩子（拒绝运行中写入并回读校验）
+ * @ctx: r5_axis_hook_ctx_t 指针
+ * @addr: 目标起始物理地址
+ * @data: 待写入固件字节指针
+ * @len: 写入字节长度
+ *
+ * Return: 成功返回 FOC_OK，运行中返回 FOC_ERR_BUSY，其余为 Flash 错误码
+ */
+static foc_err_t r5_kpcd_flash_write(void *ctx, uint32_t addr, const uint8_t *data, size_t len)
+{
+	const r5_axis_hook_ctx_t *hc = (const r5_axis_hook_ctx_t *)ctx;
+
+	if (hc == NULL || hc->app == NULL)
+		return FOC_ERR_INVALID_ARG;
+	if (!r5_iap_is_safe_to_modify(hc->app))
+		return FOC_ERR_BUSY;
+	return bsp_wg_r5_iap_write(addr, data, len);
+}
+
+/**
+ * r5_kpcd_flash_read() - 端口 0x08 IAP Flash 读取与流式 CRC16 校验钩子
+ * @ctx: r5_axis_hook_ctx_t 指针
+ * @addr: 目标起始物理地址
+ * @data: 输出缓冲区指针
+ * @len: 读取字节长度
+ *
+ * Return: 成功返回 FOC_OK，地址越界返回 FOC_ERR_INVALID_ARG
+ */
+static foc_err_t r5_kpcd_flash_read(void *ctx, uint32_t addr, uint8_t *data, size_t len)
+{
+	(void)ctx;
+	return bsp_wg_r5_iap_read(addr, data, len);
+}
+
+/**
+ * r5_kpcd_on_reboot() - 响应 KPCD DO_REBOOT 软复位回调：先安全关断双轴功率级再触发 MCU 复位
+ * @ctx: r5_axis_hook_ctx_t 指针
+ * @mode: 复位模式（1=进 Bootloader, 2=重进 APP）
+ */
+static void r5_kpcd_on_reboot(void *ctx, uint8_t mode)
+{
+	const r5_axis_hook_ctx_t *hc = (const r5_axis_hook_ctx_t *)ctx;
+	uint8_t i;
+
+	if (hc == NULL || hc->app == NULL)
+		return;
+	wg_dual_r5_app_disable(hc->app, BSP_WG_R5_AXIS_MASK_BOTH);
+	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
+		foc_motor_t *m = &hc->app->axis_app[i].motor;
+
+		if (m->hal_pwm.ops != NULL && m->hal_pwm.ops->enable_output != NULL)
+			m->hal_pwm.ops->enable_output(m->hal_pwm.ctx, false);
+	}
+	hc->app->last_reboot_req = mode;
+#ifdef WG_FOC_USE_AT32F435_HAL
+	__DSB();
+	NVIC_SystemReset();
+#endif
 }
 
 /**
@@ -641,7 +745,9 @@ void wg_dual_r5_app_default_cfg(wg_dual_r5_app_cfg_t *cfg)
 	cfg->link_fatal_fault = true;
 	cfg->enable_flash = true;
 	cfg->auto_grant_from_bus = true;
+	cfg->enable_can_mit = false;
 	bsp_wg_r5_comm_default_cfg(&cfg->comm);
+	bsp_wg_r5_can_default_cfg(&cfg->can);
 	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
 		cfg->init_pole_pairs[i] = 7U;
 		cfg->sensor[i].mode = BSP_WG_R5_FB_SPI_ENCODER;
@@ -695,6 +801,14 @@ foc_err_t wg_dual_r5_app_init(wg_dual_r5_app_t *app, const wg_dual_r5_app_cfg_t 
 	if (err != FOC_OK) {
 		bsp_wg_r5_set_leds(false, true);
 		return err;
+	}
+
+	if (local_cfg.enable_can_mit) {
+		err = bsp_wg_r5_can_init(&app->can, &local_cfg.can);
+		if (err != FOC_OK) {
+			bsp_wg_r5_set_leds(false, true);
+			return err;
+		}
 	}
 
 	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
@@ -777,7 +891,11 @@ foc_err_t wg_dual_r5_app_init(wg_dual_r5_app_t *app, const wg_dual_r5_app_cfg_t 
 
 		memset(&k_hooks, 0, sizeof(k_hooks));
 		k_hooks.ctx = &s_axis_hook_ctx[i];
+		k_hooks.flash_erase = r5_kpcd_flash_erase;
+		k_hooks.flash_write = r5_kpcd_flash_write;
+		k_hooks.flash_read = r5_kpcd_flash_read;
 		k_hooks.on_save_conf = r5_kpcd_on_save_conf;
+		k_hooks.on_reboot = r5_kpcd_on_reboot;
 		k_hooks.on_encoder_cali = r5_kpcd_on_encoder_cali;
 		k_hooks.on_bus_cfg_changed = r5_kpcd_on_bus_cfg_changed;
 		foc_protocol_set_hooks(&app->axis_app[i].proto, &k_hooks);
@@ -807,6 +925,20 @@ foc_err_t wg_dual_r5_app_init(wg_dual_r5_app_t *app, const wg_dual_r5_app_cfg_t 
 			    local_cfg.link_fatal_fault, false);
 	bsp_wg_r5_set_leds(true, false);
 	return FOC_OK;
+}
+
+/**
+ * wg_dual_r5_app_apply_slopes() - 在首次采样前一次性写入单板实测 6 通道电流斜率与母线分压比
+ * @app: R5 顶层应用指针
+ * @measured: 单板实测斜率结构体指针（来自 Studio 或 fit_slopes.py 拟合结果）
+ *
+ * Return: 校验通过并锁定返回 true，超限或已开始采样返回 false
+ */
+bool wg_dual_r5_app_apply_slopes(wg_dual_r5_app_t *app, const bsp_wg_r5_slopes_t *measured)
+{
+	if (app == NULL || measured == NULL)
+		return false;
+	return bsp_wg_r5_set_slopes(&app->board, measured);
 }
 
 /**
@@ -1603,10 +1735,16 @@ void wg_dual_r5_app_slow_loop(wg_dual_r5_app_t *app)
 	r5_try_auto_grant_from_bus(app);
 	app->bus_poll_active = false;
 
-	/* 3. 推进一键有感参数辨识状态机 */
+	/* 3. 若启用 CAN2 MIT 关节协议，处理双轴阻抗控制与使能/失能/设零指令并回传反馈帧 */
+	if (app->cfg.enable_can_mit) {
+		(void)bsp_wg_r5_can_poll(&app->can, &app->board, &app->axis_app[0].motor,
+					 &app->axis_app[1].motor);
+	}
+
+	/* 4. 推进一键有感参数辨识状态机 */
 	r5_id_step_poll(app);
 
-	/* 4. 刷新板载绿/红指示灯 */
+	/* 5. 刷新板载绿/红指示灯 */
 	faulted = (app->board.error != BSP_WG_R5_OK) ||
 		  (foc_fault_get_latched(&app->axis_app[0].motor.fault) != FOC_FAULT_NONE) ||
 		  (foc_fault_get_latched(&app->axis_app[1].motor.fault) != FOC_FAULT_NONE);

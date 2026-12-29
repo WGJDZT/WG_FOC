@@ -131,8 +131,10 @@ if(FOC_BUILD_BSP_TEMPLATE)
     add_library(wg_foc_bsp_wg_dual_r5 STATIC
         bsp/wg_dual_r5/bsp_wg_dual_r5_foc.c
         bsp/wg_dual_r5/bsp_wg_dual_r5_comm.c
+        bsp/wg_dual_r5/bsp_wg_dual_r5_can.c
         bsp/wg_dual_r5/bsp_wg_dual_r5_flash.c
         bsp/wg_dual_r5/wg_dual_r5_app.c
+        bsp/wg_dual_r5/wg_dual_r5_main_example.c
     )
     target_include_directories(wg_foc_bsp_wg_dual_r5 PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/bsp/wg_dual_r5
@@ -192,5 +194,16 @@ if(FOC_BUILD_TESTS)
             target_compile_options(test_wg_dual_r5 PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion)
         endif()
         add_test(NAME test_wg_dual_r5 COMMAND test_wg_dual_r5)
+
+        if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+            add_executable(wg_dual_r5_hil_bridge
+                tests/sim_pmsm.c
+                tools/wg_dual_r5_hil_bridge.c
+            )
+            target_link_libraries(wg_dual_r5_hil_bridge PRIVATE wg_foc_bsp_wg_dual_r5 wg_foc_core)
+            if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+                target_compile_options(wg_dual_r5_hil_bridge PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion)
+            endif()
+        endif()
     endif()
 endif()

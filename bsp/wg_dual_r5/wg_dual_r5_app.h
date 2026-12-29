@@ -24,6 +24,7 @@
 
 #include "app/dual_motor.h"
 #include "app/motor_app.h"
+#include "bsp_wg_dual_r5_can.h"
 #include "bsp_wg_dual_r5_cfg.h"
 #include "bsp_wg_dual_r5_comm.h"
 #include "bsp_wg_dual_r5_flash.h"
@@ -54,9 +55,11 @@ typedef struct {
 	bool enable_flash;	/* true=启用双轴独立 AT32F435 A/B 乒乓 Flash 掉电存储 */
 	bool auto_grant_from_bus; /* true=总线 KPCD/SYNC 请求使能时自动校验就绪并执行单次 PC9 ARM
 				     授权 */
+	bool enable_can_mit; /* true=启用 CAN2 (PB12/PB13) 双轴 MIT 关节协议路由 */
 	uint8_t init_pole_pairs[2]; /* 初始极对数（未知时可填 7 并开启 auto_adopt_pole_pairs） */
 	bsp_wg_r5_sensor_cfg_t sensor[2]; /* 轴 A/B 有感反馈配置 */
 	bsp_wg_r5_comm_cfg_t comm; /* 物理总线（USB-C/CDCTL01A/USART3）与双轴 MAC 配置 */
+	bsp_wg_r5_can_cfg_t can;   /* CAN2 双轴 MIT 配置（enable_can_mit==true 时启用） */
 } wg_dual_r5_app_cfg_t;
 
 /* 一键有感参数辨识流程配置 */
@@ -170,12 +173,14 @@ typedef struct {
 	wg_dual_r5_app_cfg_t cfg;
 	bsp_wg_r5_board_t board;
 	bsp_wg_r5_bus_router_t router;
+	bsp_wg_r5_can_t can;
 	foc_app_t axis_app[BSP_WG_R5_AXIS_COUNT];
 	foc_dual_motor_t dual;
 	foc_hall_t hall[BSP_WG_R5_AXIS_COUNT];
 	wg_dual_r5_id_ctx_t id;
 	wg_dual_r5_id_result_t last_id[BSP_WG_R5_AXIS_COUNT];
 	uint16_t last_isr_us[BSP_WG_R5_AXIS_COUNT];
+	uint8_t last_reboot_req; /* 最近一次 KPCD DO_REBOOT 请求模式（1=BL, 2=APP） */
 	volatile bool bus_poll_active; /* 总线协议帧分发期间暂缓 IDLE->RUNNING 中环切换，避免双轴
 					  SYNC 拆分为两次 ARM */
 } wg_dual_r5_app_t;
@@ -185,8 +190,11 @@ typedef struct {
 /* 填充 R5 双轴默认配置（优先有感 AS5047P SPI 磁编 + USB-C USART6 + 双轴 Flash） */
 void wg_dual_r5_app_default_cfg(wg_dual_r5_app_cfg_t *cfg);
 
-/* 初始化整板硬件抽象、双轴控制器、有感反馈、Flash 恢复与双 MAC 协议栈 */
+/* 初始化整板硬件抽象、双轴控制器、有感反馈、Flash 恢复、双 MAC 协议栈与可选 CAN2 MIT */
 foc_err_t wg_dual_r5_app_init(wg_dual_r5_app_t *app, const wg_dual_r5_app_cfg_t *cfg);
+
+/* 在首次采样前一次性应用单板实测 6 通道电流斜率与母线分压比 */
+bool wg_dual_r5_app_apply_slopes(wg_dual_r5_app_t *app, const bsp_wg_r5_slopes_t *measured);
 
 /* 20 kHz 单轴快环中断入口（挂接 ADC123 抢占完成回调，自动测量 ISR 耗时并维护 R5 联锁） */
 bool wg_dual_r5_app_fast_isr(wg_dual_r5_app_t *app, uint8_t axis, const bsp_wg_r5_frame_t *frame);
@@ -194,7 +202,7 @@ bool wg_dual_r5_app_fast_isr(wg_dual_r5_app_t *app, uint8_t axis, const bsp_wg_r
 /* 1 kHz 双轴中环定时入口（外环控制、霍尔学习采样、磁链/惯量步进与母线总电流汇总） */
 void wg_dual_r5_app_medium_isr(wg_dual_r5_app_t *app);
 
-/* 主循环慢环入口（双 MAC 总线路由、KPCD/WG-CDNP 协议、参数辨识状态机与指示灯刷新） */
+/* 主循环慢环入口（双 MAC 总线路由、KPCD/WG-CDNP 协议、CAN2 MIT、参数辨识状态机与指示灯刷新） */
 void wg_dual_r5_app_slow_loop(wg_dual_r5_app_t *app);
 
 /* 独立安全使能辅助：校验就绪、执行单次 PC9 ARM 授权并切入闭环 RUNNING（支持单轴或双轴同步） */

@@ -29,15 +29,17 @@ static r5_flash_axis_ctx_t s_axis_ctx[2] = {{0U}, {1U}};
 
 #ifndef WG_FOC_USE_AT32F435_HAL
 static uint8_t s_sim_flash[2][2][BSP_WG_R5_FLASH_SLOT_SIZE];
+static uint8_t s_sim_iap[BSP_WG_R5_IAP_SIM_SIZE];
 static bool s_sim_inited = false;
 
 /**
- * r5_flash_sim_ensure_init() - 首次访问时将 PC 模拟 Flash 4 个槽位初始化为全 0xFF 擦除态
+ * r5_flash_sim_ensure_init() - 首次访问时将 PC 模拟 Flash 4 槽与 IAP 区域初始化为全 0xFF 擦除态
  */
 static void r5_flash_sim_ensure_init(void)
 {
 	if (!s_sim_inited) {
 		memset(s_sim_flash, 0xFF, sizeof(s_sim_flash));
+		memset(s_sim_iap, 0xFF, sizeof(s_sim_iap));
 		s_sim_inited = true;
 	}
 }
@@ -326,13 +328,157 @@ uint8_t bsp_wg_r5_flash_active_slot(uint8_t axis, uint32_t *seq_out)
 	return r5_flash_select_active(axis & 1U, 0U, seq_out);
 }
 
+/**
+ * r5_iap_range_valid() - 校验 IAP 目标区间是否严格落在主应用区 [APP_BASE, NV_BASE) 内
+ * @addr: 起始物理地址
+ * @len: 字节长度
+ *
+ * 严格禁止越界擦写 0x08000000..0x08007FFF Bootloader 区与 0x080FC000..0x080FFFFF 双轴参数区。
+ *
+ * Return: 区间合法返回 true，越界或整数溢出返回 false
+ */
+static bool r5_iap_range_valid(uint32_t addr, uint32_t len)
+{
+	uint32_t end_addr;
+	uint32_t max_end;
+
+	if (len == 0UL)
+		return false;
+	end_addr = addr + len;
+	if (end_addr < addr)
+		return false;
+#ifdef WG_FOC_USE_AT32F435_HAL
+	max_end = BSP_WG_R5_NV_BASE;
+#else
+	max_end = BSP_WG_R5_APP_BASE + BSP_WG_R5_IAP_SIM_SIZE;
+	if (max_end > BSP_WG_R5_NV_BASE)
+		max_end = BSP_WG_R5_NV_BASE;
+#endif
+	return (addr >= BSP_WG_R5_APP_BASE && end_addr <= max_end);
+}
+
+/**
+ * bsp_wg_r5_iap_erase() - 按 2 KB 扇区安全擦除主应用区内的 IAP 目标范围
+ * @addr: 起始物理地址（须落在 [BSP_WG_R5_APP_BASE, BSP_WG_R5_NV_BASE) 内）
+ * @len: 待擦除字节长度
+ *
+ * Return: 成功返回 FOC_OK，越界/保护区返回 FOC_ERR_INVALID_ARG，硬件失败返回 FOC_ERR_FAULT
+ */
+foc_err_t bsp_wg_r5_iap_erase(uint32_t addr, uint32_t len)
+{
+	if (!r5_iap_range_valid(addr, len))
+		return FOC_ERR_INVALID_ARG;
+
+#ifdef WG_FOC_USE_AT32F435_HAL
+	{
+		uint32_t sector_mask = (uint32_t)(BSP_WG_R5_FLASH_SECTOR_SIZE - 1U);
+		uint32_t cur = addr & ~sector_mask;
+		uint32_t end = addr + len;
+
+		if (cur < BSP_WG_R5_APP_BASE || end > BSP_WG_R5_NV_BASE)
+			return FOC_ERR_INVALID_ARG;
+		flash_unlock();
+		while (cur < end) {
+			if (flash_sector_erase(cur) != FLASH_OPERATE_DONE) {
+				flash_lock();
+				return FOC_ERR_FAULT;
+			}
+			cur += (uint32_t)BSP_WG_R5_FLASH_SECTOR_SIZE;
+		}
+		flash_lock();
+		return FOC_OK;
+	}
+#else
+	{
+		uint32_t sector_mask = (uint32_t)(BSP_WG_R5_FLASH_SECTOR_SIZE - 1U);
+		uint32_t off_start = (addr - BSP_WG_R5_APP_BASE) & ~sector_mask;
+		uint32_t off_end = ((addr - BSP_WG_R5_APP_BASE) + len + sector_mask) & ~sector_mask;
+
+		r5_flash_sim_ensure_init();
+		if (off_end > BSP_WG_R5_IAP_SIM_SIZE)
+			off_end = BSP_WG_R5_IAP_SIM_SIZE;
+		memset(&s_sim_iap[off_start], 0xFF, (size_t)(off_end - off_start));
+		return FOC_OK;
+	}
+#endif
+}
+
+/**
+ * bsp_wg_r5_iap_write() - 向主应用区执行 32 位字编程并立即回读校验
+ * @addr: 目标起始物理地址（须 4 字节对齐且位于 APP 分区内）
+ * @data: 待写入固件字节指针
+ * @len: 字节数
+ *
+ * Return: 写入且回读一致返回 FOC_OK，越界返回 FOC_ERR_INVALID_ARG，硬件或校验失败返回错误码
+ */
+foc_err_t bsp_wg_r5_iap_write(uint32_t addr, const uint8_t *data, size_t len)
+{
+	if (data == NULL || len == 0U || (addr & 3UL) != 0UL ||
+	    !r5_iap_range_valid(addr, (uint32_t)len))
+		return FOC_ERR_INVALID_ARG;
+
+#ifdef WG_FOC_USE_AT32F435_HAL
+	{
+		size_t off = 0U;
+
+		flash_unlock();
+		while (off < len) {
+			uint32_t word = 0xFFFFFFFFUL;
+			size_t chunk = (len - off >= 4U) ? 4U : (len - off);
+
+			memcpy(&word, data + off, chunk);
+			if (flash_word_program(addr + (uint32_t)off, word) != FLASH_OPERATE_DONE) {
+				flash_lock();
+				return FOC_ERR_FAULT;
+			}
+			off += 4U;
+		}
+		flash_lock();
+		return (memcmp((const void *)(uintptr_t)addr, data, len) == 0) ? FOC_OK
+									       : FOC_ERR_CRC;
+	}
+#else
+	{
+		uint32_t off = addr - BSP_WG_R5_APP_BASE;
+
+		r5_flash_sim_ensure_init();
+		memcpy(&s_sim_iap[off], data, len);
+		return FOC_OK;
+	}
+#endif
+}
+
+/**
+ * bsp_wg_r5_iap_read() - 从主应用区读取字节流（供端口 0x08 读取与流式 CRC16 校验使用）
+ * @addr: 目标起始物理地址
+ * @data: 输出缓冲区指针
+ * @len: 读取字节数
+ *
+ * Return: 读取成功返回 FOC_OK，地址越界返回 FOC_ERR_INVALID_ARG
+ */
+foc_err_t bsp_wg_r5_iap_read(uint32_t addr, uint8_t *data, size_t len)
+{
+	if (data == NULL || len == 0U || !r5_iap_range_valid(addr, (uint32_t)len))
+		return FOC_ERR_INVALID_ARG;
+
+#ifdef WG_FOC_USE_AT32F435_HAL
+	memcpy(data, (const void *)(uintptr_t)addr, len);
+	return FOC_OK;
+#else
+	r5_flash_sim_ensure_init();
+	memcpy(data, &s_sim_iap[addr - BSP_WG_R5_APP_BASE], len);
+	return FOC_OK;
+#endif
+}
+
 #ifndef WG_FOC_USE_AT32F435_HAL
 /**
- * bsp_wg_r5_flash_sim_reset() - 重置 PC 仿真双轴 4 槽 Flash 为全 0xFF 擦除态
+ * bsp_wg_r5_flash_sim_reset() - 重置 PC 仿真双轴 4 槽 Flash 与 64 KB IAP 模拟区为全 0xFF 擦除态
  */
 void bsp_wg_r5_flash_sim_reset(void)
 {
 	memset(s_sim_flash, 0xFF, sizeof(s_sim_flash));
+	memset(s_sim_iap, 0xFF, sizeof(s_sim_iap));
 	s_sim_inited = true;
 }
 

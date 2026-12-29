@@ -447,16 +447,21 @@ static void r5_gpio_cfg(gpio_type *port, uint32_t pin, uint32_t mode, uint32_t m
  */
 static void r5_hw_inhibit(void *ctx, uint8_t axis)
 {
+	uint16_t half_arr = (uint16_t)(BSP_WG_R5_PWM_ARR / 2U);
+
 	(void)ctx;
 	if (axis == BSP_WG_R5_AXIS_A) {
 		GPIOC->clr = R5_BIT(BSP_WG_R5_A_EN_PIN);
 		__DSB();
 		GPIOC->clr = R5_ARM_MASK;
-		tmr_counter_enable(TMR4, FALSE);
+		/* 保持 TMR4 与主定时器 TMR1 持续相位锁定，仅切换 GPIO 强拉低并预装 50% 零矢量 */
 		r5_gpio_cfg(GPIOB, BSP_WG_R5_A_PW_PIN, 1U, 0U);
 		r5_gpio_cfg(GPIOB, BSP_WG_R5_A_PV_PIN, 1U, 0U);
 		r5_gpio_cfg(GPIOB, BSP_WG_R5_A_PU_PIN, 1U, 0U);
 		GPIOB->clr = R5_A_PWM_MASK;
+		TMR4->c1dt = half_arr;
+		TMR4->c2dt = half_arr;
+		TMR4->c3dt = half_arr;
 	} else {
 		GPIOC->clr = R5_BIT(BSP_WG_R5_B_EN_PIN);
 		__DSB();
@@ -466,6 +471,9 @@ static void r5_hw_inhibit(void *ctx, uint8_t axis)
 		r5_gpio_cfg(GPIOA, BSP_WG_R5_B_PV_PIN, 1U, 0U);
 		r5_gpio_cfg(GPIOA, BSP_WG_R5_B_PU_PIN, 1U, 0U);
 		GPIOA->clr = R5_B_PWM_MASK;
+		TMR1->c1dt = half_arr;
+		TMR1->c2dt = half_arr;
+		TMR1->c3dt = half_arr;
 	}
 }
 
@@ -2345,6 +2353,10 @@ bool bsp_wg_r5_hw_platform_init(void)
 	tmr_output_channel_buffer_enable(TMR4, TMR_SELECT_CHANNEL_2, TRUE);
 	tmr_output_channel_buffer_enable(TMR4, TMR_SELECT_CHANNEL_3, TRUE);
 
+	/* 配置 TMR1 CH4 内部比较通道（不复用外部 PA11，仅产生内部 CC4 事件触发 ADC1 抢占转换） */
+	tmr_output_channel_config(TMR1, TMR_SELECT_CHANNEL_4, &oc_cfg);
+	tmr_output_channel_buffer_enable(TMR1, TMR_SELECT_CHANNEL_4, TRUE);
+
 	/* TMR1 主触发同步 TMR4 (IS0) 并以 CH4 内部比较事件触发 ADC1 抢占转换 */
 	tmr_primary_mode_select(TMR1, TMR_PRIMARY_SEL_ENABLE);
 	tmr_trigger_input_select(TMR4, TMR_SUB_INPUT_SEL_IS0);
@@ -2357,10 +2369,123 @@ bool bsp_wg_r5_hw_platform_init(void)
 	TMR4->c2dt = BSP_WG_R5_PWM_ARR / 2U;
 	TMR4->c3dt = BSP_WG_R5_PWM_ARR / 2U;
 	adc_preempt_conversion_trigger_set(ADC1, ADC_PREEMPT_TRIG_TMR1CH4, TRUE);
+	adc_flag_clear(ADC1, ADC_PCCE_FLAG);
+	adc_interrupt_enable(ADC1, ADC_PCCE_INT, TRUE);
 	tmr_counter_enable(TMR1, TRUE);
 	return true;
 #else
 	bsp_wg_r5_sim_hw_reset();
+	return true;
+#endif
+}
+
+/**
+ * bsp_wg_r5_hw_read_preempt_frames() - 从 ADC1/ADC2/ADC3 抢占结果寄存器读取双轴同步电流帧
+ * @frame_a: 轴 A 采样帧输出指针（可为 NULL）
+ * @frame_b: 轴 B 采样帧输出指针（可为 NULL）
+ *
+ * 在 ADC1_2_3_IRQHandler 中确认 ADC1 PCCE 标志后调用：
+ *  - Rank 1 (pdt1): ADC1=PA2(A_SU), ADC2=PA1(A_SV), ADC3=PA0(A_SW)
+ *  - Rank 2 (pdt2): ADC1=PA5(B_SU), ADC2=PA4(B_SV), ADC3=PA3(B_SW)
+ *
+ * Return: 读到有效新抢占转换结果返回 true，无标志或参数错误返回 false
+ */
+bool bsp_wg_r5_hw_read_preempt_frames(bsp_wg_r5_frame_t *frame_a, bsp_wg_r5_frame_t *frame_b)
+{
+	static uint32_t s_frame_seq = 0U;
+
+#ifdef WG_FOC_USE_AT32F435_HAL
+	if (!adc_flag_get(ADC1, ADC_PCCE_FLAG))
+		return false;
+	adc_flag_clear(ADC1, ADC_PCCE_FLAG);
+	s_frame_seq++;
+	if (frame_a != NULL) {
+		frame_a->index = s_frame_seq;
+		frame_a->u = (uint16_t)(ADC1->pdt1 & 0x0FFFU);
+		frame_a->v = (uint16_t)(ADC2->pdt1 & 0x0FFFU);
+		frame_a->w = (uint16_t)(ADC3->pdt1 & 0x0FFFU);
+		frame_a->valid = BSP_WG_R5_UVW_OK;
+	}
+	if (frame_b != NULL) {
+		frame_b->index = s_frame_seq;
+		frame_b->u = (uint16_t)(ADC1->pdt2 & 0x0FFFU);
+		frame_b->v = (uint16_t)(ADC2->pdt2 & 0x0FFFU);
+		frame_b->w = (uint16_t)(ADC3->pdt2 & 0x0FFFU);
+		frame_b->valid = BSP_WG_R5_UVW_OK;
+	}
+	return true;
+#else
+	s_frame_seq++;
+	if (frame_a != NULL) {
+		frame_a->index = s_frame_seq;
+		frame_a->u = 2048U;
+		frame_a->v = 2048U;
+		frame_a->w = 2048U;
+		frame_a->valid = BSP_WG_R5_UVW_OK;
+	}
+	if (frame_b != NULL) {
+		frame_b->index = s_frame_seq;
+		frame_b->u = 2048U;
+		frame_b->v = 2048U;
+		frame_b->w = 2048U;
+		frame_b->valid = BSP_WG_R5_UVW_OK;
+	}
+	return true;
+#endif
+}
+
+#ifdef WG_FOC_USE_AT32F435_HAL
+/**
+ * r5_hw_adc1_read_ordinary() - 轮询采样 ADC1 单路普通通道（640.5 周期，带超时保护）
+ * @ch: ADC1 通道号
+ * @raw_out: 12 位原始码输出指针
+ *
+ * Return: 采样完成返回 true，超时返回 false
+ */
+static bool r5_hw_adc1_read_ordinary(uint8_t ch, uint16_t *raw_out)
+{
+	uint32_t timeout = 40000U;
+
+	adc_ordinary_channel_set(ADC1, ch, 1U, ADC_SAMPLETIME_640_5);
+	adc_flag_clear(ADC1, ADC_OCCE_FLAG);
+	adc_ordinary_software_trigger_enable(ADC1, TRUE);
+	while (!adc_flag_get(ADC1, ADC_OCCE_FLAG)) {
+		if (--timeout == 0U)
+			return false;
+	}
+	*raw_out = (uint16_t)(adc_ordinary_conversion_data_get(ADC1) & 0x0FFFU);
+	return true;
+}
+#endif
+
+/**
+ * bsp_wg_r5_hw_read_housekeeping_raw() - 采集母线电压与四路板载/电机 NTC 的 ADC1 原始码
+ * @bus_raw: 母线 VDC (PC2/CH12) 输出指针
+ * @ntc_a_raw: 轴 A 功率板 NTC (PC3/CH13) 输出指针
+ * @ntc_b_raw: 轴 B 功率板 NTC (PA6/CH6) 输出指针
+ * @motor_a_raw: 轴 A 电机绕组 NTC (PC0/CH10) 输出指针
+ * @motor_b_raw: 轴 B 电机绕组 NTC (PC1/CH11) 输出指针
+ *
+ * Return: 全部通道采样成功返回 true，否则返回 false
+ */
+bool bsp_wg_r5_hw_read_housekeeping_raw(uint16_t *bus_raw, uint16_t *ntc_a_raw, uint16_t *ntc_b_raw,
+					uint16_t *motor_a_raw, uint16_t *motor_b_raw)
+{
+	if (bus_raw == NULL || ntc_a_raw == NULL || ntc_b_raw == NULL || motor_a_raw == NULL ||
+	    motor_b_raw == NULL)
+		return false;
+#ifdef WG_FOC_USE_AT32F435_HAL
+	return r5_hw_adc1_read_ordinary(BSP_WG_R5_VDC_CH, bus_raw) &&
+	       r5_hw_adc1_read_ordinary(BSP_WG_R5_A_NTC_CH, ntc_a_raw) &&
+	       r5_hw_adc1_read_ordinary(BSP_WG_R5_B_NTC_CH, ntc_b_raw) &&
+	       r5_hw_adc1_read_ordinary(BSP_WG_R5_A_MNTC_CH, motor_a_raw) &&
+	       r5_hw_adc1_read_ordinary(BSP_WG_R5_B_MNTC_CH, motor_b_raw);
+#else
+	*bus_raw = 1897U;
+	*ntc_a_raw = 2048U;
+	*ntc_b_raw = 2048U;
+	*motor_a_raw = 2048U;
+	*motor_b_raw = 2048U;
 	return true;
 #endif
 }

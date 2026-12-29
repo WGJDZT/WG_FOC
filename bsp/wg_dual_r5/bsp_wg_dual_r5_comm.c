@@ -649,6 +649,7 @@ foc_err_t bsp_wg_r5_router_init(bsp_wg_r5_bus_router_t *r, const bsp_wg_r5_comm_
 		usart_init(USART6, local_cfg.baud_l, USART_DATA_8BITS, USART_STOP_1_BIT);
 		usart_transmitter_enable(USART6, TRUE);
 		usart_receiver_enable(USART6, TRUE);
+		usart_interrupt_enable(USART6, USART_RDBF_INT, TRUE);
 		usart_enable(USART6, TRUE);
 		r5c_gpio_cfg(GPIOA, BSP_WG_R5_USB_TX_PIN, 2U, BSP_WG_R5_USB_UART_MUX);
 		r5c_gpio_cfg(GPIOA, BSP_WG_R5_USB_RX_PIN, 2U, BSP_WG_R5_USB_UART_MUX);
@@ -665,6 +666,7 @@ foc_err_t bsp_wg_r5_router_init(bsp_wg_r5_bus_router_t *r, const bsp_wg_r5_comm_
 		usart_init(USART3, local_cfg.baud_l, USART_DATA_8BITS, USART_STOP_1_BIT);
 		usart_transmitter_enable(USART3, TRUE);
 		usart_receiver_enable(USART3, TRUE);
+		usart_interrupt_enable(USART3, USART_RDBF_INT, TRUE);
 		usart_enable(USART3, TRUE);
 		r5c_gpio_cfg(GPIOB, BSP_WG_R5_CD_SCK_PIN, 2U, BSP_WG_R5_RS485_UART_MUX);
 		r5c_gpio_cfg(GPIOB, BSP_WG_R5_CD_CS_PIN, 2U, BSP_WG_R5_RS485_UART_MUX);

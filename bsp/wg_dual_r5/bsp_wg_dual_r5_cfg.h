@@ -443,6 +443,13 @@ bsp_wg_r5_port_t bsp_wg_r5_default_port(void);
 /* 在 AT32F435 上执行板级硬件初始化：时钟(144/288MHz)、安全停机 GPIO、TMR1/4、ADC123 与 DWT */
 bool bsp_wg_r5_hw_platform_init(void);
 
+/* 读取 ADC1/2/3 三路抢占同步采样双轴原始帧（在 ADC1_2_3_IRQHandler 中调用） */
+bool bsp_wg_r5_hw_read_preempt_frames(bsp_wg_r5_frame_t *frame_a, bsp_wg_r5_frame_t *frame_b);
+
+/* 轮询 ADC1 普通通道采集母线电压与四路 NTC 原始 12 位码（建议 100 Hz 慢环调用） */
+bool bsp_wg_r5_hw_read_housekeeping_raw(uint16_t *bus_raw, uint16_t *ntc_a_raw, uint16_t *ntc_b_raw,
+					uint16_t *motor_a_raw, uint16_t *motor_b_raw);
+
 /* 板载指示灯 (PB1=LED_G, PB2=LED_R) 与 J4.4 时序探针 (PA15=SCOPE_OUT) 控制 */
 void bsp_wg_r5_set_leds(bool green_on, bool red_on);
 void bsp_wg_r5_scope_out(bool high);
