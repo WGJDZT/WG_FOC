@@ -441,7 +441,27 @@ static void r5_gpio_cfg(gpio_type *port, uint32_t pin, uint32_t mode, uint32_t m
 }
 
 /**
- * r5_hw_inhibit() - AT32F435 原生单轴关断：先清 EN，__DSB() 后清 ARM 并拉低 3 路 INHx
+ * r5_hw_nfault_irq_set() - 控制指定轴 DRV8323H nFAULT 下降沿外部中断屏蔽与挂起标志
+ * @axis: 轴索引（0=PC14 EXINT14, 1=PC7 EXINT7）
+ * @enable: true 先清陈旧标志再解屏蔽；false 先屏蔽再清标志（防正常停机 EN 拉低引起误触发）
+ */
+static void r5_hw_nfault_irq_set(uint8_t axis, bool enable)
+{
+	uint32_t line = (axis == BSP_WG_R5_AXIS_A) ? EXINT_LINE_14 : EXINT_LINE_7;
+
+	if (enable) {
+		exint_flag_clear(line);
+		__DSB();
+		exint_interrupt_enable(line, TRUE);
+	} else {
+		exint_interrupt_enable(line, FALSE);
+		__DSB();
+		exint_flag_clear(line);
+	}
+}
+
+/**
+ * r5_hw_inhibit() - AT32F435 原生单轴关断：先屏蔽 nFAULT EXINT，再清 EN -> ARM -> 3 路 INHx
  * @ctx: 端口上下文指针（未使用）
  * @axis: 轴索引（0=轴 A, 1=轴 B）
  */
@@ -450,6 +470,8 @@ static void r5_hw_inhibit(void *ctx, uint8_t axis)
 	uint16_t half_arr = (uint16_t)(BSP_WG_R5_PWM_ARR / 2U);
 
 	(void)ctx;
+	/* PC14/PC7 经 1k 上拉至本轴 EN，拉低 EN 前必须先屏蔽该轴下降沿 EXINT 以防停机误触 */
+	r5_hw_nfault_irq_set(axis, false);
 	if (axis == BSP_WG_R5_AXIS_A) {
 		GPIOC->clr = R5_BIT(BSP_WG_R5_A_EN_PIN);
 		__DSB();
@@ -462,6 +484,7 @@ static void r5_hw_inhibit(void *ctx, uint8_t axis)
 		TMR4->c1dt = half_arr;
 		TMR4->c2dt = half_arr;
 		TMR4->c3dt = half_arr;
+		exint_flag_clear(EXINT_LINE_14);
 	} else {
 		GPIOC->clr = R5_BIT(BSP_WG_R5_B_EN_PIN);
 		__DSB();
@@ -474,6 +497,7 @@ static void r5_hw_inhibit(void *ctx, uint8_t axis)
 		TMR1->c1dt = half_arr;
 		TMR1->c2dt = half_arr;
 		TMR1->c3dt = half_arr;
+		exint_flag_clear(EXINT_LINE_7);
 	}
 }
 
@@ -527,6 +551,9 @@ static bool r5_hw_ready(void *ctx, uint8_t axis)
  * @ctx: 端口上下文指针（未使用）
  * @axis_mask: 授权轴掩码（bit0=轴 A, bit1=轴 B）
  *
+ * 启机建立期间屏蔽目标轴 nFAULT 下降沿 EXINT，待 EN 与 PC9 建立稳定并确认电平为高后，
+ * 清除陈旧挂起标志、使能 EXINT 并复核一次电平以消除解屏蔽瞬间的盲区。
+ *
  * Return: 武装后全部目标轴 nFAULT 正常返回 true，否则立即急停返回 false
  */
 static bool r5_hw_arm(void *ctx, uint8_t axis_mask)
@@ -538,6 +565,12 @@ static bool r5_hw_arm(void *ctx, uint8_t axis_mask)
 	(void)ctx;
 	if (axis_mask == 0U || axis_mask > BSP_WG_R5_AXIS_MASK_BOTH)
 		return false;
+
+	/* 上电建立期间屏蔽目标轴 nFAULT 下降沿中断，避免上拉建立毛刺误触发 */
+	if ((axis_mask & BSP_WG_R5_AXIS_MASK_A) != 0U)
+		r5_hw_nfault_irq_set(BSP_WG_R5_AXIS_A, false);
+	if ((axis_mask & BSP_WG_R5_AXIS_MASK_B) != 0U)
+		r5_hw_nfault_irq_set(BSP_WG_R5_AXIS_B, false);
 
 	GPIOC->clr = R5_ARM_MASK;
 	__DSB();
@@ -574,6 +607,19 @@ static bool r5_hw_arm(void *ctx, uint8_t axis_mask)
 		__NOP();
 	GPIOC->clr = R5_ARM_MASK;
 	__DSB();
+
+	if (((axis_mask & BSP_WG_R5_AXIS_MASK_A) != 0U && !r5_hw_ready(NULL, BSP_WG_R5_AXIS_A)) ||
+	    ((axis_mask & BSP_WG_R5_AXIS_MASK_B) != 0U && !r5_hw_ready(NULL, BSP_WG_R5_AXIS_B))) {
+		r5_hw_inhibit(NULL, BSP_WG_R5_AXIS_A);
+		r5_hw_inhibit(NULL, BSP_WG_R5_AXIS_B);
+		return false;
+	}
+
+	/* 电平已稳定为高：清除历史边沿标志并解屏蔽 EXINT，再复核一次电平闭合盲区 */
+	if ((axis_mask & BSP_WG_R5_AXIS_MASK_A) != 0U)
+		r5_hw_nfault_irq_set(BSP_WG_R5_AXIS_A, true);
+	if ((axis_mask & BSP_WG_R5_AXIS_MASK_B) != 0U)
+		r5_hw_nfault_irq_set(BSP_WG_R5_AXIS_B, true);
 
 	if (((axis_mask & BSP_WG_R5_AXIS_MASK_A) != 0U && !r5_hw_ready(NULL, BSP_WG_R5_AXIS_A)) ||
 	    ((axis_mask & BSP_WG_R5_AXIS_MASK_B) != 0U && !r5_hw_ready(NULL, BSP_WG_R5_AXIS_B))) {
@@ -766,6 +812,7 @@ static void r5_hw_inhibit(void *ctx, uint8_t axis)
 {
 	(void)ctx;
 	if (axis < BSP_WG_R5_AXIS_COUNT) {
+		s_sim_hw.nfault_irq_enabled[axis] = false;
 		s_sim_hw.en_state[axis] = false;
 		s_sim_hw.arm_pin_high = false;
 		s_sim_hw.inhibit_calls[axis]++;
@@ -807,7 +854,7 @@ static bool r5_hw_ready(void *ctx, uint8_t axis)
 }
 
 /**
- * r5_hw_arm() - PC 仿真执行共享 ARM 单上升沿脉冲并置位授权轴 EN
+ * r5_hw_arm() - PC 仿真执行共享 ARM 单上升沿脉冲并置位授权轴 EN 与 nFAULT EXINT 使能
  * @ctx: 端口上下文指针（未使用）
  * @axis_mask: 授权轴掩码（1=A, 2=B, 3=A+B）
  *
@@ -821,10 +868,14 @@ static bool r5_hw_arm(void *ctx, uint8_t axis_mask)
 	if (((axis_mask & BSP_WG_R5_AXIS_MASK_A) != 0U && !s_sim_hw.hw_ready[0]) ||
 	    ((axis_mask & BSP_WG_R5_AXIS_MASK_B) != 0U && !s_sim_hw.hw_ready[1]))
 		return false;
-	if ((axis_mask & BSP_WG_R5_AXIS_MASK_A) != 0U)
+	if ((axis_mask & BSP_WG_R5_AXIS_MASK_A) != 0U) {
 		s_sim_hw.en_state[0] = true;
-	if ((axis_mask & BSP_WG_R5_AXIS_MASK_B) != 0U)
+		s_sim_hw.nfault_irq_enabled[0] = true;
+	}
+	if ((axis_mask & BSP_WG_R5_AXIS_MASK_B) != 0U) {
 		s_sim_hw.en_state[1] = true;
+		s_sim_hw.nfault_irq_enabled[1] = true;
+	}
 	s_sim_hw.arm_pulse_count++;
 	s_sim_hw.last_arm_mask = axis_mask;
 	s_sim_hw.arm_pin_high = false; /* 脉冲后必须回到低电平 */
@@ -906,6 +957,7 @@ static void r5_axis_off(bsp_wg_r5_axis_t *a)
 {
 	bsp_wg_r5_board_t *b = a->board;
 
+	b->nfault_irq_enabled_mask &= (uint8_t) ~(1U << a->id);
 	if (b->io.inhibit != NULL)
 		b->io.inhibit(b->io.ctx, a->id);
 	a->running = false;
@@ -931,6 +983,7 @@ void bsp_wg_r5_trip(bsp_wg_r5_board_t *b, bsp_wg_r5_err_t reason)
 		return;
 	if (b->error == BSP_WG_R5_OK)
 		b->error = (reason == BSP_WG_R5_OK) ? BSP_WG_R5_ERR_TRIPPED : reason;
+	b->nfault_irq_enabled_mask = 0U;
 	b->requested = 0U;
 	b->pending = 0U;
 	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
@@ -943,6 +996,48 @@ void bsp_wg_r5_trip(bsp_wg_r5_board_t *b, bsp_wg_r5_err_t reason)
 		memset(&b->axis[i].zero, 0, sizeof(b->axis[i].zero));
 	}
 	bsp_wg_r5_set_leds(false, true);
+}
+
+/**
+ * bsp_wg_r5_clear_fault() - 安全清除可恢复板级故障与 nFAULT 锁存位
+ * @b: R5 整板上下文指针
+ *
+ * 拒绝清除永久性故障（ES0003 CAN2 锁死或初始化绑定错误）、仍在运行/授权态的板卡，
+ * 或物理 nFAULT 仍处于拉低故障态的情况；清除成功后保持双轴未校准态，仍强制要求重新完成
+ * 1024 帧静态零偏筛查与单次 PC9 ARM 授权。
+ *
+ * Return: 故障清除成功返回 true，不满足安全恢复条件返回 false
+ */
+bool bsp_wg_r5_clear_fault(bsp_wg_r5_board_t *b)
+{
+	uint8_t i;
+
+	if (b == NULL)
+		return false;
+	if (b->can_locked || b->error == BSP_WG_R5_ERR_CAN_LOCKED ||
+	    b->error == BSP_WG_R5_ERR_BAD_BIND)
+		return false;
+	if (b->requested != 0U || b->pending != 0U || b->io.inhibit == NULL || b->io.ready == NULL)
+		return false;
+	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
+		if (b->axis[i].running || b->axis[i].granted || !b->io.ready(b->io.ctx, i))
+			return false;
+	}
+
+	b->nfault_irq_enabled_mask = 0U;
+	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
+		b->io.inhibit(b->io.ctx, i);
+		b->axis[i].calibrated = false;
+		b->axis[i].fresh = false;
+		b->axis[i].seen = false;
+		memset(&b->axis[i].zero, 0, sizeof(b->axis[i].zero));
+	}
+	b->nfault_latched_mask = 0U;
+	b->error = BSP_WG_R5_OK;
+	b->grant_ticks = 0U;
+	b->supervision_ticks = 0U;
+	bsp_wg_r5_set_leds(true, false);
+	return true;
 }
 
 /**
@@ -963,7 +1058,7 @@ static bool r5_fail(bsp_wg_r5_board_t *b, bsp_wg_r5_err_t reason)
  * @b: R5 整板上下文指针
  * @axis: 轴索引（0/1）
  *
- * Return: 无故障、母线/NTC 合法、本轴零偏已验且物理 ready() 为真时返回 true
+ * Return: 无故障、无 nFAULT 锁存、母线/NTC 合法、本轴零偏已验且物理 ready() 为真时返回 true
  */
 bool bsp_wg_r5_axis_is_ready(const bsp_wg_r5_board_t *b, uint8_t axis)
 {
@@ -972,8 +1067,8 @@ bool bsp_wg_r5_axis_is_ready(const bsp_wg_r5_board_t *b, uint8_t axis)
 	if (b == NULL || axis >= BSP_WG_R5_AXIS_COUNT)
 		return false;
 	a = &b->axis[axis];
-	return (b->error == BSP_WG_R5_OK) && b->bus_ok && a->calibrated && a->ntc_ok &&
-	       (b->io.ready != NULL) && b->io.ready(b->io.ctx, a->id);
+	return (b->error == BSP_WG_R5_OK) && (b->nfault_latched_mask == 0U) && b->bus_ok &&
+	       a->calibrated && a->ntc_ok && (b->io.ready != NULL) && b->io.ready(b->io.ctx, a->id);
 }
 
 /**
@@ -1350,6 +1445,7 @@ static void r5_pwm_enable(void *ctx, bool on)
 
 	b->pending = 0U;
 	b->requested = 0U;
+	b->nfault_irq_enabled_mask |= mask;
 	if (!b->io.arm(b->io.ctx, mask)) {
 		bsp_wg_r5_trip(b, BSP_WG_R5_ERR_TRIPPED);
 		return;
@@ -2275,9 +2371,26 @@ bool bsp_wg_r5_hw_platform_init(void)
 	DWT->CYCCNT = 0U;
 	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
-	/* 4. 配置故障输入与 11 路模拟输入引脚 */
+	/* 4. 配置故障输入（无内部上拉）与 11 路模拟输入引脚，并初始化 PC14/PC7 下降沿
+	 * EXINT（初始屏蔽） */
 	r5_gpio_cfg(GPIOC, BSP_WG_R5_A_FLT_PIN, 0U, 0U);
 	r5_gpio_cfg(GPIOC, BSP_WG_R5_B_FLT_PIN, 0U, 0U);
+	{
+		exint_init_type exint_cfg;
+
+		crm_periph_clock_enable(CRM_SCFG_PERIPH_CLOCK, TRUE);
+		scfg_exint_line_config(SCFG_PORT_SOURCE_GPIOC, SCFG_PINS_SOURCE14);
+		scfg_exint_line_config(SCFG_PORT_SOURCE_GPIOC, SCFG_PINS_SOURCE7);
+		exint_default_para_init(&exint_cfg);
+		exint_cfg.line_mode = EXINT_LINE_INTERRUPT;
+		exint_cfg.line_polarity = EXINT_TRIGGER_FALLING_EDGE;
+		exint_cfg.line_enable = FALSE;
+		exint_cfg.line_select = EXINT_LINE_14;
+		exint_init(&exint_cfg);
+		exint_cfg.line_select = EXINT_LINE_7;
+		exint_init(&exint_cfg);
+		exint_flag_clear(EXINT_LINE_14 | EXINT_LINE_7);
+	}
 	r5_gpio_cfg(GPIOA, 0U, 3U, 0U);
 	r5_gpio_cfg(GPIOA, 1U, 3U, 0U);
 	r5_gpio_cfg(GPIOA, 2U, 3U, 0U);
@@ -2526,6 +2639,33 @@ void bsp_wg_r5_scope_out(bool high)
 #else
 	s_sim_hw.scope_high = high;
 #endif
+}
+
+/**
+ * bsp_wg_r5_on_nfault_irq() - DRV8323H nFAULT 下降沿外部中断处理（PC14=轴 A, PC7=轴 B）
+ * @b: R5 整板上下文指针
+ * @axis: 触发故障的轴索引（0=轴 A, 1=轴 B）
+ *
+ * 捕获 20 kHz 帧间短脉冲（如 8 us）并锁存至 nfault_latched_mask，随即复用既有双轴安全关断
+ * bsp_wg_r5_trip()；仅在本轴已武装允许响应中断（且 HAL 下本轴 EN 确实为高）时触发，
+ * 避免正常停机拉低 EN 或上电建立过程引发误关断。
+ */
+void bsp_wg_r5_on_nfault_irq(bsp_wg_r5_board_t *b, uint8_t axis)
+{
+	uint8_t bit;
+
+	if (b == NULL || axis >= BSP_WG_R5_AXIS_COUNT)
+		return;
+	bit = (uint8_t)(1U << axis);
+	if ((b->nfault_irq_enabled_mask & bit) == 0U && !b->axis[axis].running)
+		return;
+#ifdef WG_FOC_USE_AT32F435_HAL
+	if ((GPIOC->odt & ((axis == BSP_WG_R5_AXIS_A) ? R5_BIT(BSP_WG_R5_A_EN_PIN)
+						      : R5_BIT(BSP_WG_R5_B_EN_PIN))) == 0UL)
+		return;
+#endif
+	b->nfault_latched_mask |= bit;
+	bsp_wg_r5_trip(b, BSP_WG_R5_ERR_TRIPPED);
 }
 
 /**

@@ -1284,6 +1284,208 @@ static void test_r5_port08_iap_and_protection(void)
 		   "DO_REBOOT safely inhibited power stage and latched mode=1");
 }
 
+/* ==================== 11. PC14/PC7 nFAULT 下降沿短脉冲捕获、恢复与双轴一致性测试
+ * ==================== */
+
+/**
+ * r5_test_zero_and_arm_both() - 辅助函数：完成双轴 1024 帧零偏筛查并经单次 PC9 脉冲同步启动
+ */
+static bool r5_test_zero_and_arm_both(wg_dual_r5_app_t *app, bsp_wg_r5_frame_t *fa,
+				      bsp_wg_r5_frame_t *fb)
+{
+	uint32_t k;
+
+	if (!bsp_wg_r5_housekeeping(&app->board, 1897U, 2048U, 2048U, 4095U, 4095U))
+		return false;
+	if (wg_dual_r5_app_start_zero_calib(app, BSP_WG_R5_AXIS_A) != FOC_OK ||
+	    wg_dual_r5_app_start_zero_calib(app, BSP_WG_R5_AXIS_B) != FOC_OK)
+		return false;
+	wg_dual_r5_app_medium_isr(app);
+	for (k = 0U; k < BSP_WG_R5_MIN_ZERO_FRAMES + 4U; k++) {
+		if ((k % 20U) == 0U)
+			(void)bsp_wg_r5_housekeeping(&app->board, 1897U, 2048U, 2048U, 4095U,
+						     4095U);
+		fa->index++;
+		fb->index++;
+		if (!wg_dual_r5_app_fast_isr(app, BSP_WG_R5_AXIS_A, fa) ||
+		    !wg_dual_r5_app_fast_isr(app, BSP_WG_R5_AXIS_B, fb))
+			return false;
+		if ((k % 20U) == 19U)
+			wg_dual_r5_app_medium_isr(app);
+	}
+	wg_dual_r5_app_medium_isr(app);
+	if (!app->board.axis[0].calibrated || !app->board.axis[1].calibrated)
+		return false;
+	if (wg_dual_r5_app_arm_and_enable(app, BSP_WG_R5_AXIS_MASK_BOTH) != FOC_OK)
+		return false;
+	wg_dual_r5_app_medium_isr(app);
+	fa->index++;
+	fb->index++;
+	return wg_dual_r5_app_fast_isr(app, BSP_WG_R5_AXIS_A, fa) &&
+	       wg_dual_r5_app_fast_isr(app, BSP_WG_R5_AXIS_B, fb);
+}
+
+/**
+ * test_r5_nfault_exint_short_pulse_and_recovery() - 验证 8 us
+ * 帧间短脉冲捕获、启停防误触、外设中断兼容与恢复
+ */
+static void test_r5_nfault_exint_short_pulse_and_recovery(void)
+{
+	wg_dual_r5_app_t app;
+	wg_dual_r5_app_cfg_t cfg;
+	bsp_wg_r5_frame_t fa;
+	bsp_wg_r5_frame_t fb;
+	bsp_wg_r5_sim_hw_t *hw = bsp_wg_r5_sim_hw_state();
+	uint32_t arm_before;
+
+	bsp_wg_r5_sim_hw_reset();
+	wg_dual_r5_app_default_cfg(&cfg);
+	cfg.enable_flash = false;
+	cfg.sensor[BSP_WG_R5_AXIS_A].mode = BSP_WG_R5_FB_ABZ;
+	cfg.sensor[BSP_WG_R5_AXIS_A].cpr = 4096U;
+	cfg.sensor[BSP_WG_R5_AXIS_B].mode = BSP_WG_R5_FB_ABZ;
+	cfg.sensor[BSP_WG_R5_AXIS_B].cpr = 4096U;
+	check_true(wg_dual_r5_app_init(&app, &cfg) == FOC_OK, "init R5 app for nFAULT EXINT test");
+
+	memset(&fa, 0, sizeof(fa));
+	fa.index = 10U;
+	fa.u = 2048U;
+	fa.v = 2048U;
+	fa.w = 2048U;
+	fa.valid = BSP_WG_R5_UVW_OK;
+	fb = fa;
+	bsp_wg_r5_sim_set_sensor_raw(&app.board, BSP_WG_R5_AXIS_A, 1024U, true);
+	bsp_wg_r5_sim_set_sensor_raw(&app.board, BSP_WG_R5_AXIS_B, 2048U, true);
+
+	/* 1. 未使能停机态下 nFAULT 边沿（如上电/EN 拉低）绝不误触发 */
+	check_true(!hw->nfault_irq_enabled[0] && !hw->nfault_irq_enabled[1] &&
+		       app.board.nfault_irq_enabled_mask == 0U,
+		   "nFAULT EXINT masked before arm");
+	wg_dual_r5_app_on_nfault_irq(&app, BSP_WG_R5_AXIS_A);
+	wg_dual_r5_app_on_nfault_irq(&app, BSP_WG_R5_AXIS_B);
+	check_true(app.board.error == BSP_WG_R5_OK && app.board.nfault_latched_mask == 0U,
+		   "spurious nFAULT edges while inhibited cause zero false triggers");
+
+	/* 2. 正常双轴启机 -> 正常停机（模拟 EN 1->0 引发 PC14/PC7 下降沿）绝不误触发 */
+	check_true(r5_test_zero_and_arm_both(&app, &fa, &fb), "dual-axis normal start OK");
+	check_true(hw->nfault_irq_enabled[0] && hw->nfault_irq_enabled[1] &&
+		       app.board.nfault_irq_enabled_mask == BSP_WG_R5_AXIS_MASK_BOTH &&
+		       app.axis_app[0].motor.fsm.state == FOC_STATE_RUNNING &&
+		       app.axis_app[1].motor.fsm.state == FOC_STATE_RUNNING,
+		   "normal arm unmasked both nFAULT EXINT lines and entered RUNNING");
+
+	wg_dual_r5_app_disable(&app, BSP_WG_R5_AXIS_MASK_BOTH);
+	wg_dual_r5_app_medium_isr(&app);
+	fa.index++;
+	fb.index++;
+	check_true(wg_dual_r5_app_fast_isr(&app, BSP_WG_R5_AXIS_A, &fa) &&
+		       wg_dual_r5_app_fast_isr(&app, BSP_WG_R5_AXIS_B, &fb),
+		   "fast ISR executes normal dual-axis disable");
+	/* 模拟 r5_hw_inhibit 拉低 EN 瞬间在 PC14/PC7 上产生的正常下降沿 */
+	wg_dual_r5_app_on_nfault_irq(&app, BSP_WG_R5_AXIS_A);
+	wg_dual_r5_app_on_nfault_irq(&app, BSP_WG_R5_AXIS_B);
+	check_true(!hw->nfault_irq_enabled[0] && !hw->nfault_irq_enabled[1] &&
+		       app.board.error == BSP_WG_R5_OK && app.board.nfault_latched_mask == 0U &&
+		       app.axis_app[0].motor.fsm.state == FOC_STATE_IDLE &&
+		       app.axis_app[1].motor.fsm.state == FOC_STATE_IDLE,
+		   "normal shutdown masks EXINT before EN low with zero false trigger");
+
+	/* 3. 双轴 20 kHz 运行期间：轴 A (PC14) 出现 8 us 帧间短脉冲，下一帧前电平已恢复高 */
+	check_true(r5_test_zero_and_arm_both(&app, &fa, &fb), "re-arm both axes for 8 us pulse A");
+	bsp_wg_r5_sim_advance_us(10U);
+	hw->hw_ready[BSP_WG_R5_AXIS_A] = false;
+	wg_dual_r5_app_on_nfault_irq(&app, BSP_WG_R5_AXIS_A);
+	bsp_wg_r5_sim_advance_us(8U);
+	hw->hw_ready[BSP_WG_R5_AXIS_A] = true; /* 8 us 脉冲结束，距下一 50 us ADC 帧尚余 32 us */
+
+	check_true(app.board.error == BSP_WG_R5_ERR_TRIPPED &&
+		       app.board.nfault_latched_mask == BSP_WG_R5_AXIS_MASK_A && !hw->en_state[0] &&
+		       !hw->en_state[1] && !hw->nfault_irq_enabled[0] &&
+		       !hw->nfault_irq_enabled[1] && !app.board.axis[0].running &&
+		       !app.board.axis[1].running,
+		   "8 us inter-frame PC14 pulse latched and inhibited both axes immediately");
+	check_true(
+	    app.axis_app[0].motor.fsm.state == FOC_STATE_FAULT &&
+		app.axis_app[1].motor.fsm.state == FOC_STATE_FAULT &&
+		(foc_fault_get_latched(&app.axis_app[0].motor.fault) & FOC_FAULT_DRV_FAULT) != 0U &&
+		(foc_fault_get_latched(&app.axis_app[1].motor.fault) & FOC_FAULT_HW_BREAK) != 0U,
+	    "dual-axis motor FSM and fault flags stay consistent after PC14 8 us pulse");
+	check_true(!bsp_wg_r5_grant_once(&app.board, BSP_WG_R5_AXIS_MASK_BOTH),
+		   "PC9 ARM grant stays rejected while PC14 fault is latched despite ready=HIGH");
+	fa.index++;
+	fb.index++;
+	check_true(!wg_dual_r5_app_fast_isr(&app, BSP_WG_R5_AXIS_A, &fa) &&
+		       !wg_dual_r5_app_fast_isr(&app, BSP_WG_R5_AXIS_B, &fb),
+		   "next 50 us fast ISR stays safely halted after 8 us pulse latch");
+
+	/* 4. 故障恢复校验：硬件仍故障时拒绝清除；恢复后可清故障，但仍强制重做零偏与 PC9 授权 */
+	hw->hw_ready[BSP_WG_R5_AXIS_A] = false;
+	check_true(wg_dual_r5_app_clear_fault(&app) == FOC_ERR_NOT_READY &&
+		       app.board.error == BSP_WG_R5_ERR_TRIPPED,
+		   "clear_fault rejected while physical nFAULT is still low");
+	hw->hw_ready[BSP_WG_R5_AXIS_A] = true;
+	check_true(wg_dual_r5_app_clear_fault(&app) == FOC_OK && app.board.error == BSP_WG_R5_OK &&
+		       app.board.nfault_latched_mask == 0U &&
+		       app.axis_app[0].motor.fsm.state == FOC_STATE_IDLE &&
+		       app.axis_app[1].motor.fsm.state == FOC_STATE_IDLE &&
+		       foc_fault_get_latched(&app.axis_app[0].motor.fault) == FOC_FAULT_NONE &&
+		       foc_fault_get_latched(&app.axis_app[1].motor.fault) == FOC_FAULT_NONE,
+		   "clear_fault restored board and both motors cleanly to IDLE");
+	check_true(wg_dual_r5_app_arm_and_enable(&app, BSP_WG_R5_AXIS_MASK_BOTH) ==
+		       FOC_ERR_NOT_READY,
+		   "re-arm after fault recovery still requires fresh 1024-frame zero calib");
+
+	/* 跳帧序号模拟停机期间流逝的多拍 ADC 帧，验证恢复后可无缝重校零偏并重武装 */
+	fa.index += 25U;
+	fb.index += 25U;
+	arm_before = hw->arm_pulse_count;
+	check_true(r5_test_zero_and_arm_both(&app, &fa, &fb) &&
+		       hw->arm_pulse_count == arm_before + 1U,
+		   "post-recovery fresh zero calib + single-edge PC9 re-arm succeeded");
+
+	/* 5. 验证与既有 PC5(CDCTL01A) 与 PB9/PC11(ABZ Z 相) 中断兼容互不干扰，再测轴 B (PC7) 8 us
+	 * 短脉冲 */
+	bsp_wg_r5_comm_on_cdctl_irq(&app.router);
+	bsp_wg_r5_abz_on_z_index(&app.board, BSP_WG_R5_AXIS_A, 1234U);
+	bsp_wg_r5_abz_on_z_index(&app.board, BSP_WG_R5_AXIS_B, 2345U);
+	check_true(app.board.error == BSP_WG_R5_OK && app.board.axis[0].sensor.z_index_latched &&
+		       app.board.axis[1].sensor.z_index_latched && app.router.cdctl_irq_pending,
+		   "CDCTL01A PC5 and ABZ Z PB9/PC11 interrupts remain fully compatible");
+
+	bsp_wg_r5_sim_advance_us(12U);
+	hw->hw_ready[BSP_WG_R5_AXIS_B] = false;
+	wg_dual_r5_app_on_nfault_irq(&app, BSP_WG_R5_AXIS_B);
+	bsp_wg_r5_sim_advance_us(8U);
+	hw->hw_ready[BSP_WG_R5_AXIS_B] = true;
+	check_true(
+	    app.board.error == BSP_WG_R5_ERR_TRIPPED &&
+		app.board.nfault_latched_mask == BSP_WG_R5_AXIS_MASK_B && !hw->en_state[0] &&
+		!hw->en_state[1] && app.axis_app[0].motor.fsm.state == FOC_STATE_FAULT &&
+		app.axis_app[1].motor.fsm.state == FOC_STATE_FAULT &&
+		(foc_fault_get_latched(&app.axis_app[1].motor.fault) & FOC_FAULT_DRV_FAULT) != 0U &&
+		(foc_fault_get_latched(&app.axis_app[0].motor.fault) & FOC_FAULT_HW_BREAK) != 0U,
+	    "8 us inter-frame PC7 pulse latched Axis B and faulted both axes consistently");
+
+	/* 6. 保留原有 GPIO 电平轮询保护 + ES0003 CAN2 永久锁死不可被 clear_fault 清除 */
+	check_true(wg_dual_r5_app_clear_fault(&app) == FOC_OK, "clear fault before polling check");
+	fa.index += 10U;
+	fb.index += 10U;
+	check_true(r5_test_zero_and_arm_both(&app, &fa, &fb), "re-arm for GPIO polling check");
+	hw->hw_ready[BSP_WG_R5_AXIS_A] = false; /* 不触发 EXINT，仅依赖既有快环 GPIO 电平轮询 */
+	fa.index++;
+	check_true(!wg_dual_r5_app_fast_isr(&app, BSP_WG_R5_AXIS_A, &fa) &&
+		       app.board.error == BSP_WG_R5_ERR_NOT_READY &&
+		       app.axis_app[0].motor.fsm.state == FOC_STATE_FAULT &&
+		       app.axis_app[1].motor.fsm.state == FOC_STATE_FAULT,
+		   "existing GPIO level polling preserved and syncs both axes to FAULT");
+
+	hw->hw_ready[BSP_WG_R5_AXIS_A] = true;
+	check_true(wg_dual_r5_app_clear_fault(&app) == FOC_OK, "clear polling fault OK");
+	bsp_wg_r5_on_can2_error_irq(&app.board);
+	check_true(wg_dual_r5_app_clear_fault(&app) == FOC_ERR_FAULT && app.board.can_locked,
+		   "permanent ES0003 CAN2 lockout refuses clear_fault");
+}
+
 /**
  * main() - 运行 WG Dual FOC R5 全部单元测试与有感参数辨识闭环仿真测试
  *
@@ -1301,11 +1503,12 @@ int main(void)
 	test_r5_studio_bus_rpc_and_sync_arm();
 	test_r5_can2_mit_and_es0003_lockout();
 	test_r5_port08_iap_and_protection();
+	test_r5_nfault_exint_short_pulse_and_recovery();
 
 	if (g_failures > 0) {
 		fprintf(stderr, "test_wg_dual_r5 FAILED with %d failure(s).\n", g_failures);
 		return 1;
 	}
-	printf("test_wg_dual_r5 PASSED (all 10 suites OK).\n");
+	printf("test_wg_dual_r5 PASSED (all 11 suites OK).\n");
 	return 0;
 }

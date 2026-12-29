@@ -211,6 +211,12 @@ foc_err_t wg_dual_r5_app_arm_and_enable(wg_dual_r5_app_t *app, uint8_t axis_mask
 /* 安全关断指定轴或双轴 */
 void wg_dual_r5_app_disable(wg_dual_r5_app_t *app, uint8_t axis_mask);
 
+/* DRV8323H nFAULT 下降沿外部中断应用入口：锁存并同步双轴硬件关断与 FOC 状态机进入 FAULT */
+void wg_dual_r5_app_on_nfault_irq(wg_dual_r5_app_t *app, uint8_t axis);
+
+/* 安全清除可恢复板级与双轴电机故障（须物理停机且 nFAULT 恢复高电平，清除后须重新零偏） */
+foc_err_t wg_dual_r5_app_clear_fault(wg_dual_r5_app_t *app);
+
 /* 触发 R5 标准 1024 帧静态零偏校准 */
 foc_err_t wg_dual_r5_app_start_zero_calib(wg_dual_r5_app_t *app, uint8_t axis);
 

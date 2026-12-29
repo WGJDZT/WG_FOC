@@ -77,8 +77,8 @@
 | :--- | :---: | :--- | :--- |
 | `ADC1_2_3_IRQHandler` (20 kHz 抢占完成) | 0 | `bsp_wg_r5_hw_read_preempt_frames(&fa, &fb);`<br>`wg_dual_r5_app_fast_isr(&g_r5, 0/1, ...);` | 读取 `ADC1/2/3` Rank1/Rank2 同步相电流并执行双轴快环 |
 | `CAN2_SE_IRQHandler` | 1 | `bsp_wg_r5_on_can2_error_irq(&g_r5.board);` | ES0003 CAN2 异常立即拉低双轴 EN 并永久锁死 CAN2 |
+| `EXINT9_5_IRQHandler` / `EXINT15_10_IRQHandler` | 1 | `wg_dual_r5_app_on_nfault_irq()` / `bsp_wg_r5_comm_on_cdctl_irq()` / `bsp_wg_r5_abz_on_z_index()` | `PC7/PC14` DRV8323H `nFAULT` 下降沿短脉冲锁存关断、`PC5 CD_INT` 与 `PB9/PC11` ABZ Z 相零脉冲 |
 | `SysTick_Handler` (1 kHz) | 2 | `wg_dual_r5_app_medium_isr(&g_r5);` | 调度双轴外环并每 10 ms 触发慢环母线/温度采样 |
-| `EXINT9_5_IRQHandler` / `EXINT15_10_IRQHandler` | 3 | `bsp_wg_r5_comm_on_cdctl_irq()` / `bsp_wg_r5_abz_on_z_index()` | `PC5 CD_INT` 与 `PB9/PC11` ABZ Z 相零脉冲捕获 |
 | `CAN2_RX0_IRQHandler` | 3 | `bsp_wg_r5_can_on_rx_irq(&g_r5.can);` | CAN2 FIFO0 双轴 MIT 关节指令无锁入队 |
 | `USART6_IRQHandler` / `USART3_IRQHandler` | 4 | `bsp_wg_r5_comm_usart6_rx_byte()` / `usart3_rx_byte()` | USB-C (CH343P) 或 RS-485 备选串口字节接收 |
 

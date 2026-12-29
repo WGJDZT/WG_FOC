@@ -355,6 +355,10 @@ typedef struct bsp_wg_r5_board {
 	uint8_t pending;	    /* 已到达 enable(true) 集合点的轴掩码 */
 	uint16_t grant_ticks;	    /* 等待双轴同时 enable(true) 的拍数超时保护 */
 	uint16_t supervision_ticks; /* 慢环监视数据新鲜度超时保护拍数 */
+	volatile uint8_t
+	    nfault_latched_mask; /* nFAULT 下降沿故障锁存掩码 (bit0=PC14轴A, bit1=PC7轴B) */
+	volatile uint8_t
+	    nfault_irq_enabled_mask; /* 允许响应 nFAULT 外部中断的轴掩码（防启停误触发） */
 } bsp_wg_r5_board_t;
 
 /* ==================== 5. 整板安全联锁与 HAL 绑定接口 ==================== */
@@ -387,6 +391,9 @@ bool bsp_wg_r5_apply_ctrl_safety_cfg(bsp_wg_r5_board_t *b, uint8_t axis, foc_con
 
 /* 立即锁存故障并按 EN -> ARM -> PWM 顺序关断双轴功率级 */
 void bsp_wg_r5_trip(bsp_wg_r5_board_t *b, bsp_wg_r5_err_t reason);
+
+/* 清除非永久性板级故障与 nFAULT 锁存（须双轴停机且物理就绪，清除后仍须重新 1024 帧零偏） */
+bool bsp_wg_r5_clear_fault(bsp_wg_r5_board_t *b);
 
 /* 慢环/中环监视喂数：母线电压、双路板载 NTC 与双路电机 NTC 原始 12 位码 */
 bool bsp_wg_r5_housekeeping(bsp_wg_r5_board_t *b, uint16_t bus_raw, uint16_t ntc_a_raw,
@@ -454,6 +461,9 @@ bool bsp_wg_r5_hw_read_housekeeping_raw(uint16_t *bus_raw, uint16_t *ntc_a_raw, 
 void bsp_wg_r5_set_leds(bool green_on, bool red_on);
 void bsp_wg_r5_scope_out(bool high);
 
+/* DRV8323H nFAULT 下降沿外部中断回调（EXINT14=PC14 轴 A, EXINT7=PC7 轴 B）：锁存并立即双轴关断 */
+void bsp_wg_r5_on_nfault_irq(bsp_wg_r5_board_t *b, uint8_t axis);
+
 /* CAN2 ES0003 故障锁死处理（挂接 CAN2_SE_IRQHandler：立即拉低双轴 EN 并永久关闭 CAN2） */
 void bsp_wg_r5_on_can2_error_irq(bsp_wg_r5_board_t *b);
 
@@ -462,6 +472,7 @@ void bsp_wg_r5_on_can2_error_irq(bsp_wg_r5_board_t *b);
 typedef struct {
 	bool hw_ready[2];
 	bool en_state[2];
+	bool nfault_irq_enabled[2];
 	bool arm_pin_high;
 	uint16_t staged_cc[2][3];
 	uint32_t inhibit_calls[2];

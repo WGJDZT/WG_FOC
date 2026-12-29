@@ -691,7 +691,8 @@ static void r5_cdnp_on_scope_cfg(void *ctx, uint32_t ch_sel, uint16_t decimation
  * r5_cdnp_read_drv_status() - 上报 R5 板级错误码与轴运行/就绪位图至 WG-CDNP 端口 0x13 DIAG
  * @ctx: r5_axis_hook_ctx_t 指针
  * @reg0: 输出板级错误码 (bsp_wg_r5_err_t)
- * @reg1: 输出轴状态位图（bit0=calibrated, bit1=running, bit2=ntc_ok, bit3=bus_ok, bit4=can_locked）
+ * @reg1: 输出轴状态位图（bit0=calibrated, bit1=running, bit2=ntc_ok, bit3=bus_ok,
+ *        bit4=can_locked, bit5=nfault_latched）
  */
 static void r5_cdnp_read_drv_status(void *ctx, uint16_t *reg0, uint16_t *reg1)
 {
@@ -714,6 +715,8 @@ static void r5_cdnp_read_drv_status(void *ctx, uint16_t *reg0, uint16_t *reg1)
 		st |= (1U << 3U);
 	if (b->can_locked)
 		st |= (1U << 4U);
+	if ((b->nfault_latched_mask & (1U << hc->axis)) != 0U)
+		st |= (1U << 5U);
 	if (reg0 != NULL)
 		*reg0 = (uint16_t)b->error;
 	if (reg1 != NULL)
@@ -942,6 +945,39 @@ bool wg_dual_r5_app_apply_slopes(wg_dual_r5_app_t *app, const bsp_wg_r5_slopes_t
 }
 
 /**
+ * r5_sync_board_trip_to_motors() - 将板级锁存故障同步至双轴电机状态机，确保双轴状态严格一致
+ * @app: R5 顶层应用指针
+ *
+ * 当底层因 nFAULT 下降沿中断、GPIO 轮询或其它硬件联锁触发 bsp_wg_r5_trip() 时，
+ * 立即将双轴 foc_motor_t 同步置入 FOC_STATE_FAULT 并清除 pwm_enabled 缓存标志，
+ * 杜绝硬件已关断而软件仍滞留在 RUNNING 态的不一致。
+ */
+static void r5_sync_board_trip_to_motors(wg_dual_r5_app_t *app)
+{
+	const bsp_wg_r5_board_t *b;
+	uint8_t i;
+
+	if (app == NULL)
+		return;
+	b = &app->board;
+	if (b->error == BSP_WG_R5_OK)
+		return;
+
+	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
+		foc_motor_t *m = &app->axis_app[i].motor;
+		foc_fault_flags_t flag = ((b->nfault_latched_mask & (1U << i)) != 0U)
+					     ? FOC_FAULT_DRV_FAULT
+					     : FOC_FAULT_HW_BREAK;
+
+		if ((foc_fault_get_latched(&m->fault) & flag) == 0U)
+			foc_fault_raise(&m->fault, flag);
+		m->pwm_enabled = false;
+		if (m->fsm.state != FOC_STATE_FAULT)
+			foc_fsm_force_fault(&m->fsm);
+	}
+}
+
+/**
  * wg_dual_r5_app_fast_isr() - 20 kHz 单轴快环中断调度入口（含联锁监控、故障联动与耗时统计）
  * @app: R5 顶层应用指针
  * @axis: 轴索引（0=轴 A, 1=轴 B）
@@ -964,8 +1000,10 @@ bool wg_dual_r5_app_fast_isr(wg_dual_r5_app_t *app, uint8_t axis, const bsp_wg_r
 		return false;
 
 	b = &app->board;
-	if (b->error != BSP_WG_R5_OK)
+	if (b->error != BSP_WG_R5_OK) {
+		r5_sync_board_trip_to_motors(app);
 		return false;
+	}
 
 	bsp_wg_r5_scope_out(true);
 	t_start = (th.ops != NULL && th.ops->get_us != NULL) ? th.ops->get_us(th.ctx) : 0U;
@@ -973,18 +1011,21 @@ bool wg_dual_r5_app_fast_isr(wg_dual_r5_app_t *app, uint8_t axis, const bsp_wg_r
 	/* 1. 授权超时（等待双轴同时 enable）与慢环监视新鲜度超时守护 */
 	if (b->requested != 0U && ++b->grant_ticks > 80U) {
 		bsp_wg_r5_trip(b, BSP_WG_R5_ERR_NOT_READY);
+		r5_sync_board_trip_to_motors(app);
 		bsp_wg_r5_scope_out(false);
 		return false;
 	}
 	if ((b->requested != 0U || b->axis[0].running || b->axis[1].running) &&
 	    ++b->supervision_ticks > 120U) {
 		bsp_wg_r5_trip(b, BSP_WG_R5_ERR_NOT_READY);
+		r5_sync_board_trip_to_motors(app);
 		bsp_wg_r5_scope_out(false);
 		return false;
 	}
 
 	/* 2. 推入并校验本拍三相抢占同步 ADC 帧 */
 	if (!bsp_wg_r5_push_frame(b, axis, frame)) {
+		r5_sync_board_trip_to_motors(app);
 		bsp_wg_r5_scope_out(false);
 		return false;
 	}
@@ -993,11 +1034,13 @@ bool wg_dual_r5_app_fast_isr(wg_dual_r5_app_t *app, uint8_t axis, const bsp_wg_r
 	peer = &b->axis[axis ^ 1U];
 	if ((a->running || a->granted) && !bsp_wg_r5_axis_is_ready(b, axis)) {
 		bsp_wg_r5_trip(b, BSP_WG_R5_ERR_NOT_READY);
+		r5_sync_board_trip_to_motors(app);
 		bsp_wg_r5_scope_out(false);
 		return false;
 	}
 	if ((peer->running || peer->granted) && !bsp_wg_r5_axis_is_ready(b, (uint8_t)(axis ^ 1U))) {
 		bsp_wg_r5_trip(b, BSP_WG_R5_ERR_NOT_READY);
+		r5_sync_board_trip_to_motors(app);
 		bsp_wg_r5_scope_out(false);
 		return false;
 	}
@@ -1013,6 +1056,7 @@ bool wg_dual_r5_app_fast_isr(wg_dual_r5_app_t *app, uint8_t axis, const bsp_wg_r
 		if (a->running || a->granted || a->calibrated || st == FOC_STATE_CALIB_OFFSET ||
 		    st == FOC_STATE_CALIB_MOTOR || st == FOC_STATE_CALIB_ENCODER) {
 			bsp_wg_r5_trip(b, BSP_WG_R5_ERR_LOST_SAMPLE);
+			r5_sync_board_trip_to_motors(app);
 			bsp_wg_r5_scope_out(false);
 			return false;
 		}
@@ -1030,9 +1074,13 @@ bool wg_dual_r5_app_fast_isr(wg_dual_r5_app_t *app, uint8_t axis, const bsp_wg_r
 			}
 		}
 		bsp_wg_r5_trip(b, BSP_WG_R5_ERR_TRIPPED);
+		r5_sync_board_trip_to_motors(app);
 		bsp_wg_r5_scope_out(false);
 		return false;
 	}
+
+	if (b->error != BSP_WG_R5_OK)
+		r5_sync_board_trip_to_motors(app);
 
 	elapsed =
 	    ((th.ops != NULL && th.ops->get_us != NULL) ? th.ops->get_us(th.ctx) : 0U) - t_start;
@@ -1105,6 +1153,9 @@ void wg_dual_r5_app_medium_isr(wg_dual_r5_app_t *app)
 	if (app == NULL)
 		return;
 
+	if (app->board.error != BSP_WG_R5_OK)
+		r5_sync_board_trip_to_motors(app);
+
 	if (app->id.stage == WG_R5_ID_HALL_LEARN && app->id.stage_started)
 		r5_hall_learn_step_1khz(app);
 	if (app->id.stage != WG_R5_ID_IDLE && app->id.stage != WG_R5_ID_DONE &&
@@ -1168,6 +1219,55 @@ void wg_dual_r5_app_disable(wg_dual_r5_app_t *app, uint8_t axis_mask)
 		if ((axis_mask & (1U << i)) != 0U)
 			foc_disable(&app->axis_app[i].motor);
 	}
+}
+
+/**
+ * wg_dual_r5_app_on_nfault_irq() - DRV8323H nFAULT 下降沿外部中断应用入口
+ * @app: R5 顶层应用指针
+ * @axis: 触发故障的轴索引（0=PC14 轴 A, 1=PC7 轴 B）
+ *
+ * 调用底层锁存并关断双轴硬件后，立即将双轴电机状态机同步置入 FOC_STATE_FAULT，
+ * 保证硬件关断状态与双轴软件状态严格一致。
+ */
+void wg_dual_r5_app_on_nfault_irq(wg_dual_r5_app_t *app, uint8_t axis)
+{
+	if (app == NULL)
+		return;
+	bsp_wg_r5_on_nfault_irq(&app->board, axis);
+	if (app->board.error != BSP_WG_R5_OK)
+		r5_sync_board_trip_to_motors(app);
+}
+
+/**
+ * wg_dual_r5_app_clear_fault() - 安全清除可恢复板级故障与双轴 FOC 故障状态
+ * @app: R5 顶层应用指针
+ *
+ * 要求双轴均已物理停机、非 ES0003 永久锁死且硬件 nFAULT 恢复高电平；
+ * 清除后双轴回到 FOC_STATE_IDLE，仍须重新完成 1024 帧零偏筛查与 PC9 授权方可启动。
+ *
+ * Return: 清除成功返回 FOC_OK，永久锁死返回 FOC_ERR_FAULT，未就绪返回 FOC_ERR_NOT_READY
+ */
+foc_err_t wg_dual_r5_app_clear_fault(wg_dual_r5_app_t *app)
+{
+	uint8_t i;
+
+	if (app == NULL)
+		return FOC_ERR_INVALID_ARG;
+	if (app->board.can_locked || app->board.error == BSP_WG_R5_ERR_CAN_LOCKED ||
+	    app->board.error == BSP_WG_R5_ERR_BAD_BIND)
+		return FOC_ERR_FAULT;
+	if (!bsp_wg_r5_clear_fault(&app->board))
+		return FOC_ERR_NOT_READY;
+
+	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
+		foc_motor_t *m = &app->axis_app[i].motor;
+
+		(void)foc_clear_fault(m);
+		m->pwm_enabled = false;
+		(void)foc_fsm_step(&m->fsm, false, false, app->axis_app[i].medium_dt);
+		app->axis_app[i].proto.regmap.mem[KPCD_REG_STATE] = KPCD_STATE_IDLE;
+	}
+	return FOC_OK;
 }
 
 /**
@@ -1724,6 +1824,9 @@ void wg_dual_r5_app_slow_loop(wg_dual_r5_app_t *app)
 
 	if (app == NULL)
 		return;
+
+	if (app->board.error != BSP_WG_R5_OK)
+		r5_sync_board_trip_to_motors(app);
 
 	/* 1. 从单一物理总线（USB-C / CDCTL01A / USART3）收包并按 dst_mac 分发至两轴 */
 	(void)bsp_wg_r5_router_poll(&app->router);

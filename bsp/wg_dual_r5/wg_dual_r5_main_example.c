@@ -10,9 +10,10 @@
  *  2. 7 路真实 AT32F435 中断向量挂接（在 -DWG_FOC_USE_AT32F435_HAL 下编译）：
  *     - ADC1_2_3_IRQHandler   (Prio 0): 20 kHz 读取 ADC123 抢占双轴帧并执行双轴快环电流环；
  *     - CAN2_SE_IRQHandler    (Prio 1): ES0003 立即拉低双轴 EN 并永久锁死 CAN2；
+ *     - EXINT9_5_IRQHandler   (Prio 1): PC7 轴 B nFAULT 下降沿、PC5 CDCTL01A IRQ 与 PB9 轴 A ABZ
+ * Z；
+ *     - EXINT15_10_IRQHandler (Prio 1): PC14 轴 A nFAULT 下降沿与 PC11 轴 B ABZ Z 相零脉冲；
  *     - SysTick_Handler       (Prio 2): 1 kHz 调度双轴中环速度/位置环与 100 Hz 监视节拍；
- *     - EXINT9_5_IRQHandler   (Prio 3): PC5 CDCTL01A IRQ 与 PB9 轴 A ABZ Z 相零脉冲；
- *     - EXINT15_10_IRQHandler (Prio 3): PC11 轴 B ABZ Z 相零脉冲；
  *     - CAN2_RX0_IRQHandler   (Prio 3): CAN2 FIFO0 双轴 MIT 关节指令入队；
  *     - USART6_IRQHandler     (Prio 4): USB-C (CH343P) 串口协议流接收。
  *  3. 本文件同时在 PC 单元测试与 ARM Cortex-M4F (-DWG_FOC_USE_AT32F435_HAL -Werror) CI 中实编，
@@ -123,7 +124,9 @@ static void r5_example_enable_irqs(void)
 
 	crm_periph_clock_enable(CRM_SCFG_PERIPH_CLOCK, TRUE);
 
-	/* PC5 (CDCTL01A INT 下降沿)、PB9 (轴 A Z 相上升沿)、PC11 (轴 B Z 相上升沿) */
+	/* PC5 (CDCTL01A INT 下降沿)、PB9 (轴 A Z 相上升沿)、PC11 (轴 B Z 相上升沿)；
+	 * PC14 (EXINT14) 与 PC7 (EXINT7) 已在 bsp_wg_r5_hw_platform_init() 中配置为初始屏蔽，
+	 * 仅在 r5_hw_arm() 授权建立后动态解屏蔽。 */
 	if (g_r5_app.cfg.comm.mode == BSP_WG_R5_BUS_RS485_CDCTL) {
 		scfg_exint_line_config(SCFG_PORT_SOURCE_GPIOC, SCFG_PINS_SOURCE5);
 		exint_default_para_init(&exint_cfg);
@@ -155,13 +158,14 @@ static void r5_example_enable_irqs(void)
 	/* 1 kHz SysTick 中环时基 */
 	(void)SysTick_Config(BSP_WG_R5_SYSCLK_HZ / 1000UL);
 
-	/* 中断优先级：ADC 快环 (0) > CAN2 ES0003 故障锁死 (1) > EXINT/CAN2_RX (3) > 串口 (4) */
+	/* 中断优先级：ADC 快环 (0) > nFAULT EXINT / CAN2 ES0003 (1) > SysTick (2) > CAN2_RX (3) >
+	 * 串口 (4) */
 	NVIC_SetPriority(ADC1_2_3_IRQn, 0U);
 	NVIC_EnableIRQ(ADC1_2_3_IRQn);
 
-	NVIC_SetPriority(EXINT9_5_IRQn, 3U);
+	NVIC_SetPriority(EXINT9_5_IRQn, 1U);
 	NVIC_EnableIRQ(EXINT9_5_IRQn);
-	NVIC_SetPriority(EXINT15_10_IRQn, 3U);
+	NVIC_SetPriority(EXINT15_10_IRQn, 1U);
 	NVIC_EnableIRQ(EXINT15_10_IRQn);
 
 	if (g_r5_app.cfg.comm.mode == BSP_WG_R5_BUS_USB_USART6) {
@@ -225,10 +229,14 @@ void USART3_IRQHandler(void)
 }
 
 /**
- * EXINT9_5_IRQHandler() - PC5 (CDCTL01A IRQ) 与 PB9 (轴 A ABZ Z 相零脉冲) 外部中断
+ * EXINT9_5_IRQHandler() - PC7 (轴 B nFAULT)、PC5 (CDCTL01A IRQ) 与 PB9 (轴 A ABZ Z 相) 外部中断
  */
 void EXINT9_5_IRQHandler(void)
 {
+	if (exint_flag_get(EXINT_LINE_7)) {
+		exint_flag_clear(EXINT_LINE_7);
+		wg_dual_r5_app_on_nfault_irq(&g_r5_app, BSP_WG_R5_AXIS_B);
+	}
 	if (exint_flag_get(EXINT_LINE_5)) {
 		exint_flag_clear(EXINT_LINE_5);
 		bsp_wg_r5_comm_on_cdctl_irq(&g_r5_app.router);
@@ -240,10 +248,14 @@ void EXINT9_5_IRQHandler(void)
 }
 
 /**
- * EXINT15_10_IRQHandler() - PC11 (轴 B ABZ Z 相零脉冲) 外部中断
+ * EXINT15_10_IRQHandler() - PC14 (轴 A nFAULT) 与 PC11 (轴 B ABZ Z 相零脉冲) 外部中断
  */
 void EXINT15_10_IRQHandler(void)
 {
+	if (exint_flag_get(EXINT_LINE_14)) {
+		exint_flag_clear(EXINT_LINE_14);
+		wg_dual_r5_app_on_nfault_irq(&g_r5_app, BSP_WG_R5_AXIS_A);
+	}
 	if (exint_flag_get(EXINT_LINE_11)) {
 		exint_flag_clear(EXINT_LINE_11);
 		bsp_wg_r5_abz_on_z_index(&g_r5_app.board, BSP_WG_R5_AXIS_B, (uint16_t)TMR5->cval);

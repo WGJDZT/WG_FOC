@@ -263,8 +263,10 @@ static inline flash_status_type flash_word_program(uint32_t addr, uint32_t data)
 
 /* EXINT / SCFG */
 #define EXINT_LINE_5 (1UL << 5U)
+#define EXINT_LINE_7 (1UL << 7U)
 #define EXINT_LINE_9 (1UL << 9U)
 #define EXINT_LINE_11 (1UL << 11U)
+#define EXINT_LINE_14 (1UL << 14U)
 
 typedef enum { EXINT_LINE_INTERRUPT = 0 } exint_line_mode_type;
 typedef enum {
@@ -274,8 +276,10 @@ typedef enum {
 typedef enum { SCFG_PORT_SOURCE_GPIOB = 1, SCFG_PORT_SOURCE_GPIOC = 2 } scfg_port_source_type;
 typedef enum {
 	SCFG_PINS_SOURCE5 = 5,
+	SCFG_PINS_SOURCE7 = 7,
 	SCFG_PINS_SOURCE9 = 9,
-	SCFG_PINS_SOURCE11 = 11
+	SCFG_PINS_SOURCE11 = 11,
+	SCFG_PINS_SOURCE14 = 14
 } scfg_pins_source_type;
 
 typedef struct {
@@ -297,6 +301,11 @@ static inline void exint_default_para_init(exint_init_type *cfg)
 static inline void exint_init(exint_init_type *cfg)
 {
 	(void)cfg;
+}
+static inline void exint_interrupt_enable(uint32_t line, confirm_state state)
+{
+	(void)line;
+	(void)state;
 }
 static inline flag_status exint_flag_get(uint32_t line)
 {
