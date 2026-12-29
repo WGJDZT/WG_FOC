@@ -37,8 +37,8 @@
 extern "C" {
 #endif
 
-/* R5 扩展 WG-CDNP 端口 0x11 一键全套参数辨识 RPC 任务编号 */
-#define WG_R5_RPC_TASK_FULL_ID (0x10U)
+/* R5 扩展 WG-CDNP 端口 0x11 一键全套参数辨识 RPC 任务编号（与 Schema 标准宏严格一致） */
+#define WG_R5_RPC_TASK_FULL_ID WG_RPC_TASK_FULL_MOTOR_ID
 
 /* 整板双轴初始化配置 */
 typedef struct {
@@ -52,6 +52,8 @@ typedef struct {
 	bool rezero_on_disable; /* true=每次关管后强制重测 1024 帧零偏 */
 	bool link_fatal_fault;	/* true=任一轴致命故障联动急停另一轴 */
 	bool enable_flash;	/* true=启用双轴独立 AT32F435 A/B 乒乓 Flash 掉电存储 */
+	bool auto_grant_from_bus; /* true=总线 KPCD/SYNC 请求使能时自动校验就绪并执行单次 PC9 ARM
+				     授权 */
 	uint8_t init_pole_pairs[2]; /* 初始极对数（未知时可填 7 并开启 auto_adopt_pole_pairs） */
 	bsp_wg_r5_sensor_cfg_t sensor[2]; /* 轴 A/B 有感反馈配置 */
 	bsp_wg_r5_comm_cfg_t comm; /* 物理总线（USB-C/CDCTL01A/USART3）与双轴 MAC 配置 */
@@ -174,6 +176,8 @@ typedef struct {
 	wg_dual_r5_id_ctx_t id;
 	wg_dual_r5_id_result_t last_id[BSP_WG_R5_AXIS_COUNT];
 	uint16_t last_isr_us[BSP_WG_R5_AXIS_COUNT];
+	volatile bool bus_poll_active; /* 总线协议帧分发期间暂缓 IDLE->RUNNING 中环切换，避免双轴
+					  SYNC 拆分为两次 ARM */
 } wg_dual_r5_app_t;
 
 /* ==================== 1. 初始化与实时调度入口 ==================== */

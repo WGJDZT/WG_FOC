@@ -191,6 +191,23 @@ static const char *r5_fb_name(bsp_wg_r5_fb_mode_t mode)
 }
 
 /**
+ * r5_fb_to_cdnp_sensor_type() - 将 R5 板级反馈模式映射为 WG-CDNP v2 标准传感器枚举 ID
+ * @mode: R5 有感反馈模式枚举
+ *
+ * 严格遵循 wg_cdnp_schema.json 定义：0=SPI 磁编, 1=线性霍尔, 2=ABZ 正交, 3=120° 开关霍尔。
+ *
+ * Return: WG-CDNP v2 协议标准 elec_sensor_type 数值
+ */
+static uint8_t r5_fb_to_cdnp_sensor_type(bsp_wg_r5_fb_mode_t mode)
+{
+	if (mode == BSP_WG_R5_FB_SPI_ENCODER)
+		return (uint8_t)WG_SENSOR_TYPE_SPI_ENCODER;
+	if (mode == BSP_WG_R5_FB_ABZ)
+		return (uint8_t)WG_SENSOR_TYPE_ABZ_ENCODER;
+	return (uint8_t)WG_SENSOR_TYPE_DIGITAL_HALL;
+}
+
+/**
  * r5_bus_name() - 返回物理通信链路简短 ASCII 描述
  * @mode: 总线模式枚举
  *
@@ -401,23 +418,37 @@ static void r5_cdnp_rpc_query(void *ctx, wg_cdnp_rpc_status_t *out)
 	out->task_id = ax->rpc_active_task;
 
 	if (ax->rpc_active_task == WG_R5_RPC_TASK_FULL_ID) {
-		uint8_t pct = 0U;
-		wg_dual_r5_id_stage_t st = wg_dual_r5_id_get_stage(app, &pct);
+		if (app->id.axis == hc->axis) {
+			uint8_t pct = 0U;
+			wg_dual_r5_id_stage_t st = wg_dual_r5_id_get_stage(app, &pct);
 
-		out->progress_pct = pct;
-		if (st == WG_R5_ID_DONE) {
+			out->progress_pct = pct;
+			if (st == WG_R5_ID_DONE) {
+				out->state = WG_RPC_STATE_DONE;
+				out->result[0] = app->last_id[hc->axis].rs_ohm;
+				out->result[1] = app->last_id[hc->axis].ld_h;
+				out->result[2] = app->last_id[hc->axis].flux_linkage_wb;
+				out->result[3] = app->last_id[hc->axis].inertia_j;
+			} else if (st == WG_R5_ID_FAILED) {
+				out->state = WG_RPC_STATE_ERROR;
+				out->err_code = (uint8_t)app->last_id[hc->axis].fail_reason;
+			} else if (st == WG_R5_ID_IDLE) {
+				out->state = WG_RPC_STATE_IDLE;
+			} else {
+				out->state = WG_RPC_STATE_RUNNING;
+			}
+		} else if (app->last_id[hc->axis].valid) {
 			out->state = WG_RPC_STATE_DONE;
+			out->progress_pct = 100U;
 			out->result[0] = app->last_id[hc->axis].rs_ohm;
 			out->result[1] = app->last_id[hc->axis].ld_h;
 			out->result[2] = app->last_id[hc->axis].flux_linkage_wb;
 			out->result[3] = app->last_id[hc->axis].inertia_j;
-		} else if (st == WG_R5_ID_FAILED) {
+		} else if (app->last_id[hc->axis].fail_reason != WG_R5_ID_ERR_NONE) {
 			out->state = WG_RPC_STATE_ERROR;
 			out->err_code = (uint8_t)app->last_id[hc->axis].fail_reason;
-		} else if (st == WG_R5_ID_IDLE) {
-			out->state = WG_RPC_STATE_IDLE;
 		} else {
-			out->state = WG_RPC_STATE_RUNNING;
+			out->state = WG_RPC_STATE_IDLE;
 		}
 		return;
 	}
@@ -609,6 +640,7 @@ void wg_dual_r5_app_default_cfg(wg_dual_r5_app_cfg_t *cfg)
 	cfg->rezero_on_disable = true;
 	cfg->link_fatal_fault = true;
 	cfg->enable_flash = true;
+	cfg->auto_grant_from_bus = true;
 	bsp_wg_r5_comm_default_cfg(&cfg->comm);
 	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
 		cfg->init_pole_pairs[i] = 7U;
@@ -735,9 +767,9 @@ foc_err_t wg_dual_r5_app_init(wg_dual_r5_app_t *app, const wg_dual_r5_app_cfg_t 
 		app->axis_app[i].proto.mac =
 		    (i == BSP_WG_R5_AXIS_A) ? app->router.cfg.mac_a : app->router.cfg.mac_b;
 		app->axis_app[i].proto.regmap.mem[KPCD_REG_MAC] = app->axis_app[i].proto.mac;
-		foc_protocol_set_loop_meta(&app->axis_app[i].proto, (uint32_t)(pwm_hz + 0.5f),
-					   (uint32_t)(med_hz + 0.5f),
-					   (uint8_t)local_cfg.sensor[i].mode, BSP_WG_R5_HW_REV);
+		foc_protocol_set_loop_meta(
+		    &app->axis_app[i].proto, (uint32_t)(pwm_hz + 0.5f), (uint32_t)(med_hz + 0.5f),
+		    r5_fb_to_cdnp_sensor_type(local_cfg.sensor[i].mode), BSP_WG_R5_HW_REV);
 		app->axis_app[i].proto.cdnp.axis_count = BSP_WG_R5_AXIS_COUNT;
 
 		s_axis_hook_ctx[i].app = app;
@@ -947,8 +979,14 @@ void wg_dual_r5_app_medium_isr(wg_dual_r5_app_t *app)
 	    app->id.stage != WG_R5_ID_FAILED)
 		app->id.stage_ticks_ms++;
 
-	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++)
+	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
+		const foc_motor_t *m = &app->axis_app[i].motor;
+
+		if (app->bus_poll_active && m->fsm.state == FOC_STATE_IDLE &&
+		    m->fsm.requested_state == FOC_STATE_RUNNING && !app->board.axis[i].granted)
+			continue;
 		foc_app_medium_isr(&app->axis_app[i]);
+	}
 
 	app->dual.total_i_bus_est =
 	    app->axis_app[0].motor.tel.i_bus_est + app->axis_app[1].motor.tel.i_bus_est;
@@ -1504,6 +1542,46 @@ static void r5_id_step_poll(wg_dual_r5_app_t *app)
 }
 
 /**
+ * r5_try_auto_grant_from_bus() - 将总线 KPCD/SYNC 发起的使能请求安全桥接至 R5 单次 PC9 ARM 授权
+ * @app: R5 顶层应用指针
+ *
+ * 在一次慢环同步扫描两轴待启动请求并汇聚为单一 axis_mask：
+ *  - 单轴 KPCD 使能 -> grant_mask = 1 或 2；
+ *  - 0xFF 广播 0x14 SYNC EXEC_SYNC -> grant_mask = 3（两轴共用唯一一次 PC9 上升沿）；
+ *  - 若板卡未通过 1024 帧零偏或对侧轴已运行，授权被拒绝后静默回退至 IDLE，绝不触发误跳闸。
+ */
+static void r5_try_auto_grant_from_bus(wg_dual_r5_app_t *app)
+{
+	uint8_t i;
+	uint8_t grant_mask = 0U;
+
+	if (!app->cfg.auto_grant_from_bus)
+		return;
+	if (app->id.stage != WG_R5_ID_IDLE && app->id.stage != WG_R5_ID_DONE &&
+	    app->id.stage != WG_R5_ID_FAILED)
+		return;
+
+	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
+		const foc_motor_t *m = &app->axis_app[i].motor;
+
+		if (m->fsm.state == FOC_STATE_IDLE && m->fsm.requested_state == FOC_STATE_RUNNING &&
+		    !app->board.axis[i].running && !app->board.axis[i].granted)
+			grant_mask |= (uint8_t)(1U << i);
+	}
+	if (grant_mask == 0U)
+		return;
+
+	if (!bsp_wg_r5_grant_once(&app->board, grant_mask)) {
+		for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++) {
+			if ((grant_mask & (1U << i)) != 0U) {
+				foc_disable(&app->axis_app[i].motor);
+				app->axis_app[i].proto.regmap.mem[KPCD_REG_STATE] = KPCD_STATE_IDLE;
+			}
+		}
+	}
+}
+
+/**
  * wg_dual_r5_app_slow_loop() - 慢环主循环：总线分流、双轴协议推进、参数辨识状态机与指示灯刷新
  * @app: R5 顶层应用指针
  */
@@ -1518,9 +1596,12 @@ void wg_dual_r5_app_slow_loop(wg_dual_r5_app_t *app)
 	/* 1. 从单一物理总线（USB-C / CDCTL01A / USART3）收包并按 dst_mac 分发至两轴 */
 	(void)bsp_wg_r5_router_poll(&app->router);
 
-	/* 2. 推进两轴 KPCD / WG-CDNP v2 协议、LQR 离线 DARE 整定与示波器发送 */
+	/* 2. 推进两轴 KPCD / WG-CDNP v2 协议，并将总线使能/SYNC 原子桥接至单次 PC9 ARM 授权 */
+	app->bus_poll_active = true;
 	for (i = 0U; i < BSP_WG_R5_AXIS_COUNT; i++)
 		foc_app_slow_loop(&app->axis_app[i]);
+	r5_try_auto_grant_from_bus(app);
+	app->bus_poll_active = false;
 
 	/* 3. 推进一键有感参数辨识状态机 */
 	r5_id_step_poll(app);

@@ -520,6 +520,9 @@ static void test_r5_dual_mac_router_and_cdctl_pll(void)
 	cfg.comm.custom_phy.ops = &k_vbus_ops;
 	cfg.comm.mac_a = 0x01U;
 	cfg.comm.mac_b = 0x02U;
+	cfg.sensor[0].mode = BSP_WG_R5_FB_SPI_ENCODER;
+	cfg.sensor[1].mode = BSP_WG_R5_FB_ABZ;
+	cfg.sensor[1].cpr = 4000U;
 	check_true(wg_dual_r5_app_init(&app, &cfg) == FOC_OK, "init app with custom router phy");
 
 	/* 依次发送 0x01 CAPABILITY、0x02 CAPABILITY、0xFF 广播 INFO */
@@ -528,7 +531,7 @@ static void test_r5_dual_mac_router_and_cdctl_pll(void)
 	vbus_push_kpcd_frame(&vb, 0x00U, 0xFFU, 0x40U, KPCD_PORT_INFO, NULL, 0U);
 	wg_dual_r5_app_slow_loop(&app);
 
-	/* 解析回包，确认两轴各自独立响应且 hw_rev==0x0500, axis_count==2 */
+	/* 解析回包，确认两轴各自独立响应且 hw_rev==0x0500, axis_count==2 与标准传感器枚举 */
 	pos = 0U;
 	while (pos + 5U <= vb.d2h_len) {
 		uint8_t src = vb.dev_to_host[pos];
@@ -539,15 +542,25 @@ static void test_r5_dual_mac_router_and_cdctl_pll(void)
 
 		check_true(pos + flen <= vb.d2h_len, "router reply frame intact");
 		if (sport == WG_CDNP_PORT_CAPABILITY && dlen == (2U + WG_CDNP_CAPABILITY_LEN)) {
+			uint8_t sensor_type = pl[3];
+			uint32_t schema_hash = kpcd_rd_u32(&pl[8]);
 			uint8_t axes = pl[20];
 			uint16_t hw_rev = (uint16_t)pl[26] | (uint16_t)((uint16_t)pl[27] << 8U);
 
-			check_true(hw_rev == BSP_WG_R5_HW_REV && axes == 2U,
+			check_true(hw_rev == WG_HW_REV_WG_DUAL_R5 && axes == 2U,
 				   "WG-CDNP capability reports R5 (0x0500) & 2 axes");
-			if (src == 0x01U)
+			check_true(schema_hash == WG_CDNP_SCHEMA_HASH,
+				   "WG-CDNP schema hash matches generated header");
+			if (src == 0x01U) {
+				check_true(sensor_type == WG_SENSOR_TYPE_SPI_ENCODER,
+					   "Axis A CAP reports SPI_ENCODER (0)");
 				saw_cap_a = true;
-			if (src == 0x02U)
+			}
+			if (src == 0x02U) {
+				check_true(sensor_type == WG_SENSOR_TYPE_ABZ_ENCODER,
+					   "Axis B CAP reports ABZ_ENCODER (2, no Hall clash)");
 				saw_cap_b = true;
+			}
 		} else if (sport == KPCD_PORT_INFO) {
 			if (src == 0x01U && strstr((const char *)pl, "wg_dual_r5_A") != NULL)
 				saw_info_a = true;
@@ -810,6 +823,8 @@ static void test_r5_digital_hall_learn_and_id(void)
 	cfg.init_pole_pairs[1] = 4U;
 	cfg.sensor[1].mode = BSP_WG_R5_FB_DIGITAL_HALL;
 	check_true(wg_dual_r5_app_init(&app, &cfg) == FOC_OK, "init R5 app with Axis B Hall120");
+	check_true(app.axis_app[1].proto.cdnp.elec_sensor_type == WG_SENSOR_TYPE_DIGITAL_HALL,
+		   "Axis B Hall120 reports canonical DIGITAL_HALL (3)");
 
 	for (ms = 0; ms < 2; ms++)
 		sim_step_r5_axis_ms(&app, BSP_WG_R5_AXIS_B, &sim, 1, 0.70f, true, &frame_idx);
@@ -840,6 +855,152 @@ static void test_r5_digital_hall_learn_and_id(void)
 	check_near(res.flux_linkage_wb, 0.018f, 0.0025f, "Hall axis psi_f ~ 18 mWb");
 }
 
+/* ==================== 8. 上位机总线 RPC、未零偏安全拦截与 0x14 SYNC 单边沿双轴武装测试
+ * ==================== */
+
+/**
+ * test_r5_studio_bus_rpc_and_sync_arm() - 验证 Studio 端口 0x11/0x13/0x14 与 R5 联锁桥接
+ */
+static void test_r5_studio_bus_rpc_and_sync_arm(void)
+{
+	test_vbus_t vb;
+	wg_dual_r5_app_t app;
+	wg_dual_r5_app_cfg_t cfg;
+	const bsp_wg_r5_sim_hw_t *hw = bsp_wg_r5_sim_hw_state();
+	bsp_wg_r5_frame_t f0, f1;
+	uint8_t pl[12];
+	uint32_t k;
+	size_t pos;
+	bool saw_rpc_ack = false;
+	bool saw_diag_ok = false;
+
+	memset(&vb, 0, sizeof(vb));
+	bsp_wg_r5_sim_hw_reset();
+	wg_dual_r5_app_default_cfg(&cfg);
+	cfg.enable_flash = false;
+	cfg.comm.mode = BSP_WG_R5_BUS_CUSTOM;
+	cfg.comm.custom_phy.ctx = &vb;
+	cfg.comm.custom_phy.ops = &k_vbus_ops;
+	check_true(wg_dual_r5_app_init(&app, &cfg) == FOC_OK, "init app for Studio bus test");
+
+	/* 1. 喂入母线/温度及 1 拍空闲采样（尚未 1024 帧零偏） */
+	check_true(bsp_wg_r5_housekeeping(&app.board, 1897U, 2048U, 2048U, 4095U, 4095U),
+		   "housekeeping healthy");
+	memset(&f0, 0, sizeof(f0));
+	memset(&f1, 0, sizeof(f1));
+	f0.index = 1U;
+	f0.u = 2048U;
+	f0.v = 2048U;
+	f0.w = 2048U;
+	f0.valid = BSP_WG_R5_UVW_OK;
+	f1 = f0;
+	bsp_wg_r5_sim_set_sensor_raw(&app.board, 0U, 1000U, true);
+	bsp_wg_r5_sim_set_sensor_raw(&app.board, 1U, 2000U, true);
+	check_true(wg_dual_r5_app_fast_isr(&app, 0U, &f0), "idle frame A");
+	check_true(wg_dual_r5_app_fast_isr(&app, 1U, &f1), "idle frame B");
+
+	/* 2. 未零偏前上位机直接写 KPCD state=2 -> 必须安全回退且不触发板级跳闸 */
+	pl[0] = KPCD_REG_CMD_WRITE;
+	kpcd_wr_u16(&pl[1], KPCD_REG_STATE);
+	pl[3] = KPCD_STATE_SPEED;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, KPCD_PORT_REG, pl, 4U);
+	wg_dual_r5_app_slow_loop(&app);
+	wg_dual_r5_app_medium_isr(&app);
+	check_true(app.board.error == BSP_WG_R5_OK && hw->arm_pulse_count == 0U &&
+		       app.axis_app[0].proto.regmap.mem[KPCD_REG_STATE] == KPCD_STATE_IDLE,
+		   "uncalibrated KPCD enable cleanly rejected without tripping board");
+
+	/* 3. 通过端口 0x11 发送标准 WG_RPC_TASK_FULL_MOTOR_ID (9) 启动并随后中止 */
+	vb.d2h_len = 0U;
+	pl[0] = WG_RPC_CMD_START;
+	pl[1] = WG_RPC_TASK_FULL_MOTOR_ID;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, WG_CDNP_PORT_RPC, pl, 2U);
+	wg_dual_r5_app_slow_loop(&app);
+	check_true(app.id.stage == WG_R5_ID_WAIT_ZERO && app.id.axis == BSP_WG_R5_AXIS_A,
+		   "port 0x11 FULL_MOTOR_ID (9) started R5 pipeline");
+	pos = 0U;
+	while (pos + 5U <= vb.d2h_len) {
+		uint8_t dlen = vb.dev_to_host[pos + 2U];
+		uint8_t sport = vb.dev_to_host[pos + 3U];
+		const uint8_t *rpl = &vb.dev_to_host[pos + 5U];
+
+		if (sport == WG_CDNP_PORT_RPC && dlen >= 4U && rpl[0] == 0U &&
+		    rpl[1] == WG_RPC_TASK_FULL_MOTOR_ID)
+			saw_rpc_ack = true;
+		pos += (size_t)dlen + 5U;
+	}
+	check_true(saw_rpc_ack, "port 0x11 returned OK ack for FULL_MOTOR_ID (9)");
+
+	pl[0] = WG_RPC_CMD_ABORT;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, WG_CDNP_PORT_RPC, pl, 1U);
+	wg_dual_r5_app_slow_loop(&app);
+	check_true(app.id.stage == WG_R5_ID_FAILED &&
+		       app.last_id[0].fail_reason == WG_R5_ID_ERR_ABORTED,
+		   "port 0x11 ABORT cleanly stopped FULL_MOTOR_ID");
+
+	/* 4. 完成双轴 1024 帧零偏后，发送双轴 0x14 SYNC ARM_TARGET + 0xFF 广播 EXEC_SYNC */
+	check_true(wg_dual_r5_app_start_zero_calib(&app, 0U) == FOC_OK, "start zero A");
+	check_true(wg_dual_r5_app_start_zero_calib(&app, 1U) == FOC_OK, "start zero B");
+	wg_dual_r5_app_medium_isr(&app);
+	for (k = 0U; k < BSP_WG_R5_MIN_ZERO_FRAMES + 4U; k++) {
+		if ((k % 20U) == 0U)
+			(void)bsp_wg_r5_housekeeping(&app.board, 1897U, 2048U, 2048U, 4095U, 4095U);
+		f0.index++;
+		f1.index++;
+		check_true(wg_dual_r5_app_fast_isr(&app, 0U, &f0), "zero frame A");
+		check_true(wg_dual_r5_app_fast_isr(&app, 1U, &f1), "zero frame B");
+		if ((k % 20U) == 19U)
+			wg_dual_r5_app_medium_isr(&app);
+	}
+	wg_dual_r5_app_medium_isr(&app);
+	check_true(app.board.axis[0].calibrated && app.board.axis[1].calibrated,
+		   "both axes calibrated after 1024 frames");
+
+	pl[0] = WG_SYNC_CMD_ARM_TARGET;
+	pl[1] = KPCD_STATE_SPEED;
+	kpcd_wr_f32(&pl[2], 20.0f);
+	kpcd_wr_f32(&pl[6], 0.0f);
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, WG_CDNP_PORT_SYNC, pl, 10U);
+	kpcd_wr_f32(&pl[2], -20.0f);
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x02U, 0x40U, WG_CDNP_PORT_SYNC, pl, 10U);
+	pl[0] = WG_SYNC_CMD_EXEC_SYNC;
+	kpcd_wr_u16(&pl[1], 7U);
+	vbus_push_kpcd_frame(&vb, 0x00U, 0xFFU, 0x40U, WG_CDNP_PORT_SYNC, pl, 3U);
+
+	wg_dual_r5_app_slow_loop(&app);
+	wg_dual_r5_app_medium_isr(&app);
+	f0.index++;
+	f1.index++;
+	check_true(wg_dual_r5_app_fast_isr(&app, 0U, &f0), "first running fast frame A");
+	check_true(wg_dual_r5_app_fast_isr(&app, 1U, &f1), "first running fast frame B");
+	check_true(app.board.error == BSP_WG_R5_OK && app.board.axis[0].running &&
+		       app.board.axis[1].running,
+		   "0xFF broadcast SYNC armed & started both axes");
+	check_true(hw->arm_pulse_count == 1U && hw->last_arm_mask == BSP_WG_R5_AXIS_MASK_BOTH,
+		   "both axes armed via ONE single PC9 ARM rising edge");
+
+	/* 5. 查询 0x13 DIAG 确认上报 R5 reg0=0(OK), reg1=0x0F(calibrated|running|ntc_ok|bus_ok) */
+	vb.d2h_len = 0U;
+	vbus_push_kpcd_frame(&vb, 0x00U, 0x01U, 0x40U, WG_CDNP_PORT_DIAG, NULL, 0U);
+	wg_dual_r5_app_slow_loop(&app);
+	pos = 0U;
+	while (pos + 5U <= vb.d2h_len) {
+		uint8_t dlen = vb.dev_to_host[pos + 2U];
+		uint8_t sport = vb.dev_to_host[pos + 3U];
+		const uint8_t *rpl = &vb.dev_to_host[pos + 5U];
+
+		if (sport == WG_CDNP_PORT_DIAG && dlen == (2U + WG_CDNP_DIAG_LEN)) {
+			uint16_t reg0 = kpcd_rd_u16(&rpl[12]);
+			uint16_t reg1 = kpcd_rd_u16(&rpl[14]);
+
+			if (reg0 == (uint16_t)BSP_WG_R5_OK && reg1 == 0x000FU)
+				saw_diag_ok = true;
+		}
+		pos += (size_t)dlen + 5U;
+	}
+	check_true(saw_diag_ok, "port 0x13 DIAG reports R5 reg0=0 (OK), reg1=0x0F (all healthy)");
+}
+
 /**
  * main() - 运行 WG Dual FOC R5 全部单元测试与有感参数辨识闭环仿真测试
  *
@@ -854,11 +1015,12 @@ int main(void)
 	test_r5_dual_mac_router_and_cdctl_pll();
 	test_r5_sensored_spi_full_id_and_reboot();
 	test_r5_digital_hall_learn_and_id();
+	test_r5_studio_bus_rpc_and_sync_arm();
 
 	if (g_failures > 0) {
 		fprintf(stderr, "test_wg_dual_r5 FAILED with %d failure(s).\n", g_failures);
 		return 1;
 	}
-	printf("test_wg_dual_r5 PASSED (all 7 suites OK).\n");
+	printf("test_wg_dual_r5 PASSED (all 8 suites OK).\n");
 	return 0;
 }

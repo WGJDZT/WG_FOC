@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 #define WG_CDNP_PROTO_VER (0x0200U)
-#define WG_CDNP_SCHEMA_HASH (0x893C6FFDUL)
+#define WG_CDNP_SCHEMA_HASH (0xB63FCCFDUL)
 #define WG_CDNP_EXT_REG_BASE (0x0500U)
 #define WG_CDNP_EXT_REG_END (0x0740U)
 
@@ -26,10 +26,26 @@ extern "C" {
 #define WG_CDNP_PORT_RPC (0x11U)
 /* 分片大块二进制对象传输（64 帧二进制黑匣子、256 点齿槽表、64 点编码器 INL 表、掉电参数镜像） */
 #define WG_CDNP_PORT_BLOB (0x12U)
-/* 32B 实时故障、DRV8323RS SPI 0x00/0x01、温升降额与快环 ISR 耗时硬件诊断快照 */
+/* 32B 实时故障、驱动板硬件诊断 (DRV8323RS SPI 或 R5 板级联锁状态)、温升降额与快环 ISR 耗时快照 */
 #define WG_CDNP_PORT_DIAG (0x13U)
 /* 多轴目标预装与 0xFF 广播微秒级同步触发（ARM_TARGET / EXEC_SYNC / REARM_BB） */
 #define WG_CDNP_PORT_SYNC (0x14U)
+
+/* ==================== 硬件板型版本号 (CAPABILITY.hw_rev) ==================== */
+/* CDFOC v4.3.1 (STM32G431 + DRV8323RS 单轴) */
+#define WG_HW_REV_CDFOC_V4 (0x0431U)
+/* WG Dual FOC R5 (AT32F435RGT7 双轴隔离驱动) */
+#define WG_HW_REV_WG_DUAL_R5 (0x0500U)
+
+/* ==================== 有感电角度传感器标准类型 ID (elec_sensor_type) ==================== */
+/* SPI 绝对磁编码器 (AS5047P/MT6816/MT6825/MA730/TLE5014) */
+#define WG_SENSOR_TYPE_SPI_ENCODER (0U)
+/* 三路/两路线性霍尔磁角度传感 */
+#define WG_SENSOR_TYPE_LINEAR_HALL (1U)
+/* ABZ 正交增量编码器 */
+#define WG_SENSOR_TYPE_ABZ_ENCODER (2U)
+/* 120° 开关霍尔 + 自适应 PLL */
+#define WG_SENSOR_TYPE_DIGITAL_HALL (3U)
 
 /* ==================== 端口 0x10 能力自发现特征位图 (uint32_t) ==================== */
 /* 单精度浮点内核（0 表示 IQ 定点内核） */
@@ -109,6 +125,8 @@ extern "C" {
 #define WG_RPC_TASK_RECALC_LQR (7U)
 /* 解除故障黑匣子冻结并重装待命循环录波 */
 #define WG_RPC_TASK_REARM_BB (8U)
+/* 一键全套有感电机参数辨识流水线（零偏/Rs-Ls/极对数与对齐/磁链Kt/惯量J-B/写Flash） */
+#define WG_RPC_TASK_FULL_MOTOR_ID (9U)
 
 /* ==================== 端口 0x12 分片大对象 BLOB 子命令与对象 ID ==================== */
 #define WG_BLOB_CMD_INFO (0x00U)   /* 查询对象总字节数与 CRC16 */
@@ -169,7 +187,7 @@ extern "C" {
 #define WG_REG_POLE_PAIRS (0x0500U)
 /* u8: 运行期切换无电流环稳态电压模型前馈 (0=电流环, 1=电压模型) */
 #define WG_REG_USE_VOLTAGE_MODEL (0x0501U)
-/* u8: 当前电角度源 (0=磁编, 1=线性霍尔) */
+/* u8: 当前电角度源 (0=SPI磁编, 1=线性霍尔, 2=ABZ正交, 3=120°开关霍尔) */
 #define WG_REG_ELEC_SENSOR_TYPE (0x0502U)
 /* u8: SVPWM 调制方式 (0=7段式低谐波, 1=5段式低开关损耗) */
 #define WG_REG_SVPWM_MODE (0x0503U)

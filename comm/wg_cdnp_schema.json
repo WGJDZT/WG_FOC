@@ -8,8 +8,18 @@
     { "name": "CAPABILITY", "id": "0x10", "desc": "32B 结构化设备能力自发现（控制路径/数值精度/传感器/编译特性位/环路频率/Schema哈希）" },
     { "name": "RPC",        "id": "0x11", "desc": "统一异步校准、参数辨识与板端系统任务 RPC（启动/查进度/中止/取结果）" },
     { "name": "BLOB",       "id": "0x12", "desc": "分片大块二进制对象传输（64 帧二进制黑匣子、256 点齿槽表、64 点编码器 INL 表、掉电参数镜像）" },
-    { "name": "DIAG",       "id": "0x13", "desc": "32B 实时故障、DRV8323RS SPI 0x00/0x01、温升降额与快环 ISR 耗时硬件诊断快照" },
+    { "name": "DIAG",       "id": "0x13", "desc": "32B 实时故障、驱动板硬件诊断 (DRV8323RS SPI 或 R5 板级联锁状态)、温升降额与快环 ISR 耗时快照" },
     { "name": "SYNC",       "id": "0x14", "desc": "多轴目标预装与 0xFF 广播微秒级同步触发（ARM_TARGET / EXEC_SYNC / REARM_BB）" }
+  ],
+  "hw_revs": [
+    { "name": "CDFOC_V4",   "id": "0x0431", "desc": "CDFOC v4.3.1 (STM32G431 + DRV8323RS 单轴)" },
+    { "name": "WG_DUAL_R5", "id": "0x0500", "desc": "WG Dual FOC R5 (AT32F435RGT7 双轴隔离驱动)" }
+  ],
+  "sensor_types": [
+    { "name": "SPI_ENCODER",  "id": 0, "desc": "SPI 绝对磁编码器 (AS5047P/MT6816/MT6825/MA730/TLE5014)" },
+    { "name": "LINEAR_HALL",  "id": 1, "desc": "三路/两路线性霍尔磁角度传感" },
+    { "name": "ABZ_ENCODER",  "id": 2, "desc": "ABZ 正交增量编码器" },
+    { "name": "DIGITAL_HALL", "id": 3, "desc": "120° 开关霍尔 + 自适应 PLL" }
   ],
   "capability_bits": [
     { "name": "FLOAT",            "bit": 0,  "desc": "单精度浮点内核（0 表示 IQ 定点内核）" },
@@ -44,15 +54,16 @@
     { "name": "ABORT",  "id": "0x03", "desc": "安全中止当前异步任务并切回悬空态" }
   ],
   "rpc_tasks": [
-    { "name": "NONE",         "id": 0, "desc": "空闲无任务" },
-    { "name": "CALIB_OFFSET", "id": 1, "desc": "ADC 三相零电流静态零偏校准" },
-    { "name": "CALIB_MOTOR",  "id": 2, "desc": "定子相电阻 Rs 与电感 Ls 辨识" },
-    { "name": "CALIB_ENC",    "id": 3, "desc": "编码器/线性霍尔方向与电角度零偏对齐" },
-    { "name": "CALIB_FLUX",   "id": 4, "desc": "恒速稳态永磁磁链 psi_f 与 Kt 辨识" },
-    { "name": "CALIB_COG",    "id": 5, "desc": "单圈 256 点齿槽转矩扫描辨识" },
-    { "name": "CALIB_INERTIA","id": 6, "desc": "正弦力矩激励转动惯量 J / 粘滞阻尼 B 辨识" },
-    { "name": "RECALC_LQR",   "id": 7, "desc": "基于当前 J/B/Kt 触发慢环离线双精度 DARE 增益重算" },
-    { "name": "REARM_BB",     "id": 8, "desc": "解除故障黑匣子冻结并重装待命循环录波" }
+    { "name": "NONE",          "id": 0, "desc": "空闲无任务" },
+    { "name": "CALIB_OFFSET",  "id": 1, "desc": "ADC 三相零电流静态零偏校准" },
+    { "name": "CALIB_MOTOR",   "id": 2, "desc": "定子相电阻 Rs 与电感 Ls 辨识" },
+    { "name": "CALIB_ENC",     "id": 3, "desc": "编码器/线性霍尔方向与电角度零偏对齐" },
+    { "name": "CALIB_FLUX",    "id": 4, "desc": "恒速稳态永磁磁链 psi_f 与 Kt 辨识" },
+    { "name": "CALIB_COG",     "id": 5, "desc": "单圈 256 点齿槽转矩扫描辨识" },
+    { "name": "CALIB_INERTIA", "id": 6, "desc": "正弦力矩激励转动惯量 J / 粘滞阻尼 B 辨识" },
+    { "name": "RECALC_LQR",    "id": 7, "desc": "基于当前 J/B/Kt 触发慢环离线双精度 DARE 增益重算" },
+    { "name": "REARM_BB",      "id": 8, "desc": "解除故障黑匣子冻结并重装待命循环录波" },
+    { "name": "FULL_MOTOR_ID", "id": 9, "desc": "一键全套有感电机参数辨识流水线（零偏/Rs-Ls/极对数与对齐/磁链Kt/惯量J-B/写Flash）" }
   ],
   "blob_ids": [
     { "name": "BLACKBOX",    "id": 1, "desc": "64 帧故障黑匣子二进制快照（每帧 32B: 7*f32 + u32 fault，共 2048B）" },
@@ -81,7 +92,7 @@
   "ext_registers": [
     { "offset": "0x0500", "name": "wg_pole_pairs",       "dtype": "u8",  "group": "WG 电机模型",  "default": 7,       "readonly": false, "unit": "pp",       "desc": "电机极对数 Np" },
     { "offset": "0x0501", "name": "wg_use_voltage_model","dtype": "u8",  "group": "WG 电机模型",  "default": 0,       "readonly": false, "unit": "bool",     "desc": "运行期切换无电流环稳态电压模型前馈 (0=电流环, 1=电压模型)" },
-    { "offset": "0x0502", "name": "wg_elec_sensor_type", "dtype": "u8",  "group": "WG 电机模型",  "default": 0,       "readonly": true,  "unit": "enum",     "desc": "当前电角度源 (0=磁编, 1=线性霍尔)" },
+    { "offset": "0x0502", "name": "wg_elec_sensor_type", "dtype": "u8",  "group": "WG 电机模型",  "default": 0,       "readonly": true,  "unit": "enum",     "desc": "当前电角度源 (0=SPI磁编, 1=线性霍尔, 2=ABZ正交, 3=120°开关霍尔)" },
     { "offset": "0x0503", "name": "wg_svpwm_mode",       "dtype": "u8",  "group": "WG 电机模型",  "default": 0,       "readonly": false, "unit": "enum",     "desc": "SVPWM 调制方式 (0=7段式低谐波, 1=5段式低开关损耗)" },
     { "offset": "0x0504", "name": "wg_rs_nominal",       "dtype": "f32", "group": "WG 电机模型",  "default": 0.24,    "readonly": false, "unit": "Ohm",      "desc": "参考温度下标称定子相电阻 Rs0 (Ω)" },
     { "offset": "0x0508", "name": "wg_rs_temp_ref",      "dtype": "f32", "group": "WG 电机模型",  "default": 25.0,    "readonly": false, "unit": "C",        "desc": "标称电阻 Rs0 对应参考温度 (°C)" },

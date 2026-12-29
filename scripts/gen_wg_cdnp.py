@@ -60,6 +60,21 @@ def generate_c_header(schema: dict, schema_hash: int) -> str:
         lines.append(f"/* {p['desc']} */")
         lines.append(f"#define WG_CDNP_PORT_{p['name']} (0x{pid:02X}U)")
 
+    if "hw_revs" in schema:
+        lines.append("")
+        lines.append("/* ==================== 硬件板型版本号 (CAPABILITY.hw_rev) ==================== */")
+        for hw in schema["hw_revs"]:
+            hid = _parse_int(hw["id"])
+            lines.append(f"/* {hw['desc']} */")
+            lines.append(f"#define WG_HW_REV_{hw['name']} (0x{hid:04X}U)")
+
+    if "sensor_types" in schema:
+        lines.append("")
+        lines.append("/* ==================== 有感电角度传感器标准类型 ID (elec_sensor_type) ==================== */")
+        for st in schema["sensor_types"]:
+            lines.append(f"/* {st['desc']} */")
+            lines.append(f"#define WG_SENSOR_TYPE_{st['name']} ({st['id']}U)")
+
     lines.append("")
     lines.append("/* ==================== 端口 0x10 能力自发现特征位图 (uint32_t) ==================== */")
     for cb in schema["capability_bits"]:
@@ -146,6 +161,28 @@ def generate_py_defs(schema: dict, schema_hash: int) -> str:
         pid = _parse_int(p["id"])
         lines.append(f'    0x{pid:02X}: "{p["name"]}(0x{pid:02X})",')
     lines.append("}")
+
+    if "hw_revs" in schema:
+        lines.append("")
+        lines.append("# ==================== 硬件板型版本号 ====================")
+        for hw in schema["hw_revs"]:
+            hid = _parse_int(hw["id"])
+            lines.append(f"WG_HW_REV_{hw['name']} = 0x{hid:04X}  # {hw['desc']}")
+        lines.append("WG_HW_REV_NAMES: dict[int, str] = {")
+        for hw in schema["hw_revs"]:
+            hid = _parse_int(hw["id"])
+            lines.append(f'    0x{hid:04X}: "{hw["desc"]}",')
+        lines.append("}")
+
+    if "sensor_types" in schema:
+        lines.append("")
+        lines.append("# ==================== 有感电角度传感器标准类型 ID ====================")
+        for st in schema["sensor_types"]:
+            lines.append(f"WG_SENSOR_TYPE_{st['name']} = {st['id']}  # {st['desc']}")
+        lines.append("WG_SENSOR_TYPE_DESCS: dict[int, str] = {")
+        for st in schema["sensor_types"]:
+            lines.append(f'    {st["id"]}: "{st["desc"]}",')
+        lines.append("}")
 
     lines.append("")
     lines.append("# ==================== 端口 0x10 能力自发现特征位图 ====================")

@@ -53,7 +53,7 @@
 
 ### 3.1 辨识全流程
 
-调用 `wg_dual_r5_id_start(&g_r5, BSP_WG_R5_AXIS_A, &id_cfg)`（或在 `WG_FOC_Studio` / CLI 向轴 `0x01`/`0x02` 发送 WG-CDNP 端口 `0x11` 任务 `WG_R5_RPC_TASK_FULL_ID = 0x10`）后，固件将自动按以下顺序安全推进：
+调用 `wg_dual_r5_id_start(&g_r5, BSP_WG_R5_AXIS_A, &id_cfg)`（或在 `WG_FOC_Studio` / CLI 向轴 `0x01`/`0x02` 发送 WG-CDNP 端口 `0x11` 标准任务 `WG_RPC_TASK_FULL_MOTOR_ID = 9`，兼容别名 `WG_R5_RPC_TASK_FULL_ID`）后，固件将自动按以下顺序安全推进：
 
 1. **1024 帧静态零偏筛查**（PWM 关断，约 51 ms）：验证三相零点均值、噪声标准差与峰峰值；
 2. **定子相电阻 `Rs` 与相电感 `Ls` 辨识**：采用受 `peak_guard` 约束的低能量直流恒流与高频方波激励，完成后自动整定电流环 PI 带宽；
